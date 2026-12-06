@@ -25,6 +25,15 @@ def observed_plans(db, sources, account, provider, start, end):
     )
 
 
+# Only these broad families can be refined into the dated benchmark SKU.
+# Other names stay available as raw meter observations.
+BENCHMARK_FAMILIES = {
+    ("openai", "ChatGPT Pro 200"): {"pro", "chatgpt pro"},
+    ("anthropic", "Claude Ultra"): {"ultra", "claude ultra"},
+    ("google", "Google AI Ultra 20x"): {"ultra", "google ai ultra"},
+}
+
+
 def confirm(db, sources, account, provider, sku, at):
     if (
         not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", account)
@@ -61,6 +70,14 @@ def confirm(db, sources, account, provider, sku, at):
     known = {r["plan"] for r in benchmarks()["rows"] if r["provider"] == provider}
     if anchor in known and sku != anchor:
         raise ValueError("confirmation conflicts with the exact provider-reported plan")
+    families = BENCHMARK_FAMILIES.get((provider, sku))
+    if (
+        families is not None
+        and anchor
+        and anchor.casefold() != sku.casefold()
+        and anchor.casefold() not in families
+    ):
+        raise ValueError("reported plan family does not match the benchmark SKU")
     db.execute(
         "INSERT INTO plan_confirmations VALUES(?,?,?,?,?)",
         (account, provider, at, sku, anchor),
@@ -107,12 +124,17 @@ def references(reports, confirmations, now, model):
         )
         item["effective_plan"] = confirmation["sku"] if confirmed else observed
         item["plan_source"] = (
-            "owner_confirmed" if confirmed else "provider" if observed else None
+            "owner_confirmed"
+            if confirmed
+            else "meter_observation"
+            if observed
+            else None
         )
         if (
             date.fromisoformat(study["date"]) > observed_day
             or item["historical_plan"]
             or item.get("conflicting_latest")
+            or item["conflicting_plan"]
         ):
             continue
         for row in study["rows"]:

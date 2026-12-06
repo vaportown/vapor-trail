@@ -65,7 +65,7 @@ class PlanTests(unittest.TestCase):
         report = self.report(model="claude-fable-5-2")
         self.assertEqual(report["published_benchmarks"][0]["weekly_share_cap"], 0.5)
         self.assertFalse(report["reference_scenarios"])
-        self.assertEqual(report["buckets"][0]["plan_source"], "provider")
+        self.assertEqual(report["buckets"][0]["plan_source"], "meter_observation")
         with self.assertRaises(ValueError):
             confirm(self.db, self.sources, "A", "anthropic", "Another", self.now)
 
@@ -82,5 +82,46 @@ class PlanTests(unittest.TestCase):
     def test_conflicting_latest_provider_plan(self):
         self.observe("pro")
         self.observe("plus", name="primary")
+        with self.assertRaises(ValueError):
+            confirm(self.db, self.sources, "A", "openai", "ChatGPT Pro 200", self.now)
+
+    def test_exact_model_scopes_a_native_fable_cap(self):
+        record(
+            self.db,
+            "A",
+            "anthropic",
+            "group-fable-weekly",
+            100,
+            self.now + 900,
+            self.now,
+            "Claude Ultra",
+        )
+        fable = self.report(model="claude-fable-5-2")
+        self.assertEqual(fable["buckets"][0]["model_scope"], "applicable")
+        self.assertEqual(fable["fit"], "no")
+        opus = self.report(model="claude-opus-5-5")
+        self.assertEqual(opus["buckets"][0]["model_scope"], "inapplicable")
+        self.assertEqual(opus["fit"], "unknown")
+        self.assertEqual(
+            self.report(model="claude-opus-unverified")["buckets"][0]["model_scope"],
+            "unknown",
+        )
+
+    def test_ambiguous_newest_plan_blocks_narrow_queries_and_reference(self):
+        for reverse in (False, True):
+            for name, plan in sorted(
+                [("primary", "plus"), ("weekly", "ChatGPT Pro 200")], reverse=reverse
+            ):
+                self.observe(plan, name=name)
+            result = self.report(bucket="weekly")
+            self.assertEqual(result["fit"], "unknown")
+            self.assertTrue(result["buckets"][0]["conflicting_plan"])
+            self.assertFalse(result["reference_scenarios"])
+            self.observe("ChatGPT Pro 200", 10)
+            self.assertEqual(len(self.report(11)["reference_scenarios"]), 1)
+            self.db.execute("DELETE FROM meters")
+
+    def test_refinement_must_be_compatible_with_observed_family(self):
+        self.observe("plus")
         with self.assertRaises(ValueError):
             confirm(self.db, self.sources, "A", "openai", "ChatGPT Pro 200", self.now)

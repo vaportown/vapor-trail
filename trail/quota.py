@@ -10,7 +10,7 @@ import time
 
 from . import plans
 from . import calibration as mix_model
-from .pricing import price_call, fuel
+from .pricing import catalog, price_call, fuel
 
 DAY = 86400
 HISTORY = 28 * DAY
@@ -318,6 +318,7 @@ def forecast(
     conflicts = set()
     latest = {}
     conflict_at = {}
+    dated_plans = defaultdict(lambda: defaultdict(set))
     for row in db.execute(
         "SELECT * FROM ("
         + meter_sources(db)
@@ -327,6 +328,8 @@ def forecast(
         confirmation = confirmations.get(row["provider"])
         if confirmation and row["at"] < confirmation["at"]:
             continue
+        if row["plan"]:
+            dated_plans[row["provider"]][row["at"]].add(row["plan"])
         key = (row["provider"], row["bucket"], row["at"])
         previous = moments.get(key)
         if previous is not None:
@@ -381,9 +384,6 @@ def forecast(
         )
         for (provider, _), rows in groups.items()
     ]
-    for entry in reports:
-        if entry["bucket"].startswith("group-") and bucket is None:
-            entry["fit"] = "unknown"
     for (provider, name), at in latest.items():
         if (provider, name, at) in conflicts:
             reports.append(
@@ -400,17 +400,49 @@ def forecast(
                 }
             )
     # A verified plan change can retire meters. Otherwise a missing refresh stays unknown.
-    current_plans = {}
-    for entry in sorted(reports, key=lambda x: x["observed_at"]):
-        if entry["plan"]:
-            current_plans[entry["provider"]] = entry["plan"]
     for entry in reports:
+        observed = dated_plans[entry["provider"]]
+        current = observed[max(observed)] if observed else set()
+        ambiguous = len(current) > 1
+        entry["conflicting_plan"] = ambiguous
+        if ambiguous:
+            entry["fit"] = "unknown"
+            for key in (
+                "hours_to_exhaustion_at_recent_clock_pace",
+                "reset_before_exhaustion_at_recent_pace",
+                "account_bound_active_hours_range",
+                "clock_hours_range",
+                "fuel_range_at_observation",
+                "token_mix_estimate_pp",
+            ):
+                entry[key] = None
         entry["historical_plan"] = bool(
-            entry["plan"] and current_plans.get(entry["provider"]) != entry["plan"]
+            entry["plan"] and current and not ambiguous and entry["plan"] not in current
         )
     if bucket is not None:
         reports = [entry for entry in reports if entry["bucket"] == bucket]
-    fits = [row["fit"] for row in reports if not row["historical_plan"]]
+    for entry in reports:
+        entry["model_scope"] = "shared"
+        if not entry["bucket"].startswith("group-"):
+            continue
+        scope = "unknown"
+        if (
+            entry["provider"] == "anthropic"
+            and entry["bucket"] == "group-fable-weekly"
+            and model in catalog()["anthropic"]
+        ):
+            if model.startswith("claude-fable-"):
+                scope = "applicable"
+            elif model.startswith(("claude-opus-", "claude-sonnet-", "claude-haiku-")):
+                scope = "inapplicable"
+        entry["model_scope"] = scope
+        if scope == "unknown" and bucket is None:
+            entry["fit"] = "unknown"
+    fits = [
+        row["fit"]
+        for row in reports
+        if not row["historical_plan"] and row["model_scope"] != "inapplicable"
+    ]
     fit = (
         "no"
         if "no" in fits
