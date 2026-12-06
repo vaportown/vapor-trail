@@ -15,7 +15,7 @@ from pathlib import Path
 from .parser import Decoder, MAIL_PATH, key, session_key
 
 VERSION = 5
-PARSER_REVISION = 3
+PARSER_REVISION = 4
 LINE_LIMIT = 16 * 1024 * 1024
 ANCHOR = 256
 PROVIDERS = {"codex": "openai", "claude": "anthropic", "antigravity": "google"}

@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from . import mission
 from . import __version__, index, quota, status, tasks
 
 
@@ -62,6 +63,7 @@ def main(argv=None):
     index.register(sub)
     quota.register(sub)
     tasks.register(sub)
+    mission.register(sub)
     status.register(sub)
     sub.add_parser(
         "meter-batch", help="record a JSON array of account observations from stdin"
