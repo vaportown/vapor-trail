@@ -76,6 +76,8 @@ class PlanTests(unittest.TestCase):
             self.report(6)["buckets"][0]["effective_plan"], "ChatGPT Pro 200"
         )
         self.assertFalse(self.report(-1)["buckets"])
+        self.observe("pro", 7)
+        self.assertEqual(len(self.report(8)["reference_scenarios"]), 1)
         self.observe("business", 10)
         self.assertFalse(self.report(11)["reference_scenarios"])
 

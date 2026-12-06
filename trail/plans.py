@@ -95,14 +95,19 @@ def effective(db, sources, account, now):
             "SELECT sku,observed_plan FROM plan_confirmations WHERE account=? AND provider=? AND at=?",
             (account, provider, at),
         ).fetchone()
-        compatible = (row["sku"], row["observed_plan"])
+        compatible = {
+            row["sku"].casefold(),
+            *BENCHMARK_FAMILIES.get((provider, row["sku"]), ()),
+        }
+        if row["observed_plan"]:
+            compatible.add(row["observed_plan"].casefold())
         changes = observed_plans(db, sources, account, provider, at, now)
         confirmations[provider] = {
             "sku": row["sku"],
             "at": at,
             "observed_plan_at_confirmation": row["observed_plan"],
             "status": "superseded"
-            if any(r["plan"] not in compatible for r in changes)
+            if any(r["plan"].casefold() not in compatible for r in changes)
             else "confirmed",
         }
     return confirmations
