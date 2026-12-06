@@ -1,0 +1,29 @@
+name: Publish Trail
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Verify version and publish reviewed artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$GITHUB_REF_NAME" = "v$(python3 -c 'from trail import __version__; print(__version__)')"
+          gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status | grep -Eq '^(ahead|identical)$'
+          python3 -m unittest discover -s tests
+          python3 tools/package.py dist/vapor-trail.pyz
+          python3 -I dist/vapor-trail.pyz --version
+          cd dist
+          sha256sum vapor-trail.pyz > SHA256SUMS
+          bash ../tools/publish-release.sh "$GITHUB_REF_NAME"
