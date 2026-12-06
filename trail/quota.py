@@ -313,6 +313,8 @@ def forecast(
     # Native and daemon observations may report the same instant. Discard contradictions.
     moments = {}
     conflicts = set()
+    latest = {}
+    conflict_at = {}
     for row in db.execute(
         "SELECT * FROM ("
         + meter_sources(db)
@@ -323,14 +325,21 @@ def forecast(
             continue
         key = (row["provider"], row["bucket"], row["at"])
         previous = moments.get(key)
-        if previous is not None and (previous["used"], previous["reset"]) != (
-            row["used"],
-            row["reset"],
-        ):
-            conflicts.add(key)
-        moments[key] = row
+        if previous is not None:
+            plan_conflict = (
+                previous["plan"] and row["plan"] and previous["plan"] != row["plan"]
+            )
+            if plan_conflict or (previous["used"], previous["reset"]) != (
+                row["used"],
+                row["reset"],
+            ):
+                conflicts.add(key)
+                conflict_at[key[:2]] = key[2]
+        if previous is None or row["plan"] or not previous["plan"]:
+            moments[key] = row
+        latest[key[:2]] = key[2]
     for key, row in moments.items():
-        if key not in conflicts:
+        if key[2] > conflict_at.get(key[:2], -1):
             groups[key[:2]].append(row)
     calls = defaultdict(list)
     active = defaultdict(list)
@@ -368,6 +377,24 @@ def forecast(
         )
         for (provider, _), rows in groups.items()
     ]
+    for entry in reports:
+        if entry["bucket"].startswith("group-") and bucket is None:
+            entry["fit"] = "unknown"
+    for (provider, name), at in latest.items():
+        if (provider, name, at) in conflicts:
+            reports.append(
+                {
+                    "provider": provider,
+                    "bucket": name,
+                    "observed_at": at,
+                    "plan": None,
+                    "used_percent": None,
+                    "resets_at": None,
+                    "fit": "unknown",
+                    "conflicting_latest": True,
+                    "stale": now - at > 3600,
+                }
+            )
     # A verified plan change can retire meters. Otherwise a missing refresh stays unknown.
     current_plans = {}
     for entry in sorted(reports, key=lambda x: x["observed_at"]):

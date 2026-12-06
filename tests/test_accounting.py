@@ -168,3 +168,25 @@ class AccountState(unittest.TestCase):
         report = bucket_report(reads, calls, 5100, 1)
         self.assertEqual(report["fit"], "unknown")
         self.assertEqual(report["validation"]["held_out"], 0)
+
+    def test_latest_conflict_and_named_cap(self):
+        from trail.quota import forecast, schema
+
+        db = open_db(":memory:")
+        schema(db)
+        db.executescript("""DROP VIEW trail_native_meters;
+            CREATE VIEW trail_native_meters AS SELECT 'openai' provider,'P' account,'weekly' bucket,
+            1001 at,2300 reset,0 used,'pro' plan;""")
+        record(db, "P", "openai", "weekly", 100, 1900, 1000, "pro")
+        record(db, "P", "openai", "weekly", 100, 1900, 1001, "pro")
+        result = forecast(db, "P", requested=1, as_of=1002)
+        self.assertEqual(result["fit"], "unknown")
+        self.assertTrue(result["buckets"][0]["conflicting_latest"])
+        record(db, "Q", "anthropic", "group-fable-weekly", 100, 1900, 1000, "Ultra")
+        self.assertEqual(
+            forecast(db, "Q", 1, 1002, model="claude-opus-5-5")["fit"], "unknown"
+        )
+        self.assertEqual(
+            forecast(db, "Q", 1, 1002, bucket="group-fable-weekly")["fit"], "no"
+        )
+        db.close()
