@@ -1,7 +1,6 @@
 """Read-only advice from timestamped provider quota meters."""
 
 import argparse
-from importlib import resources
 from collections import defaultdict
 import json
 import math
@@ -9,14 +8,16 @@ import re
 from statistics import median
 import time
 
+from . import plans
 from . import calibration as mix_model
-from .pricing import price_call, fuel
+from .pricing import catalog, price_call, fuel
 
 DAY = 86400
 HISTORY = 28 * DAY
 
 
 def schema(db):
+    plans.schema(db)
     db.execute("""CREATE TABLE IF NOT EXISTS meters (
         provider TEXT NOT NULL, account TEXT NOT NULL, bucket TEXT NOT NULL,
         at INTEGER NOT NULL, reset INTEGER NOT NULL, used REAL NOT NULL,
@@ -309,20 +310,26 @@ def forecast(
     db, account, requested=None, as_of=None, bucket=None, model=None, mix=None
 ):
     now = int(time.time()) if as_of is None else as_of
+    sources = meter_sources(db)
+    confirmations = plans.effective(db, sources, account, now)
     groups = defaultdict(list)
     # Native and daemon observations may report the same instant. Discard contradictions.
     moments = {}
     conflicts = set()
     latest = {}
     conflict_at = {}
+    dated_plans = defaultdict(lambda: defaultdict(set))
     for row in db.execute(
         "SELECT * FROM ("
         + meter_sources(db)
         + ") WHERE account=? AND at BETWEEN ? AND ? ORDER BY at,live",
         (account, now - HISTORY, now),
     ):
-        if bucket is not None and row["bucket"] != bucket:
+        confirmation = confirmations.get(row["provider"])
+        if confirmation and row["at"] < confirmation["at"]:
             continue
+        if row["plan"]:
+            dated_plans[row["provider"]][row["at"]].add(row["plan"])
         key = (row["provider"], row["bucket"], row["at"])
         previous = moments.get(key)
         if previous is not None:
@@ -377,9 +384,6 @@ def forecast(
         )
         for (provider, _), rows in groups.items()
     ]
-    for entry in reports:
-        if entry["bucket"].startswith("group-") and bucket is None:
-            entry["fit"] = "unknown"
     for (provider, name), at in latest.items():
         if (provider, name, at) in conflicts:
             reports.append(
@@ -396,15 +400,49 @@ def forecast(
                 }
             )
     # A verified plan change can retire meters. Otherwise a missing refresh stays unknown.
-    current_plans = {}
-    for entry in sorted(reports, key=lambda x: x["observed_at"]):
-        if entry["plan"]:
-            current_plans[entry["provider"]] = entry["plan"]
     for entry in reports:
+        observed = dated_plans[entry["provider"]]
+        current = observed[max(observed)] if observed else set()
+        ambiguous = len(current) > 1
+        entry["conflicting_plan"] = ambiguous
+        if ambiguous:
+            entry["fit"] = "unknown"
+            for key in (
+                "hours_to_exhaustion_at_recent_clock_pace",
+                "reset_before_exhaustion_at_recent_pace",
+                "account_bound_active_hours_range",
+                "clock_hours_range",
+                "fuel_range_at_observation",
+                "token_mix_estimate_pp",
+            ):
+                entry[key] = None
         entry["historical_plan"] = bool(
-            entry["plan"] and current_plans.get(entry["provider"]) != entry["plan"]
+            entry["plan"] and current and not ambiguous and entry["plan"] not in current
         )
-    fits = [row["fit"] for row in reports if not row["historical_plan"]]
+    if bucket is not None:
+        reports = [entry for entry in reports if entry["bucket"] == bucket]
+    for entry in reports:
+        entry["model_scope"] = "shared"
+        if not entry["bucket"].startswith("group-"):
+            continue
+        scope = "unknown"
+        if (
+            entry["provider"] == "anthropic"
+            and entry["bucket"] == "group-fable-weekly"
+            and model in catalog()["anthropic"]
+        ):
+            if model.startswith("claude-fable-"):
+                scope = "applicable"
+            elif model.startswith(("claude-opus-", "claude-sonnet-", "claude-haiku-")):
+                scope = "inapplicable"
+        entry["model_scope"] = scope
+        if scope == "unknown" and bucket is None:
+            entry["fit"] = "unknown"
+    fits = [
+        row["fit"]
+        for row in reports
+        if not row["historical_plan"] and row["model_scope"] != "inapplicable"
+    ]
     fit = (
         "no"
         if "no" in fits
@@ -412,21 +450,11 @@ def forecast(
         if fits and all(v == "yes" for v in fits)
         else "unknown"
     )
-    measured_plans = {(r["provider"], r["plan"]) for r in reports if r["plan"]}
-    priors = json.loads(
-        resources.files("trail").joinpath("benchmarks.json").read_text()
-    )
-    matching = [
-        r
-        for r in priors["rows"]
-        if (r["provider"], r["plan"]) in measured_plans
-        and (not model or r["model"] == model)
-    ]
     return {
         "account": account,
         "as_of": now,
-        "published_benchmarks": matching,
-        "benchmark_date": priors["date"],
+        "plan_confirmations": confirmations,
+        **plans.references(reports, confirmations, now, model),
         "conflicting_observations": len(conflicts),
         "requested_fuel": requested,
         "fit": fit,
@@ -436,6 +464,7 @@ def forecast(
 
 
 def register(sub):
+    plans.register(sub, meter_sources)
     sub.add_parser(
         "accounts",
         help="list observed plans, quota windows and unattributed native readings",
