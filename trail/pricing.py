@@ -15,6 +15,17 @@ def catalog():
         return json.load(handle, parse_float=Decimal)["providers"]
 
 
+def reference_rates(provider, model):
+    """Look up the native model ID under the same pricing basis used for receipts."""
+    # Antigravity reports the effort setting in its model ID. Keep the original on the receipt.
+    if provider == "google" and model in (
+        "gemini-4-neon-medium",
+        "gemini-4-carbon-medium",
+    ):
+        model = model.removesuffix("-medium")
+    return catalog().get(provider, {}).get(model)
+
+
 def price_call(row):
     """Return integer microfuel for one request, or None for incomplete evidence.
 
@@ -24,13 +35,7 @@ def price_call(row):
     data = dict(row)
     provider = data.get("provider")
     model = data.get("model")
-    # Antigravity reports the effort setting in its model ID. Keep the original on the receipt.
-    if provider == "google" and model in (
-        "gemini-4-neon-medium",
-        "gemini-4-carbon-medium",
-    ):
-        model = model.removesuffix("-medium")
-    base = catalog().get(provider, {}).get(model)
+    base = reference_rates(provider, model)
     if not base:
         return None
     counts = {}

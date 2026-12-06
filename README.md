@@ -19,8 +19,8 @@ Vapor Trail normalizes every metered call into four disjoint token classes: fres
 Requires Python 3.9 or newer on macOS or Linux, with zero third-party packages. Download the immutable GitHub release zipapp and verify its attestation:
 
 ```sh
-gh release download v0.1.2 --repo vaportown/vapor-trail --pattern vapor-trail.pyz
-gh release verify-asset v0.1.2 vapor-trail.pyz --repo vaportown/vapor-trail
+gh release download v0.1.3 --repo vaportown/vapor-trail --pattern vapor-trail.pyz
+gh release verify-asset v0.1.3 vapor-trail.pyz --repo vaportown/vapor-trail
 python3 -I vapor-trail.pyz --version
 ```
 

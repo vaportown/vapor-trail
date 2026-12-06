@@ -10,7 +10,7 @@ import time
 
 from . import plans
 from . import calibration as mix_model
-from .pricing import catalog, price_call, fuel
+from .pricing import catalog, price_call, fuel, reference_rates
 
 DAY = 86400
 HISTORY = 28 * DAY
@@ -450,6 +450,8 @@ def forecast(
         if fits and all(v == "yes" for v in fits)
         else "unknown"
     )
+    providers = {row["provider"] for row in reports if not row["historical_plan"]}
+    has_price = bool(model and len(providers) == 1 and reference_rates(next(iter(providers)), model))
     return {
         "account": account,
         "as_of": now,
@@ -457,6 +459,7 @@ def forecast(
         **plans.references(reports, confirmations, now, model),
         "conflicting_observations": len(conflicts),
         "requested_fuel": requested,
+        "has_reference_price": has_price,
         "fit": fit,
         "buckets": reports,
         "scope": "observed buckets, prior workload mix, account-bound calls",

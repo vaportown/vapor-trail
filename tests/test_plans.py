@@ -28,6 +28,16 @@ class PlanTests(unittest.TestCase):
             bucket=bucket,
         )
 
+    def test_price_coverage_uses_native_variant_and_observed_provider(self):
+        self.assertFalse(self.report(model="gemini-4-carbon-medium")["has_reference_price"])
+        self.observe("pro", provider="google")
+        self.assertTrue(self.report(model="gemini-4-carbon-medium")["has_reference_price"])
+        self.assertFalse(self.report(model="gemini-4-carbon-high")["has_reference_price"])
+        self.assertFalse(self.report(model="gemini-44-carbon-medium")["has_reference_price"])
+        self.assertFalse(self.report(model="gpt-6.2-sol")["has_reference_price"])
+        self.observe("pro", provider="openai")
+        self.assertFalse(self.report(model="gpt-6.2-sol")["has_reference_price"])
+
     def test_confirmed_reference_separate_from_account_fit(self):
         self.observe("pro")
         self.assertEqual(self.report()["published_benchmarks"], [])
