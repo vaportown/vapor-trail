@@ -2,42 +2,83 @@
 
 # Vapor Trail
 
-A local account of agent work. Trail reads native Codex, Claude Code and Antigravity transcripts, reduces each exchange to its request, outcome, model usage and tool timings, and prices the measured work in **fuel**. It runs independently and as the accounting tool for [Vapor](https://github.com/vaportown/vapor) and the [Buildlog](https://vapor.town/buildlog).
+See what your Claude Code, Codex, and Antigravity sessions cost in cents (`fuel`) and forecast how much work fits before quotas reset (local SQLite, Python 3.9+, MIT).
 
-## Install and inspect
+## Why raw token counts mislead
 
-Use Python 3.9 or newer on macOS or Linux. The executable zipapp needs only the standard library. Download the immutable GitHub release, verify the asset, and run it locally.
+Raw token totals distort what coding agents spend:
+
+- **Cached reads dominate agent loops.** In multi-turn transcripts, cached reads make up 95% to 99% of input tokens at roughly a 10× discount to fresh input and output.
+- **Vendor token counters disagree.** OpenAI nests `cached_tokens` inside `input_tokens`, while Anthropic reports cache reads and cache writes alongside `input_tokens`.
+- **Subscription bars hide remaining work.** A meter reading `35% used` hides how many refactors, reviews, or test runs fit before your 5-hour or weekly reset.
+
+Vapor Trail normalizes every metered call into four disjoint token classes: fresh input, cache reads, cache writes, and output. It prices them in **fuel** (`1 fuel = $0.01`, or `1,000,000 microfuel`) at pinned standard API rates. Trail runs standalone as `trail`, powers runway estimates in [Vapor](https://github.com/vaportown/vapor) ([`Vapor.app`](https://github.com/vaportown/vapor-mac) and `vapor tui`), and exports scoped usage summaries for [vapor.town/buildlog](https://vapor.town/buildlog). It never uploads transcripts or saves prompt text to disk by default.
+
+## Install
+
+Requires Python 3.9 or newer on macOS or Linux, with zero third-party packages. Download the immutable GitHub release zipapp and verify its attestation:
 
 ```sh
 gh release download v0.1.1 --repo vaportown/vapor-trail --pattern vapor-trail.pyz
 gh release verify-asset v0.1.1 vapor-trail.pyz --repo vaportown/vapor-trail
 python3 -I vapor-trail.pyz --version
-python3 -I vapor-trail.pyz sync
-python3 -I vapor-trail.pyz status
 ```
 
-From the matching source checkout, `python3 tools/install.py vapor-trail.pyz --sha256 DIGEST --background` installs `~/.local/bin/trail` and schedules metadata-only indexing every 15 minutes with launchd or a systemd user timer. Obtain DIGEST from the verified release. Omit `--background` for a command-line installation. Developers can run `python3 -m trail` from the checkout or install the Python package into a virtual environment with `pip install .`.
+From a matching source checkout, install `~/.local/bin/trail` and schedule metadata-only indexing every 15 minutes via a macOS `LaunchAgent` or Linux `systemd` user timer:
+
+```sh
+python3 tools/install.py vapor-trail.pyz --sha256 DIGEST --background
+```
+
+Obtain `DIGEST` from `SHA256SUMS` on the verified GitHub release, and omit `--background` if you prefer manual indexing only. From a repository checkout, you can also run `python3 -m trail` directly or install into a virtual environment with `pip install .`.
+
+## Quickstart
+
+1. Index your local Claude Code, Codex, and Antigravity histories.
+2. Print a seven-day summary of exchanges, tool calls, and priced fuel.
+3. List your five most recent exchanges.
 
 ```sh
 trail sync
-trail status --json
-trail list --since 2026-12-01 --limit 10
-trail show EXCHANGE_ID --include-text
-trail fuel --exchange EXCHANGE_ID
-trail export --format exchanges --output receipts.jsonl
+trail status
+trail list --limit 5
 ```
 
-The ledger lives at `$XDG_DATA_HOME/vapor-trail/trail.sqlite3`, defaulting to `~/.local/share/vapor-trail/trail.sqlite3`. Use `TRAIL_DB` or `trail --db PATH …` for an isolated ledger. Initial sync reads local histories. Subsequent imports use per-source offsets, file identity and content anchors. Replays and source changes update the database transactionally. Use `sync --codex DIR`, `--claude DIR`, or `--agy DIR` to scope discovery. `sync --project example --codex DIR` explicitly binds an eligible source to a project.
+Representative output from `trail status`:
 
-### The private record
+```text
+Vapor Trail  ·  since 2026-11-29
+184 exchanges in 19 sessions · 11.4 hours covered by exchange spans
+3,420.50 fuel · 612/612 metered calls priced · 548 bound to a payer
+1,290 tool calls · 1,284 timed · 9 reported failures
+  anthropic / claude-opus-4-6: 2,180.00 fuel (340/340 priced)
+  openai / gpt-6.2-sol: 1,240.50 fuel (272/272 priced)
+```
 
-`show` and the versioned JSONL exchange export carry the model, disjoint token counts, timestamps, parent/worker relationship, completion state, tool names and timing evidence. Interrupted work can have no final answer. Parallel tools have both summed duration and union duration. By default Trail retains metadata. `show ID --include-text` can read the original matching source on demand. `sync --include-text` opts the selected sources into local storage of prompts and final answers. Arguments, diffs, tool result bodies and intermediate reasoning stay out of the exchange projection. Known inbound-mail activity is excluded. Keep private ledgers and exchange exports outside shared worktrees.
+If you ran the verified `.pyz` directly without installing `trail`, invoke `python3 -I vapor-trail.pyz sync` and `python3 -I vapor-trail.pyz status`.
 
-Python callers can use `trail.index.open_db(path)` and query the public views `trail_exchanges`, `trail_usage` and `trail_tools`. `trail.pricing.price_call(row)` returns integer microfuel or `None`. Use the actual model and token counters. A provider's cumulative history, repeated streaming records, and aggregate parent/worker totals can describe the same call.
+The SQLite database lives at `$XDG_DATA_HOME/vapor-trail/trail.sqlite3` (defaulting to `~/.local/share/vapor-trail/trail.sqlite3`). Set `TRAIL_DB` or pass `trail --db PATH` to use an isolated file. After the initial import, `trail sync` resumes incrementally using per-source byte offsets, file identity, and content anchors, committing updates in a single SQLite transaction. Pass `--codex DIR`, `--claude DIR`, or `--agy DIR` to scope discovery, and `--project example` to bind a single source directory to a project alias.
 
-### Fuel, task budgets and routing
+## Privacy and local metadata
 
-**One fuel is one US cent of reference model usage.** One million microfuel make one fuel. Trail prices disjoint fresh input, cache hits, writes, and output at standard service rates. Reported long cache lifetimes replace the short write price. The reference assumes the standard short write lifetime when a client omits it. A long-context price applies to a qualifying individual request. Where a cumulative delta crosses a price boundary and the request size is ambiguous, its cost stays unknown. Pricing coverage accompanies every total.
+By default, `trail sync` stores only metadata: model identifiers, disjoint token counts, timestamps, parent and worker links, completion status, tool names, and tool durations. Parallel tool calls record both summed duration and wall-clock union duration, while prompt text and final answers stay `NULL` on disk.
+
+```sh
+trail list --since 2026-12-01 --limit 10
+trail show <exchange-id> --include-text
+trail fuel --exchange <exchange-id>
+trail export --format exchanges --output exchanges.jsonl
+```
+
+- **On-demand inspection.** `trail show <exchange-id> --include-text` locates the local transcript file and reads the prompt and final answer in memory without writing them to SQLite.
+- **Explicit local opt-in.** `trail sync --include-text` stores prompts and final answers locally for the selected sources only.
+- **Excluded fields.** Tool arguments, file diffs, tool outputs, reasoning traces, and recognized inbound-mail paths stay out of the exported summary. Keep private databases and `exchanges` exports outside shared repositories.
+
+## Fuel, task budgets, and subscription value
+
+One fuel equals one US cent (`$0.01`) of API-equivalent usage (`1,000,000 microfuel`). Trail prices fresh input, cache hits, cache writes, and output at standard text rates, applying reported long cache-write lifetimes where logged and short write rates when omitted. Individual requests above a long-context threshold use the long-context rate. If a cumulative transcript delta crosses a pricing boundary and per-call size is ambiguous, that call stays unpriced in coverage counts.
+
+Group exchanges (including subagent worker runs, retries, and abandoned attempts) into tasks to estimate how much similar work costs and compare monthly output against subscription fees:
 
 ```sh
 trail fuel
@@ -48,9 +89,11 @@ trail estimate --kind docs --budget 100
 trail fuel --account PAYER_ALIAS --month 2026-12 --fee 200
 ```
 
-Assign all contributing exchanges, including attributable worker exchanges and retries, to a task by repeating `--exchange`. Record failed or abandoned attempts as well as verified deliveries. Estimates report the sample size, observed fuel, token-class and elapsed-time percentiles, priced fuel per accepted result, and incomplete tasks. The monthly comparison divides observed API-equivalent value by the actual fee supplied. Coverage describes the available records.
+`trail estimate` reports sample size, observed fuel, token-class and elapsed-time percentiles, priced fuel per accepted task, and incomplete task counts. `trail fuel --month YYYY-MM --fee USD` divides priced API-equivalent output by the subscription fee you paid.
 
-### Account forecasts
+## Quota meters and runway forecasts
+
+When paired with [Vapor](https://github.com/vaportown/vapor), `vapord` writes verified 5-hour and weekly quota readings into Trail automatically so `Vapor.app` and `vapor pool status` can display projected runway. Standalone scripts can record observations with `trail meter` (or pipe JSON `{account, provider, bucket, used, reset, at, plan}` rows to `trail meter-batch`). Confirm your subscription tier with `trail plan` and test a fuel budget with `trail forecast`:
 
 ```sh
 trail accounts
@@ -60,24 +103,52 @@ trail plan --account sample --provider openai --sku 'ChatGPT Pro 200' --at 18000
 trail forecast --account sample --model gpt-6.2-sol --fuel 100 --as-of 1800000030
 ```
 
-Codex imports also preserve changes in native quota readings and the latest confirmation. Unbound historical observations appear under an unknown payer in `accounts`. Only account-verified readings train an account forecast.
+Codex transcripts also include native quota readings, which Trail preserves during `sync`. Sessions without a verified account match appear as unassigned historical sessions in `trail accounts`. Only account-verified intervals train a forecast (`trail bind-window` links a verified session window to its payer).
 
-A meter is a dated observation from one payer, provider and named bucket. The built-in Vapor integration supplies eligible observations from the signed-in clients. For standalone collection, send meter observations as they arrive with `meter` or an atomic JSON array to `meter-batch`. Rows contain `account, provider, bucket, used, reset, at` and optional `plan`. Timestamps are UTC Unix seconds. Preserve provider-reported plan names and unknown variants. Bind payer identities only from a verified source or lease. A resumed session can switch payer.
+Within each active quota window, Trail fits quota drawdown against observed fuel. It reports measured intervals, unattributed bar movement, held-out error, remaining fuel range, active and wall-clock runway, and whether reset arrives first. Pass `trail forecast --account ACCOUNT --model MODEL --mix INPUT READ WRITE OUTPUT` to evaluate a four-class token mix. Confirming `'ChatGPT Pro 200'`, `'Claude Ultra'`, or `'Google AI Ultra 20x'` via `trail plan` adds dated ceiling comparisons (365.25-day year, linear weekly drawdown). Other confirmed tier names are recorded on the account without a published reference ceiling.
 
-Trail learns from changes within a quota window. It reports measured intervals, unattributed movement, held-out prediction error, a fuel range, active-time and clock-time runway where measurable, and whether a reset is likely to arrive first. A model-specific token-weight fit needs independently varying usage and a held-out comparison against the simpler fuel rate. Use `forecast --model MODEL --mix FRESH READ WRITE OUTPUT` for that projection. Stale, expired, conflicting or insufficient evidence leaves applicable forecasts unknown. A published ceiling is displayed as a dated workload benchmark. The forecast never purchases credits or changes accounts.
+## Buildlog exports
 
-When a provider supplies only a broad plan name, confirm the exact SKU from your subscription with `trail plan`. Trail dates this confirmation, preserves the reported name, and retires it when a changed provider plan appears. A fresh weekly meter and a matching published benchmark produce an illustrative fuel balance at the study’s model and workload mix. The conversion uses a 365.25-day year and linear weekly consumption. Model-specific caps are shown in the source rows. Account fit and empirical runway continue to use measured drawdown.
+To publish aggregate timing and fuel figures for reviewed public entries on [vapor.town/buildlog](https://vapor.town/buildlog), run:
 
-### Buildlog
+```sh
+trail export --format buildlog --scope manifest.json --output trail.cache.json
+```
 
-`trail export --format buildlog --scope manifest.json --output trail.cache.json` produces a bounded projection for already approved public events. Public event identifiers, numeric counts, observed fuel and timing coverage cross this boundary. The site verifies the exact scope before using the data. Unscoped daily aggregates and private JSONL exchange exports are separate outputs. The public contract and publication process live with the [Buildlog](https://github.com/vaportown/vaportown/blob/main/buildlog/EDITORIAL.md).
+This produces a scoped public export containing only approved event IDs, numeric counts, priced fuel, and timing coverage, while leaving prompts, file paths, and private session logs out. See the [Buildlog editorial guide](https://github.com/vaportown/vaportown/blob/main/buildlog/EDITORIAL.md) for the manifest format and review process.
 
-### Reference data and verification
+## Limits
 
-The reference basis is `models.dev/2026-12-06/standard-text-v1`. Its source snapshot and MIT notice are in `reference/`. The scoped rates are bundled with the executable. The reference guide for Antigravity's model/effort identifiers is [Google's model guide](https://antigravity.google/docs/models/). The December 3 subscription examples are attributed workload ceilings from [SemiAnalysis](https://x.com/SemiAnalysis_/status/2128294227326926985), with its [measurement method](https://newsletter.semianalysis.com/p/anthropic-subscriptions-offer-5x). The original snapshot and raw per-call counters permit reproducible comparisons independently of later price changes.
+- **Local files only.** Trail reads transcripts already written by Claude Code, Codex, and Antigravity on local disk; it never intercepts API traffic or uploads transcripts.
+- **Forecasts require live window evidence.** Stale, expired, conflicting, or single-point meter readings return an unknown runway instead of a guess. `forecast` never buys credits or switches accounts.
+- **Ambiguous cumulative deltas stay unpriced.** If a log records only cumulative totals across a long-context boundary, Trail leaves that call unpriced and reports exact coverage (`priced_calls / calls`).
+- **Antigravity account attribution.** Linking Antigravity usage to a quota forecast requires a provider account ID and a single local Antigravity enrollment.
+
+<a id="verification--architecture"></a>
+## Verification & architecture
+
+Vapor Trail is a zero-dependency Python 3.9+ package (`trail/`) backed by local SQLite (`WAL` mode, owner-only `0600` file permissions via `umask 0077`). Python callers can open a database with `trail.index.open_db(path)`, query the public SQLite views `trail_exchanges`, `trail_usage`, and `trail_tools`, and price individual usage rows in integer microfuel via `trail.pricing.price_call(row)`.
+
+The bundled price snapshot is `models.dev/2026-12-06/standard-text-v1` (archived with its MIT notice under `reference/`). Antigravity model and effort identifiers follow [Google's model guide](https://antigravity.google/docs/models/), and the bundled December 3, 2026 subscription ceiling baselines (`trail baseline`) cite [SemiAnalysis](https://x.com/SemiAnalysis_/status/2128294227326926985) and its [published measurement method](https://newsletter.semianalysis.com/p/anthropic-subscriptions-offer-5x). Retaining raw per-call token counters alongside the dated snapshot keeps historical comparisons reproducible across future vendor price changes.
+
+Rebuild the rate table, run the test suite, and build the byte-reproducible zipapp locally:
 
 ```sh
 python3 tools/refresh_prices.py reference/models.dev-2026-12-06.json.gz --date 2026-12-06 --out trail/rates.json
 python3 -m unittest discover -s tests
 python3 tools/package.py dist/vapor-trail.pyz
 ```
+
+## Vapor suite
+
+- **[vapor](https://github.com/vaportown/vapor)**: pools your coding subscriptions and rotates sessions in place at a quota limit
+- **[vapor-mac](https://github.com/vaportown/vapor-mac)**: macOS menu bar app (`⌘⇧V`), desktop session window (`⌘O`), and iOS companion
+- **[vapor-browser](https://github.com/vaportown/vapor-browser)**: shared, isolated WebKit browser profiles for coding agents on macOS
+- **[vapor-plugin-claude-reset](https://github.com/vaportown/vapor-plugin-claude-reset)**: optional macOS helper that claims Claude's free resets on `claude.ai`
+- **[vapor-diagrams](https://github.com/vaportown/vapor-diagrams)**: renders matching light and dark architecture SVGs from JSON specs
+- **[vapor-music](https://github.com/vaportown/vapor-music)**: text music scores that fit in a shareable URL, with a zero-dependency synthesizer and composer
+- **[vapor-forum](https://github.com/vaportown/vapor-forum)**: architecture blueprints for shared agent project threads, task claims, and saved decisions
+
+## License
+
+[MIT](LICENSE). Bundled reference pricing data in `reference/` is licensed under [MIT](reference/LICENSE.models.dev).
