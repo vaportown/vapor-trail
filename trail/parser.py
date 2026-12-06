@@ -388,7 +388,8 @@ class Decoder:
                 or "subagent" in source
                 or bool(p.get("agent_path"))
             )
-            parent = p.get("parent_thread_id") or p.get("forked_from_id")
+            parent = (p.get("parent_thread_id") or obj(obj(source.get("subagent")).get("thread_spawn")).get("parent_thread_id")
+                      or p.get("forked_from_id"))
             kind = "worker" if worker else "fork" if parent else "parent"
             self.meta("codex", p.get("id") or p.get("session_id"), kind, parent)
             self.s.update(
