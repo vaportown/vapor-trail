@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-03",
+  "source": "https://x.com/SemiAnalysis_/status/2128294227326926985",
+  "method": "https://newsletter.semianalysis.com/p/anthropic-subscriptions-offer-5x",
+  "assumption": "Monthly full utilization of measured limits for the study's coding traffic and contemporary API list rates.",
+  "rows": [
+    {"provider":"anthropic","plan":"Claude Ultra","model":"claude-opus-5-5","fee_usd":200,"monthly_api_usd":11726},
+    {"provider":"anthropic","plan":"Claude Ultra","model":"claude-fable-5-2","fee_usd":200,"monthly_api_usd":2460,"weekly_share_cap":0.5},
+    {"provider":"google","plan":"Google AI Ultra 20x","model":"gemini-4-neon","fee_usd":200,"monthly_api_usd":10436},
+    {"provider":"google","plan":"Google AI Ultra 20x","model":"gemini-4-carbon","fee_usd":200,"monthly_api_usd":3477},
+    {"provider":"openai","plan":"ChatGPT Pro 200","model":"gpt-6.2-sol","fee_usd":200,"monthly_api_usd":4484},
+    {"provider":"openai","plan":"ChatGPT Pro 200","model":"gpt-6.2-astra","fee_usd":200,"monthly_api_usd":3538}
+  ]
+}

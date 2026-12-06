@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vapor-trail"
+version = "0.1.0"
+description = "Local agent transcripts, model fuel, and subscription forecasts"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+dependencies = []
+[project.scripts]
+trail = "trail.cli:main"
+[tool.setuptools]
+packages = ["trail"]
+[tool.setuptools.package-data]
+trail = ["rates.json", "benchmarks.json"]

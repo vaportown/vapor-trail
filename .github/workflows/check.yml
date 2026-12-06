@@ -1,0 +1,21 @@
+name: Trail checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: Check Trail
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Validate local accounting and distribution
+        run: |
+          python3 -m unittest discover -s tests
+          python3 tools/package.py dist/vapor-trail.pyz
+          python3 tools/package.py dist/repeat.pyz
+          cmp dist/vapor-trail.pyz dist/repeat.pyz
+          python3 -I dist/vapor-trail.pyz --version
+          python3 -I dist/vapor-trail.pyz --db "$RUNNER_TEMP/trail.sqlite3" baseline
