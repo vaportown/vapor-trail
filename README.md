@@ -30,7 +30,7 @@ From a matching source checkout, install `~/.local/bin/trail` and schedule metad
 python3 tools/install.py vapor-trail.pyz --sha256 DIGEST --background
 ```
 
-Obtain `DIGEST` from `SHA256SUMS` on the verified GitHub release, and omit `--background` if you prefer manual indexing only. From a repository checkout, you can also run `python3 -m trail` directly or install into a virtual environment with `pip install .`.
+Obtain `DIGEST` from `SHA256SUMS` on the verified GitHub release, and omit `--background` if you prefer manual indexing only. From a repository checkout, you can also run `python3 -m trail` directly or install into a virtual environment with `pip install .`. To teach Claude Code, Codex, or Antigravity the `trail` workflow directly, install the bundled skill (`skills/vapor-trail/SKILL.md`) via `npx skills add vaportown/vapor-trail`.
 
 ## Quickstart
 
