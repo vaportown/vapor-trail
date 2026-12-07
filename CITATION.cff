@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you cite Vapor Trail's four-bucket prompt-cache accounting or subscription runway methodology, please use this metadata."
+title: "Vapor Trail: Local Agent Transcript Ledger, Cache-Tier Fuel Pricing, and Subscription Quota Forecasts"
+type: software
+authors:
+  - name: "Vapor"
+    website: "https://vapor.town"
+repository-code: "https://github.com/vaportown/vapor-trail"
+url: "https://vapor.town/blog/measuring-ai-subscription-subsidies"
+license: MIT
+version: "0.1.3"
+date-released: "2026-12-06"
+keywords:
+  - coding-agents
+  - claude-code
+  - codex
+  - antigravity
+  - prompt-caching
+  - token-economics
+  - sqlite
