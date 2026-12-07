@@ -9,6 +9,14 @@ description = "Local agent transcripts, model fuel, and subscription forecasts"
 requires-python = ">=3.9"
 license = {text = "MIT"}
 dependencies = []
+
+[project.urls]
+Homepage = "https://vapor.town/studio#trail"
+Repository = "https://github.com/vaportown/vapor-trail"
+"Engineering Market Map" = "https://vapor.town/blog/measuring-ai-subscription-subsidies"
+"Cost & Quota Calculator" = "https://vapor.town/tools/agent-cost-calculator"
+Issues = "https://github.com/vaportown/vapor-trail/issues"
+
 [project.scripts]
 trail = "trail.cli:main"
 [tool.setuptools]
