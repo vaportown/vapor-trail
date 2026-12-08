@@ -3,7 +3,7 @@
 use crate::error::{value, Error, Result};
 use crate::index::{self, ExportArgs, Filters, SyncArgs, SyncOptions};
 use crate::py::{self, object};
-use crate::{install, mission, plans, quota, status, tasks};
+use crate::{badge, install, mission, plans, quota, status, tasks};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -222,6 +222,14 @@ pub fn command() -> Command {
         .subcommand(
             sub("status", "show local activity, modeled fuel and measurement coverage")
                 .arg(opt("since").help("inclusive UTC date, defaults to seven days ago"))
+                .arg(flag("json")),
+        )
+        .subcommand(
+            sub("badge", "render a zero-prompt-byte GitHub README SVG scorecard snippet")
+                .arg(opt("days").value_parser(parse_int).default_value("30"))
+                .arg(opt("fee").value_parser(finite_number).default_value("200"))
+                .arg(opt("theme").value_parser(["dark", "paper"]).default_value("dark"))
+                .arg(flag("markdown").help("print Markdown snippet ready for README.md"))
                 .arg(flag("json")),
         )
         .subcommand(sub(
@@ -454,6 +462,16 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
         "baseline" => print(out, &crate::pricing::benchmarks()),
         "mission-receipt" => mission::command(db, out),
         "status" => status::display(db, s(m, "since").as_deref(), m.get_flag("json"), out),
+        "badge" => badge::command(
+            db,
+            &badge::BadgeArgs {
+                days: *m.get_one::<i64>("days").unwrap(),
+                fee: *m.get_one::<f64>("fee").unwrap(),
+                theme: s(m, "theme").unwrap_or_else(|| "dark".into()),
+                json: m.get_flag("json"),
+            },
+            out,
+        ),
         "meter-batch" => meter_batch(db, out),
         other => value(format!("unknown command: {other}")),
     }

@@ -20,10 +20,16 @@ Trail ships as one self-contained `trail` binary for macOS on Apple silicon (`aa
 
 ```sh
 target=aarch64-apple-darwin
-gh release download v0.2.0 --repo vaportown/vapor-trail --pattern "trail-$target" --pattern SHA256SUMS
-gh release verify-asset v0.2.0 "trail-$target" --repo vaportown/vapor-trail
+gh release download v0.2.1 --repo vaportown/vapor-trail --pattern "trail-$target" --pattern SHA256SUMS
+gh release verify-asset v0.2.1 "trail-$target" --repo vaportown/vapor-trail
 chmod 755 "trail-$target"
 "./trail-$target" --version
+```
+
+On macOS or Linux with Homebrew, you can also install `trail` directly from the official tap:
+
+```sh
+brew install vaportown/tap/vapor-trail
 ```
 
 Install `~/.local/bin/trail` and schedule metadata-only indexing every 15 minutes via a macOS `LaunchAgent` or Linux `systemd` user timer:
@@ -92,6 +98,12 @@ trail fuel --account PAYER_ALIAS --month 2026-12 --fee 200
 ```
 
 `trail estimate` reports sample size, observed fuel, token-class and elapsed-time percentiles, priced fuel per accepted task, and incomplete task counts. `trail fuel --month YYYY-MM --fee USD` divides priced API-equivalent output by the subscription fee you paid.
+
+To generate a ready-to-paste GitHub profile `README.md` SVG scorecard showing your 30-day API-equivalent spend, subscription subsidy multiple, and prompt-cache hit rate (with zero prompt bytes uploaded):
+
+```sh
+trail badge --markdown --days 30 --fee 200
+```
 
 ## Quota meters and runway forecasts
 

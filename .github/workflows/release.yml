@@ -56,10 +56,14 @@ jobs:
           HOME="$RUNNER_TEMP/home" "$RUNNER_TEMP/prefix/bin/trail" install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
           mkdir -p dist
           cp "$binary" "dist/trail-${{ matrix.target }}"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          python3 -I tools/build-wheel.py --binary "$binary" --target "${{ matrix.target }}" --version "$version" --out-dir dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: trail-${{ matrix.target }}
-          path: dist/trail-${{ matrix.target }}
+          path: |
+            dist/trail-${{ matrix.target }}
+            dist/vapor_trail-*.whl
           if-no-files-found: error
 
   publish:
@@ -84,6 +88,31 @@ jobs:
           set -eu
           cd dist
           chmod 755 trail-*
-          sha256sum trail-* > SHA256SUMS
+          sha256sum trail-* vapor_trail-*.whl > SHA256SUMS
           cat SHA256SUMS
-          bash ../tools/publish-release.sh "$GITHUB_REF_NAME" trail-* SHA256SUMS
+          bash ../tools/publish-release.sh "$GITHUB_REF_NAME" trail-* vapor_trail-*.whl SHA256SUMS
+
+  pypi:
+    name: Publish Python wheels to PyPI (Trusted Publisher)
+    needs: publish
+    if: vars.PYPI_TRUSTED_PUBLISHING == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: pypi
+      url: https://pypi.org/p/vapor-trail
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Keep only PEP 427 wheel files
+        run: |
+          mkdir -p wheels
+          cp dist/vapor_trail-*.whl wheels/
+      - uses: pypa/gh-action-pypi-publish@ed0c53931b1dc9bd32cbe73a98c7f6766f8a527e # v1.13.0
+        with:
+          packages-dir: wheels/
