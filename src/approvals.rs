@@ -48,8 +48,8 @@ pub fn schema(db: &Connection) -> Result<()> {
         CREATE VIEW IF NOT EXISTS trail_approvals AS
          SELECT a.rowid AS seq,a.* FROM vapor_approvals a WHERE a.rowid=(
           SELECT b.rowid FROM vapor_approvals b WHERE b.approval_id=a.approval_id
-          ORDER BY CASE b.state WHEN 'reviewing' THEN 0 WHEN 'escalated' THEN 1 ELSE 2 END DESC,
-          b.rowid DESC LIMIT 1);
+          ORDER BY CASE b.state WHEN 'reviewing' THEN 0 WHEN 'escalated' THEN 1 WHEN 'withdrawn' THEN 2 ELSE 3 END DESC,
+          coalesce(b.decided_at,b.requested_at) DESC, b.rowid DESC LIMIT 1);
     ",
     )?;
     Ok(())
@@ -219,7 +219,14 @@ pub fn record(db: &Connection, payload: &[u8], include_text: bool) -> Result<Val
 /// Lists approval requests as `vapor.approval` trail events, oldest first. Without
 /// `all`, each request appears once, in its latest state.
 pub fn list(db: &Connection, session: Option<&str>, all: bool) -> Result<Value> {
-    schema(db)?;
+    let exists: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='view' AND name='trail_approvals')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Ok(Value::Array(Vec::new()));
+    }
     let table = if all {
         "(SELECT rowid AS seq,* FROM vapor_approvals)"
     } else {
@@ -234,7 +241,8 @@ pub fn list(db: &Connection, session: Option<&str>, all: bool) -> Result<Value> 
         sql.push_str(" WHERE session=?");
         args.push(Sql::Text(s.to_owned()));
     }
-    sql.push_str(" ORDER BY requested_at, approval_id, seq");
+    // The sequence after the slash orders a session's approvals: s/2 before s/10.
+    sql.push_str(" ORDER BY requested_at, session, CAST(substr(approval_id, instr(approval_id,'/')+1) AS INTEGER), seq");
     let mut stmt = db.prepare(&sql)?;
     let rows = stmt.query_map(params_from_iter(args), |r| {
         let opt = |i: usize| -> rusqlite::Result<Value> { Ok(r.get::<_, Option<String>>(i)?.map_or(Value::Null, Value::String)) };
@@ -343,6 +351,48 @@ mod tests {
     }
 
     #[test]
+    fn approved_outranks_a_later_withdrawn_and_ties_go_to_the_later_decision() {
+        let db = db();
+        let mut withdrawn = record_json("withdrawn");
+        withdrawn["decided_at_secs"] = serde_json::json!(200);
+        record(&db, &batch(&[record_json("approved"), withdrawn]), true).unwrap();
+        assert_eq!(list(&db, None, false).unwrap()[0]["state"], "approved");
+
+        let db2 = Connection::open_in_memory().unwrap();
+        schema(&db2).unwrap();
+        let mut answered = record_json("answered");
+        answered["decided_at_secs"] = serde_json::json!(90 + 20);
+        record(&db2, &batch(&[answered, record_json("approved")]), true).unwrap();
+        assert_eq!(list(&db2, None, false).unwrap()[0]["state"], "answered");
+    }
+
+    #[test]
+    fn approvals_list_in_sequence_order_not_text_order() {
+        let db = db();
+        let mut second = record_json("approved");
+        second["approval_id"] = Value::String("vapor-1-2/10".into());
+        let mut first = record_json("approved");
+        first["approval_id"] = Value::String("vapor-1-2/2".into());
+        record(&db, &batch(&[second, first]), true).unwrap();
+        let ids: Vec<_> = list(&db, None, false)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["approval_id"].clone())
+            .collect();
+        assert_eq!(ids, vec![serde_json::json!("vapor-1-2/2"), serde_json::json!("vapor-1-2/10")]);
+    }
+
+    #[test]
+    fn listing_a_database_without_approvals_creates_nothing() {
+        let db = Connection::open_in_memory().unwrap();
+        assert_eq!(list(&db, None, false).unwrap(), serde_json::json!([]));
+        let tables: i64 = db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0)).unwrap();
+        assert_eq!(tables, 0);
+    }
+
+    #[test]
     fn text_is_stored_only_when_included() {
         let db = db();
         record(&db, &batch(&[record_json("approved")]), false).unwrap();
@@ -360,6 +410,14 @@ mod tests {
         let mut bad = record_json("approved");
         bad["approval_id"] = Value::String("someone-else/1".into());
         assert!(record(&db, &batch(&[record_json("escalated"), bad]), true).is_err());
+        // A record that passes validation but fails at insert rolls back the whole batch.
+        db.execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON vapor_approvals WHEN NEW.state='approved'
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+        .unwrap();
+        assert!(record(&db, &batch(&[record_json("escalated"), record_json("approved")]), true).is_err());
+        db.execute_batch("DROP TRIGGER refuse").unwrap();
         for (key, v) in [
             ("state", serde_json::json!("declined")),
             ("provider", serde_json::json!("gemini")),
@@ -399,6 +457,9 @@ mod tests {
         record(&db, &batch(&[record_json("approved")]), false).unwrap();
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(version, crate::index::VERSION);
+        drop(db);
+        let db = crate::index::open_db(&path.to_string_lossy()).unwrap();
+        assert_eq!(list(&db, None, false).unwrap().as_array().unwrap().len(), 1);
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }
