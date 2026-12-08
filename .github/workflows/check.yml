@@ -2,20 +2,58 @@ name: Trail checks
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+env:
+  CARGO_TERM_COLOR: always
+  # The Python implementation this binary replaced. The parity jobs replay its test suite.
+  REFERENCE_COMMIT: 297550991169232bce21b1fbb0f237a54730397e
 jobs:
   check:
     name: Check Trail
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Format, lint, and test
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Build the release binary twice and compare
+        run: |
+          cargo build --release --locked
+          cp target/release/trail "$RUNNER_TEMP/trail-first"
+          cargo clean --release
+          cargo build --release --locked
+          cmp target/release/trail "$RUNNER_TEMP/trail-first"
+          target/release/trail --version
+          target/release/trail --db "$RUNNER_TEMP/trail.sqlite3" baseline > /dev/null
+      - name: Reproduce the bundled reference rates
+        run: |
+          cargo run --locked --example refresh_prices -- reference/models.dev-2026-12-06.json.gz --date 2026-12-06 --out "$RUNNER_TEMP/rates.json"
+          cmp "$RUNNER_TEMP/rates.json" data/rates.json
+      - name: Replay the Trail 0.1 test suite against the binary
+        run: |
+          mkdir -p "$RUNNER_TEMP/reference"
+          git archive "$REFERENCE_COMMIT" trail tests | tar -x -C "$RUNNER_TEMP/reference"
+          python3 -I parity/harness.py "$RUNNER_TEMP/reference" target/release/trail
+      - name: Differential fuzzing against Trail 0.1
+        run: python3 -I parity/fuzz.py "$RUNNER_TEMP/reference" target/release/trail --cases 80 --seed "$GITHUB_RUN_NUMBER"
+
+  macos:
+    name: Test on macOS
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - name: Validate local accounting and distribution
-        run: |
-          python3 -m unittest discover -s tests
-          python3 tools/package.py dist/vapor-trail.pyz
-          python3 tools/package.py dist/repeat.pyz
-          cmp dist/vapor-trail.pyz dist/repeat.pyz
-          python3 -I dist/vapor-trail.pyz --version
-          python3 -I dist/vapor-trail.pyz --db "$RUNNER_TEMP/trail.sqlite3" baseline
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo test --locked

@@ -5,7 +5,7 @@ description: Price local Claude Code, Codex, and Antigravity JSONL transcripts a
 
 # vapor-trail (Local Agent Usage & Quota Forecasts)
 
-Use the `trail` CLI (`vaportown/vapor-trail`, Python 3.9+, zero third-party packages, MIT) to measure local Claude Code, OpenAI Codex CLI, and Google Antigravity token spend across fresh input, cache reads, cache writes, and output without storing prompt text on disk.
+Use the `trail` CLI (`vaportown/vapor-trail`, one self-contained binary for macOS and Linux, MIT) to measure local Claude Code, OpenAI Codex CLI, and Google Antigravity token spend across fresh input, cache reads, cache writes, and output without storing prompt text on disk.
 
 ## Core Commands
 

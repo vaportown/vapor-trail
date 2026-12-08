@@ -1,9 +1,5 @@
+/target/
+*.sqlite*
+dist/
 __pycache__/
 *.py[cod]
-*.sqlite*
-.venv/
-dist/
-build/
-*.egg-info/
-
-.ruff_cache/

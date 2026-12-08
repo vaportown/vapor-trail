@@ -1,32 +1,41 @@
 # Agent instructions (`vapor-trail`)
 
-Vapor Trail (`vaportown/vapor-trail`) is a zero-dependency Python 3.9+ CLI and library (`trail`) for macOS and Linux under the MIT License. It indexes local Claude Code, Codex, and Antigravity transcripts into SQLite, prices token usage in cents (`1 fuel = $0.01`), and forecasts subscription quota runway.
+Vapor Trail (`vaportown/vapor-trail`) is a Rust command-line tool and library (`trail`, crate `vapor-trail`) for macOS and Linux under the MIT License. It indexes local Claude Code, Codex, and Antigravity transcripts into SQLite, prices token usage in cents (`1 fuel = $0.01`), and forecasts subscription quota runway.
 
 ## Architecture and privacy invariants
 
-- **Standard library only (`Python >= 3.9`).** Keep runtime code in `trail/` and build scripts in `tools/` free of third-party dependencies so `vapor-trail.pyz` executes anywhere with `python3 -I`.
+- **One self-contained binary.** `trail` compiles SQLite in (`rusqlite` with `bundled`) and embeds `data/rates.json`, `data/benchmarks.json`, and both license texts. Keep runtime dependencies few and pinned by `Cargo.lock`, and build releases with `--locked`.
+- **Trail 0.1 compatibility.** Version 0.2 is a port of the Python 0.1 package (last Python commit `2975509`). Keep the command-line flags, JSON output bytes, exit statuses (1 for `trail: message` failures, 2 for usage errors), and database schema compatible so Vapor and existing databases keep working. `src/py.rs` reproduces the Python behaviors the output depends on: `json.dumps` spacing and escaping, float `repr`, `round`, Neumaier `sum`, truthiness, and `str()` of JSON values.
 - **Metadata-only storage by default.** `trail sync` must leave prompt and final answer columns `NULL` unless `--include-text` is explicitly passed. `trail show <id> --include-text` parses the local source file on demand without persisting text to SQLite. Never ingest recognized inbound-mail transcripts, tool argument bodies, or intermediate reasoning traces into exported summaries, and never commit private `.sqlite3` ledgers or `exchanges` JSONL files into repositories.
-- **Disjoint integer accounting.** Normalize vendor token fields into disjoint `fresh_input`, `cache_read`, `cache_write`, and `output` counts before pricing. Represent prices in integer microfuel (`1,000,000 microfuel = 1 fuel = $0.01`). Leave cumulative deltas that cross a pricing-tier boundary with ambiguous individual request sizes unpriced (`None`) rather than guessing.
+- **Disjoint integer accounting.** Normalize vendor token fields into disjoint `fresh_input`, `cache_read`, `cache_write`, and `output` counts before pricing. Represent prices in integer microfuel (`1,000,000 microfuel = 1 fuel = $0.01`), computed with exact decimal arithmetic and half-up rounding. Leave cumulative deltas that cross a pricing-tier boundary with ambiguous individual request sizes unpriced (`None`) rather than guessing.
 - **Verified account attribution.** Only quota intervals bound to a verified account match train `trail forecast`. Keep unverified native quota observations separated under unassigned historical sessions, and leave stale, conflicting, or under-observed forecasts unknown.
-- **Deterministic distribution.** `tools/package.py` writes `ZIP_STORED` entries with fixed `2026-01-01` timestamps, Unix modes, and bundled `LICENSE` and `LICENSE.models.dev` files. Repeated builds of one commit produce identical SHA-256 digests.
+- **Reproducible distribution.** Two release builds of one commit must produce identical bytes. CI checks this with `cmp`.
 
 ## Verification commands
 
-Run the full unit test suite and verify byte-identical `.pyz` packaging before opening or updating a pull request:
+Run these before opening or updating a pull request:
 
 ```sh
-python3 -m unittest discover -s tests -v
-python3 tools/package.py dist/vapor-trail.pyz
-python3 tools/package.py dist/repeat.pyz
-cmp dist/vapor-trail.pyz dist/repeat.pyz
-python3 -I dist/vapor-trail.pyz --version
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked
+mkdir -p /tmp/trail-reference && git archive 2975509 trail tests | tar -x -C /tmp/trail-reference
+python3 -I parity/harness.py /tmp/trail-reference target/release/trail
+python3 -I parity/fuzz.py /tmp/trail-reference target/release/trail --cases 80
 ```
 
-Remove untracked `dist/` artifacts before committing. When updating `reference/models.dev-*.json.gz`, regenerate `trail/rates.json` with:
+`parity/harness.py` replays the Python 0.1 test suite and repeats each call in the binary through the hidden `trail parity-call FUNCTION` subcommand (JSON arguments on stdin). It skips the few calls made while a test monkeypatches a Python constant; `src/index_tests.rs` covers those cases natively. `parity/fuzz.py` compares both implementations on seeded, mutated transcripts. A behavior change that intentionally departs from 0.1 needs a matching harness or fuzz exception and a note in `README.md`.
+
+When updating `reference/models.dev-*.json.gz`, regenerate the rate table with:
 
 ```sh
-python3 tools/refresh_prices.py reference/models.dev-2026-12-06.json.gz --date 2026-12-06 --out trail/rates.json
+cargo run --example refresh_prices -- reference/models.dev-2026-12-06.json.gz --date 2026-12-06 --out data/rates.json
 ```
+
+## Releases
+
+Bump `version` in `Cargo.toml` and `CITATION.cff`, merge to `main`, then push a `vX.Y.Z` tag on that commit. `release.yml` tests and builds `trail-x86_64-unknown-linux-gnu`, `trail-aarch64-unknown-linux-musl`, and `trail-aarch64-apple-darwin`, then publishes them with `SHA256SUMS` as an immutable GitHub release. Vapor pins the per-target digests in `scripts/trail-release.sha256`.
 
 ## Writing & documentation standards (`WRITING.md` & `STYLE.md`)
 
@@ -35,4 +44,4 @@ All prose in `README.md`, documentation, CLI help strings, and pull requests mus
 - **Three-altitude progressive disclosure.** Lead at Altitude 1 with the workflow problem and outcome, then step into Altitude 2 cause-and-effect mechanics. Place SQLite schema views, pricing boundaries, and calibration details in Altitude 3 (`## Verification & architecture`).
 - **Sentence discipline and punctuation.** Aim for 14 to 18 words per sentence (hard ceiling: 28 words), sentence-case headings, and strict Oxford commas (`A, B, and C`).
 - **Zero authored em dashes or hype.** Never write U+2014 em dashes, prose exclamation marks, all-caps emphasis, or AI-slop filler (`seamlessly`, `delve`, `landscape`, `unlock`). Avoid self-grading words (`plain`, `calm`, `honest`, `clean`, `lightweight`, `clear`, `simple`, `simply`, `just`, `completely`) and governance jargon (`exchange projection`, `bounded projection`, `unknown payer`, `admission`, `contract`).
-- **People and facts.** Address the reader as `"you"`, never `"the human"`, `"the operator"`, or `"end users"`. Verify every CLI subcommand, flag, rate snapshot ID, version, and license against `trail/` and `pyproject.toml`.
+- **People and facts.** Address the reader as `"you"`, never `"the human"`, `"the operator"`, or `"end users"`. Verify every CLI subcommand, flag, rate snapshot ID, version, and license against `src/` and `Cargo.toml`.

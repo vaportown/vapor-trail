@@ -1,0 +1,38 @@
+[package]
+name = "vapor-trail"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Local agent transcripts, model fuel, and subscription forecasts"
+license = "MIT"
+repository = "https://github.com/vaportown/vapor-trail"
+homepage = "https://vapor.town/studio#trail"
+readme = "README.md"
+include = ["src/**", "data/**", "LICENSE", "reference/LICENSE.models.dev", "README.md"]
+
+[lib]
+name = "vapor_trail"
+path = "src/lib.rs"
+
+[[bin]]
+name = "trail"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", default-features = false, features = ["std", "help", "usage", "error-context"] }
+indexmap = "2"
+libc = "0.2"
+regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = { version = "1.0.140", features = ["preserve_order"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+flate2 = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = "symbols"

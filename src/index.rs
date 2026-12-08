@@ -1,0 +1,1455 @@
+//! Local SQLite index for native agent exchange and usage records.
+
+use crate::db::{self, bind, bind_opt, int, opt_text, text};
+use crate::error::{value, Error, Result};
+use crate::parser::{self, key, session_key, Decoder, Retained, State, MAIL_PATH};
+use crate::pricing;
+use crate::py::{self, object, Num};
+use rusqlite::types::Value as Sql;
+use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+pub const VERSION: i64 = 5;
+pub const PARSER_REVISION: i64 = 4;
+const LINE_LIMIT: u64 = 16 * 1024 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    /// Unit tests lower the line limit or raise the parser revision, as Trail 0.1's tests patched them.
+    pub static TEST_LIMITS: std::cell::Cell<(u64, i64)> = const { std::cell::Cell::new((LINE_LIMIT, PARSER_REVISION)) };
+}
+
+#[cfg(not(test))]
+fn limits() -> (u64, i64) {
+    (LINE_LIMIT, PARSER_REVISION)
+}
+
+#[cfg(test)]
+fn limits() -> (u64, i64) {
+    TEST_LIMITS.with(std::cell::Cell::get)
+}
+const ANCHOR: u64 = 256;
+pub const APPLICATION_ID: i64 = 0x54524C31;
+pub const PROVIDERS: [(&str, &str); 3] = [("codex", "openai"), ("claude", "anthropic"), ("antigravity", "google")];
+
+pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS sources (
+ src TEXT PRIMARY KEY, harness TEXT NOT NULL, sid TEXT, session_key TEXT, parent TEXT,
+ kind TEXT, project TEXT, account TEXT, state TEXT NOT NULL DEFAULT '{}', cursor INTEGER NOT NULL DEFAULT 0,
+ dev TEXT, inode TEXT, size INTEGER, mtime TEXT, anchor TEXT, head TEXT, keep_text INTEGER NOT NULL DEFAULT 0,
+ active INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0, complete_rows INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS src_sid ON sources(sid,active);
+CREATE INDEX IF NOT EXISTS src_public ON sources(session_key,active);
+CREATE INDEX IF NOT EXISTS src_parent ON sources(parent,active);
+CREATE INDEX IF NOT EXISTS src_payer ON sources(account,sid) WHERE account IS NOT NULL;
+CREATE TABLE IF NOT EXISTS exchanges (
+ src TEXT NOT NULL REFERENCES sources(src) ON DELETE CASCADE, id TEXT NOT NULL, native_turn TEXT,
+ started REAL NOT NULL, ended REAL NOT NULL, status TEXT NOT NULL, prompt TEXT, final TEXT,
+ words INTEGER NOT NULL DEFAULT 0, chars INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, model TEXT, effort TEXT, service_tier TEXT, speed TEXT,
+ PRIMARY KEY(src,id));
+CREATE INDEX IF NOT EXISTS exchange_id ON exchanges(id);
+CREATE INDEX IF NOT EXISTS exchange_start ON exchanges(started,id);
+CREATE INDEX IF NOT EXISTS exchange_turn ON exchanges(src,native_turn,started);
+CREATE TABLE IF NOT EXISTS calls (
+ src TEXT NOT NULL REFERENCES sources(src) ON DELETE CASCADE, exchange_id TEXT NOT NULL, call_id TEXT NOT NULL,
+ model TEXT NOT NULL, timestamp REAL NOT NULL, input INTEGER NOT NULL, cache_read INTEGER NOT NULL,
+ cache_write INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER, cache_write_5m INTEGER,
+ cache_write_1h INTEGER, root_turn TEXT, method TEXT NOT NULL, effort TEXT, service_tier TEXT, speed TEXT, PRIMARY KEY(src,call_id));
+CREATE INDEX IF NOT EXISTS call_exchange ON calls(exchange_id,src,method);
+CREATE INDEX IF NOT EXISTS call_root ON calls(root_turn,timestamp);
+CREATE INDEX IF NOT EXISTS call_time ON calls(timestamp,src);
+CREATE INDEX IF NOT EXISTS call_source_time ON calls(src,timestamp);
+CREATE INDEX IF NOT EXISTS call_identity ON calls(call_id,src);
+CREATE TABLE IF NOT EXISTS tools (
+ src TEXT NOT NULL REFERENCES sources(src) ON DELETE CASCADE, exchange_id TEXT NOT NULL, tool_id TEXT NOT NULL,
+ name TEXT NOT NULL, started REAL NOT NULL, ended REAL, status TEXT NOT NULL, PRIMARY KEY(src,tool_id));
+CREATE INDEX IF NOT EXISTS tool_exchange ON tools(exchange_id,src);
+CREATE INDEX IF NOT EXISTS tool_time ON tools(started,src);
+CREATE TABLE IF NOT EXISTS billing_windows (
+ session TEXT NOT NULL, account TEXT NOT NULL, start REAL NOT NULL, end REAL NOT NULL,
+ CHECK (end>start), PRIMARY KEY(session,start,end,account));
+CREATE INDEX IF NOT EXISTS billing_windows_payer ON billing_windows(account,session);
+CREATE TABLE IF NOT EXISTS native_meter_segments (
+ src TEXT NOT NULL REFERENCES sources(src) ON DELETE CASCADE, bucket TEXT NOT NULL,
+ first_at REAL NOT NULL, last_at REAL NOT NULL, reset INTEGER NOT NULL, used REAL NOT NULL, plan TEXT,
+ window_minutes INTEGER, PRIMARY KEY(src,bucket,first_at));
+CREATE INDEX IF NOT EXISTS native_meter_recent ON native_meter_segments(last_at,src);
+CREATE INDEX IF NOT EXISTS native_meter_first ON native_meter_segments(first_at,src);
+CREATE INDEX IF NOT EXISTS native_meter_source_clock ON native_meter_segments(src,last_at);
+CREATE VIEW IF NOT EXISTS trail_native_meters AS
+ WITH points AS (
+  SELECT src,bucket,first_at AS at,reset,used,plan,window_minutes FROM native_meter_segments
+  UNION ALL SELECT src,bucket,last_at AS at,reset,used,plan,window_minutes FROM native_meter_segments WHERE last_at!=first_at)
+ SELECT 'openai' AS provider,
+ coalesce((SELECT w.account FROM billing_windows w WHERE w.session=s.sid AND w.start<=p.at AND p.at<w.end LIMIT 1),
+          s.account) AS account,p.bucket,p.at,p.reset,p.used,p.plan,s.sid AS session_id,p.window_minutes
+ FROM points p JOIN sources s ON p.src=s.src AND s.active=1;
+CREATE VIEW IF NOT EXISTS trail_exchanges AS
+ SELECT e.id,s.sid AS session_id,s.session_key,s.harness,s.kind,s.parent AS parent_session,e.native_turn,
+ e.started,e.ended,e.status,e.words,e.chars,s.project,e.model,e.effort,e.service_tier,e.speed FROM exchanges e
+ JOIN sources s ON s.src=e.src WHERE s.active=1 AND e.blocked=0;
+CREATE VIEW IF NOT EXISTS trail_usage AS
+ SELECT c.exchange_id,c.call_id,c.model,c.timestamp,
+ coalesce((SELECT w.account FROM billing_windows w WHERE w.session=s.sid
+           AND w.start<=c.timestamp AND w.end>c.timestamp LIMIT 1),s.account) AS account,c.input,c.cache_read,c.cache_write,c.output,
+ c.reasoning,c.cache_write_5m,c.cache_write_1h,
+ CASE s.harness WHEN 'codex' THEN 'openai' WHEN 'claude' THEN 'anthropic' WHEN 'antigravity' THEN 'google' END AS provider,
+ c.root_turn,c.method,c.effort,c.service_tier,c.speed FROM calls c JOIN sources s ON s.src=c.src AND s.active=1
+ JOIN exchanges e ON e.src=c.src AND e.id=c.exchange_id AND e.blocked=0
+ WHERE (c.method NOT IN ('total_delta','last_call') OR NOT EXISTS
+ (SELECT 1 FROM calls r WHERE r.exchange_id=c.exchange_id AND r.src=c.src AND r.method='receipt'))
+ AND (c.method NOT IN ('receipt','message') OR NOT EXISTS (
+ SELECT 1 FROM calls other JOIN sources os ON os.src=other.src AND os.active=1
+ WHERE other.call_id=c.call_id AND other.src!=c.src AND
+ (other.timestamp<c.timestamp OR (other.timestamp=c.timestamp AND other.src<c.src))));
+CREATE VIEW IF NOT EXISTS trail_tools AS
+ SELECT t.exchange_id,t.tool_id,t.name,t.started,t.ended,t.status FROM tools t
+ JOIN sources s ON s.src=t.src AND s.active=1 JOIN exchanges e ON e.src=t.src AND e.id=t.exchange_id AND e.blocked=0;
+";
+
+fn transaction<T>(db: &Connection, begin: &str, body: impl FnOnce() -> Result<T>) -> Result<T> {
+    db.execute_batch(begin)?;
+    match body() {
+        Ok(v) => {
+            db.execute_batch("COMMIT")?;
+            Ok(v)
+        }
+        Err(e) => {
+            let _ = db.execute_batch("ROLLBACK");
+            Err(e)
+        }
+    }
+}
+
+pub fn migrate(db: &Connection) -> Result<()> {
+    transaction(db, "BEGIN IMMEDIATE", || {
+        for table in ["calls", "exchanges"] {
+            let columns: HashSet<String> = db
+                .prepare(&format!("PRAGMA table_info({table})"))?
+                .query_map([], |r| r.get::<_, String>(1))?
+                .collect::<rusqlite::Result<_>>()?;
+            if !columns.is_empty() {
+                for field in ["effort", "service_tier", "speed"] {
+                    if !columns.contains(field) {
+                        db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {field} TEXT"))?;
+                    }
+                }
+            }
+        }
+        db.execute_batch("DROP VIEW IF EXISTS trail_usage")?;
+        db.execute_batch("DROP VIEW IF EXISTS trail_exchanges")?;
+        for sql in SCHEMA.split(';') {
+            if !py::strip(sql).is_empty() {
+                db.execute_batch(sql)?;
+            }
+        }
+        db.execute_batch(&format!("PRAGMA application_id={APPLICATION_ID}"))?;
+        db.execute_batch(&format!("PRAGMA user_version={VERSION}"))?;
+        Ok(())
+    })
+}
+
+static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A new, empty, owner-only file in `dir` whose name starts with `prefix`.
+pub fn temp_file(dir: &Path, prefix: &str) -> io::Result<(PathBuf, File)> {
+    let pid = std::process::id();
+    loop {
+        let n = TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let candidate = dir.join(format!("{prefix}{pid:x}{nanos:x}{n:x}"));
+        match fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&candidate) {
+            Ok(file) => return Ok((candidate, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn create_database(path: &Path) -> Result<()> {
+    // Never expose an uninitialized destination or replace a concurrent creator.
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let (stage, file) = temp_file(parent, ".trail-init-")?;
+    drop(file);
+    let result = (|| -> Result<()> {
+        {
+            let fresh = Connection::open(&stage)?;
+            migrate(&fresh)?;
+        }
+        match fs::hard_link(&stage, path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    })();
+    let _ = fs::remove_file(&stage);
+    result
+}
+
+/// `Path(p).expanduser()` for `~` and `~/...`.
+pub fn expanduser(p: &str) -> PathBuf {
+    if p == "~" || p.starts_with("~/") {
+        if let Some(home) = std::env::var_os("HOME") {
+            let mut out = PathBuf::from(home);
+            if p.len() > 2 {
+                out.push(&p[2..]);
+            }
+            return out;
+        }
+    }
+    PathBuf::from(p)
+}
+
+/// `pathlib` normalization: drop `.` parts, repeated separators, and a trailing slash.
+pub fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// `Path.absolute()`: join with the working directory without resolving symlinks.
+pub fn absolute(p: &Path) -> PathBuf {
+    if p.is_absolute() {
+        normalize(p)
+    } else {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+        normalize(&cwd.join(p))
+    }
+}
+
+pub fn path_str(p: &Path) -> String {
+    let s = p.to_string_lossy().into_owned();
+    if s.is_empty() {
+        ".".into()
+    } else {
+        s
+    }
+}
+
+/// Recognize a Trail database before permitting any SQLite writes or chmod.
+pub fn open_db(path: &str) -> Result<Connection> {
+    let memory = path == ":memory:";
+    let mut mode = None;
+    let target = if memory {
+        PathBuf::from(":memory:")
+    } else {
+        let path = expanduser(path);
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::os::unix::fs::DirBuilderExt::mode(fs::DirBuilder::new().recursive(true), 0o700).create(parent)?;
+        }
+        let info = match fs::symlink_metadata(&path) {
+            Ok(info) => info,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                create_database(&path)?;
+                fs::symlink_metadata(&path)?
+            }
+            Err(e) => return Err(e.into()),
+        };
+        // SAFETY: getuid has no preconditions.
+        let uid = unsafe { libc::getuid() };
+        if !info.file_type().is_file() || info.uid() != uid {
+            return value("Trail database must be an owner-controlled regular file");
+        }
+        // Check the permanent header without opening an unrelated SQLite database,
+        // which could otherwise recover its journal or create WAL sidecars.
+        let mut header = Vec::with_capacity(100);
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)?
+            .take(100)
+            .read_to_end(&mut header)?;
+        if header.len() != 100
+            || !header.starts_with(b"SQLite format 3\0")
+            || i64::from(u32::from_be_bytes(header[68..72].try_into().unwrap())) != APPLICATION_ID
+        {
+            return value("Existing file is not a Trail database");
+        }
+        mode = Some(info.permissions().mode());
+        path
+    };
+    let db = if memory {
+        Connection::open_in_memory()?
+    } else {
+        Connection::open_with_flags(
+            &target,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_URI,
+        )?
+    };
+    db.busy_timeout(Duration::from_secs(30))?;
+    db.set_prepared_statement_cache_capacity(64);
+    db.execute_batch("PRAGMA foreign_keys=ON")?;
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if !memory {
+        let app: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+        if app != APPLICATION_ID || !(1..=VERSION).contains(&version) {
+            return value("Unknown Trail database format");
+        }
+        if mode.is_some_and(|m| m & 0o077 != 0) {
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    if memory {
+        db.execute_batch("PRAGMA temp_store=MEMORY")?;
+    } else {
+        db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
+    }
+    if version < VERSION {
+        migrate(&db)?;
+    }
+    Ok(db)
+}
+
+/// `account_key(provider, native_account_id)`: the full SHA-256 hex digest.
+pub fn account_key(provider: &str, native_account_id: &str) -> String {
+    let digest = Sha256::digest(format!("{provider}:{native_account_id}").as_bytes());
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+}
+
+fn is_hex64(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| matches!(b, b'a'..=b'f' | b'0'..=b'9'))
+}
+
+pub fn default_roots() -> Vec<(&'static str, PathBuf)> {
+    let home = home();
+    let mut roots: Vec<(&'static str, PathBuf)> = ["sessions", "archived_sessions"]
+        .iter()
+        .map(|d| ("codex", home.join(".codex").join(d)))
+        .collect();
+    roots.push(("claude", home.join(".claude/projects")));
+    roots.push(("antigravity", home.join(".gemini/antigravity-cli/brain")));
+    let diocles = home.join(".local/state/diocles");
+    for (harness, prefix, child) in [("codex", "codex", "home/sessions"), ("claude", "claude", "config/projects")] {
+        for family in [format!("{prefix}-profiles"), format!("{prefix}-personal")] {
+            let directory = diocles.join(family);
+            let Ok(entries) = fs::read_dir(&directory) else { continue };
+            let mut profiles: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+            profiles.sort();
+            for profile in profiles {
+                let name = profile.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let link = fs::symlink_metadata(&profile).map(|m| m.file_type().is_symlink()).unwrap_or(false);
+                if is_hex64(&name) && !link {
+                    roots.push((harness, profile.join(child)));
+                    if harness == "codex" {
+                        roots.push((harness, profile.join("home/archived_sessions")));
+                    }
+                }
+            }
+        }
+    }
+    roots
+}
+
+fn is_symlink(p: &Path) -> bool {
+    fs::symlink_metadata(p).map(|m| m.file_type().is_symlink()).unwrap_or(false)
+}
+
+fn sorted_entries(dir: &Path) -> Option<Vec<(String, PathBuf, bool)>> {
+    let entries = fs::read_dir(dir).ok()?;
+    let mut out: Vec<(String, PathBuf, bool)> = entries
+        .filter_map(|e| {
+            let e = e.ok()?;
+            let path = e.path();
+            // os.walk classifies with is_dir(), which follows symlinks.
+            let is_dir = fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
+            Some((e.file_name().to_string_lossy().into_owned(), path, is_dir))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Some(out)
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Some(entries) = sorted_entries(dir) else { return };
+    let mut dirs = Vec::new();
+    for (name, path, is_dir) in entries {
+        if is_dir {
+            if !matches!(name.as_str(), "tool-results" | "file-history" | "debug" | "memory") && !MAIL_PATH.is_match(&name) {
+                dirs.push(path);
+            }
+        } else if name.ends_with(".jsonl")
+            && name != "journal.jsonl"
+            && name != "history.jsonl"
+            && !is_symlink(&path)
+            && !MAIL_PATH.is_match(&name)
+        {
+            out.push(path);
+        }
+    }
+    for d in dirs {
+        if !is_symlink(&d) {
+            walk(&d, out);
+        }
+    }
+}
+
+/// Native transcript files under one root, in the order Trail 0.1 visited them.
+pub fn discover(harness: &str, root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let root = normalize(root);
+    if fs::metadata(&root).map(|m| m.is_file()).unwrap_or(false) {
+        if !is_symlink(&root) && root.extension().is_some_and(|e| e == "jsonl") {
+            out.push(root);
+        }
+        return out;
+    }
+    if !fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false) || is_symlink(&root) {
+        return out;
+    }
+    if harness == "antigravity" {
+        let Some(children) = sorted_entries(&root) else { return out };
+        for (_, child, is_dir) in children {
+            if !is_dir {
+                continue;
+            }
+            let generated = child.join(".system_generated");
+            let logs = generated.join("logs");
+            let p = logs.join("transcript.jsonl");
+            if fs::symlink_metadata(&p).is_err() {
+                continue;
+            }
+            if ![&p, &logs, &generated, &child].iter().any(|x| is_symlink(x)) {
+                out.push(p);
+            }
+        }
+        return out;
+    }
+    walk(&root, &mut out);
+    out
+}
+
+pub fn native_agy(path: &Path) -> String {
+    let parent = path.parent();
+    if parent.and_then(Path::file_name).is_some_and(|n| n == "logs") {
+        path.ancestors()
+            .nth(3)
+            .and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        stem(path)
+    }
+}
+
+/// `Path.stem`.
+fn stem(path: &Path) -> String {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match name.rfind('.') {
+        Some(i) if i > 0 && i < name.len() - 1 => name[..i].to_owned(),
+        Some(i) if i > 0 && i == name.len() - 1 => name[..i].to_owned(),
+        _ => name,
+    }
+}
+
+fn digest_at(f: &mut File, start: u64, length: u64) -> io::Result<String> {
+    f.seek(SeekFrom::Start(start))?;
+    let mut buf = Vec::with_capacity(length as usize);
+    f.take(length).read_to_end(&mut buf)?;
+    Ok(Sha256::digest(&buf).iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn verify_static_binding(db: &Connection, sid: Option<&str>, account: Option<&str>) -> Result<()> {
+    if let (Some(sid), Some(account)) = (sid.filter(|s| !s.is_empty()), account.filter(|a| !a.is_empty())) {
+        let conflict: Option<i64> = db
+            .prepare_cached(
+                "SELECT 1 FROM billing_windows WHERE session=? AND account!=? UNION ALL \
+                 SELECT 1 FROM sources WHERE sid=? AND account IS NOT NULL AND account!=? LIMIT 1",
+            )?
+            .query_row(params![sid, account, sid, account], |r| r.get(0))
+            .optional()?;
+        if conflict.is_some() {
+            return value("Source account conflicts with verified native session identity");
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default, Clone)]
+pub struct SyncOptions {
+    pub keep_text: bool,
+    pub account: Option<String>,
+    pub project: Option<String>,
+    pub rebuild: bool,
+    pub read_exchange: Option<Vec<String>>,
+}
+
+/// Python `file.readline(limit)` over a buffered reader, tracking the offset.
+fn readline(reader: &mut BufReader<File>, limit: u64, pos: &mut u64) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    while (out.len() as u64) < limit {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            break;
+        }
+        let want = buf.len().min((limit - out.len() as u64) as usize);
+        if let Some(i) = buf[..want].iter().position(|b| *b == b'\n') {
+            out.extend_from_slice(&buf[..=i]);
+            reader.consume(i + 1);
+            break;
+        }
+        out.extend_from_slice(&buf[..want]);
+        reader.consume(want);
+    }
+    *pos += out.len() as u64;
+    Ok(out)
+}
+
+fn state_number(state: &State, k: &str) -> Option<f64> {
+    state.get(k).and_then(py::number_f64)
+}
+
+/// Atomically advance a source cursor through full newline-terminated records.
+pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions) -> Result<(&'static str, u64)> {
+    let path = normalize(path);
+    let src = key(&[harness, &path_str(&absolute(&path))]);
+    let followed = fs::metadata(&path)?;
+    if followed.is_dir() {
+        return Err(Error::Io(io::Error::new(
+            io::ErrorKind::IsADirectory,
+            format!("Is a directory: {}", py::repr_str(&path_str(&path))),
+        )));
+    }
+    if !followed.is_file() {
+        return Ok(("ignored", 0));
+    }
+    let mut f = File::open(&path)?;
+    let info = f.metadata()?;
+    if !info.is_file() {
+        return Ok(("ignored", 0));
+    }
+    let size = info.size();
+    let mtime_ns = i128::from(info.mtime()) * 1_000_000_000 + i128::from(info.mtime_nsec());
+    let signature = (info.dev().to_string(), info.ino().to_string(), size as i64, mtime_ns.to_string());
+    let keep_text = opts.keep_text;
+    transaction(db, "BEGIN IMMEDIATE", || {
+        let previous = db::first(db, "SELECT * FROM sources WHERE src=?", [&src])?;
+        let prev_s = |k: &str| previous.as_ref().and_then(|p| db::s(p, k)).map(str::to_owned);
+        let prev_i = |k: &str| previous.as_ref().and_then(|p| db::i(p, k)).unwrap_or(0);
+        if let (Some(_), Some(account), Some(stored)) = (&previous, &opts.account, prev_s("account")) {
+            if !account.is_empty() && !stored.is_empty() && account != &stored {
+                return value("Conflicting account binding for an indexed source");
+            }
+        }
+        if let (Some(_), Some(project), Some(stored)) = (&previous, &opts.project, prev_s("project")) {
+            if !project.is_empty() && !stored.is_empty() && project != &stored {
+                return value("Conflicting project binding for an indexed source");
+            }
+        }
+        let prior_state: State = match &previous {
+            Some(p) => serde_json::from_str(db::s(p, "state").unwrap_or("{}"))?,
+            None => State::new(),
+        };
+        let stored_revision = state_number(&prior_state, "parser_revision").unwrap_or(0.0);
+        let (_, parser_revision) = limits();
+        if stored_revision > parser_revision as f64 {
+            return value("A newer Trail parser created this source cursor; update Trail before syncing");
+        }
+        let enrich = previous.is_some() && keep_text && !py::truthy_opt(prior_state.get("text_complete"));
+        let replay = opts.rebuild || stored_revision != parser_revision as f64 || enrich;
+        let same_signature = previous.as_ref().is_some_and(|p| {
+            db::s(p, "dev") == Some(signature.0.as_str())
+                && db::s(p, "inode") == Some(signature.1.as_str())
+                && db::i(p, "size") == Some(signature.2)
+                && db::s(p, "mtime") == Some(signature.3.as_str())
+        });
+        let account_arg = opts.account.clone().filter(|a| !a.is_empty());
+        let project_arg = opts.project.clone().filter(|p| !p.is_empty());
+        if same_signature && !replay {
+            if account_arg.is_some() || project_arg.is_some() {
+                verify_static_binding(db, prev_s("sid").as_deref(), account_arg.as_deref())?;
+                db.execute(
+                    "UPDATE sources SET account=coalesce(account,?), project=coalesce(project,?) WHERE src=?",
+                    params![account_arg, project_arg, src],
+                )?;
+            }
+            return Ok(("unchanged", 0));
+        }
+        let mut cursor = previous.as_ref().map(|_| prev_i("cursor")).unwrap_or(0) as u64;
+        let resume = match &previous {
+            Some(p) if !replay => {
+                db::s(p, "dev") == Some(signature.0.as_str())
+                    && db::s(p, "inode") == Some(signature.1.as_str())
+                    && cursor <= size
+                    && size as i64 >= prev_i("size")
+                    && (prev_i("size") != size as i64 || cursor < size)
+                    && db::s(p, "head").map(str::to_owned) == Some(digest_at(&mut f, 0, ANCHOR.min(cursor))?)
+                    && db::s(p, "anchor").map(str::to_owned) == Some(digest_at(&mut f, cursor.saturating_sub(ANCHOR), cursor.min(ANCHOR))?)
+            }
+            _ => false,
+        };
+        let old_sid = prev_s("sid");
+        let account = account_arg.or_else(|| prev_s("account").filter(|a| !a.is_empty()));
+        let account = account.or_else(|| prev_s("account"));
+        let project = project_arg.or_else(|| prev_s("project"));
+        let mut retained: Retained = HashMap::new();
+        let (mut state, mut skipped, mut rows): (State, i64, i64);
+        if resume {
+            state = prior_state.clone();
+            skipped = prev_i("skipped");
+            rows = prev_i("complete_rows");
+        } else {
+            if previous.is_some() && prev_i("keep_text") != 0 && !keep_text {
+                // Re-run the current privacy filters only for text individually
+                // retained before the upgrade. Later private prompts stay absent.
+                let mut statement = db.prepare(
+                    "SELECT id,prompt IS NOT NULL,final IS NOT NULL FROM exchanges WHERE src=? AND blocked=0 \
+                     AND (prompt IS NOT NULL OR final IS NOT NULL)",
+                )?;
+                let found = statement.query_map([&src], |r| {
+                    Ok((r.get::<_, String>(0)?, (r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)))
+                })?;
+                for item in found {
+                    let (id, flags) = item?;
+                    retained.insert(id, flags);
+                }
+            }
+            db.execute("DELETE FROM sources WHERE src=?", [&src])?;
+            db.execute("INSERT INTO sources(src,harness) VALUES(?,?)", params![src, harness])?;
+            cursor = 0;
+            skipped = 0;
+            rows = 0;
+            state = State::new();
+            state.insert("harness".into(), Value::String(harness.into()));
+            state.insert("kind".into(), Value::String("parent".into()));
+            let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let in_subagents = path.components().any(|c| c.as_os_str() == "subagents");
+            state.insert("worker_file".into(), Value::Bool(file_name.starts_with("agent-") || in_subagents));
+            let parent = path.parent().map(path_str).unwrap_or_else(|| ".".into());
+            state.insert("mail_path".into(), Value::Bool(MAIL_PATH.is_match(&parent)));
+        }
+        if let Some(ids) = &opts.read_exchange {
+            let file: String = db.query_row("PRAGMA database_list", [], |r| r.get(2))?;
+            if !file.is_empty() {
+                return value("On-demand transcript text requires a memory-only database");
+            }
+            retained = ids.iter().map(|id| (id.clone(), (true, true))).collect();
+        }
+        let retained_nonempty = !retained.is_empty();
+        let mut dec = Decoder::new(db, src.clone(), state, keep_text, retained);
+        if harness == "antigravity" && !py::truthy_opt(dec.s.get("sid")) {
+            let native = native_agy(&path);
+            let public: String = native.chars().take(6).collect();
+            dec.meta(harness, Some(&Value::String(native.clone())), "parent", None, Some(&public));
+        }
+        let start_cursor = cursor;
+        f.seek(SeekFrom::Start(cursor))?;
+        let mut reader = BufReader::with_capacity(1 << 20, f.try_clone()?);
+        while cursor < size {
+            let pos = cursor;
+            let mut tell = cursor;
+            let (line_limit, _) = limits();
+            let mut raw = readline(&mut reader, (size - pos).min(line_limit + 1), &mut tell)?;
+            let oversized = raw.len() as u64 > line_limit;
+            if oversized {
+                while !raw.is_empty() && raw.last() != Some(&b'\n') && tell < size {
+                    raw = readline(&mut reader, (size - tell).min(1024 * 1024), &mut tell)?;
+                }
+            }
+            if raw.last() != Some(&b'\n') {
+                break;
+            }
+            cursor = tell;
+            if oversized {
+                skipped += 1;
+                continue;
+            }
+            match serde_json::from_slice::<Value>(&raw) {
+                Ok(Value::Object(row)) => {
+                    match harness {
+                        "codex" => dec.codex(&row, pos)?,
+                        "claude" => dec.claude(&row, pos)?,
+                        _ => dec.antigravity(&row, pos)?,
+                    }
+                    rows += 1;
+                }
+                Ok(_) => {}
+                Err(_) => skipped += 1,
+            }
+        }
+        let mut state = dec.s;
+        state.insert("parser_revision".into(), Value::from(limits().1));
+        let text_complete = keep_text || (resume && cursor == start_cursor && py::truthy_opt(prior_state.get("text_complete")));
+        state.insert("text_complete".into(), Value::Bool(text_complete));
+        let sid = state.get("sid").and_then(Value::as_str).map(str::to_owned);
+        verify_static_binding(db, sid.as_deref(), account.as_deref())?;
+        // Context upgrades are explicit; money and account identity never follow the filename.
+        let anchor = digest_at(&mut f, cursor.saturating_sub(ANCHOR), ANCHOR.min(cursor))?;
+        let head = digest_at(&mut f, 0, ANCHOR.min(cursor))?;
+        let keep_column = keep_text || retained_nonempty || (resume && prev_i("keep_text") != 0);
+        db.execute(
+            "UPDATE sources SET sid=?,session_key=?,parent=?,kind=?,account=?,project=?,state=?,
+                cursor=?,dev=?,inode=?,size=?,mtime=?,anchor=?,head=?,keep_text=?,skipped=?,complete_rows=?
+                WHERE src=?",
+            params_from_iter([
+                bind_opt(state.get("sid")),
+                bind_opt(state.get("session_key")),
+                bind_opt(state.get("parent")),
+                bind_opt(state.get("kind")),
+                opt_text(account.clone()),
+                opt_text(project.clone()),
+                text(py::dumps(&Value::Object(state.clone()), py::COMPACT)),
+                int(cursor as i64),
+                text(&signature.0),
+                text(&signature.1),
+                int(signature.2),
+                text(&signature.3),
+                text(anchor),
+                text(head),
+                int(i64::from(keep_column)),
+                int(skipped),
+                int(rows),
+                text(&src),
+            ]),
+        )?;
+        let sids: BTreeSet<String> = [old_sid, sid].into_iter().flatten().collect();
+        for sid in sids {
+            db.execute("UPDATE sources SET active=0 WHERE sid=? AND active!=0", [&sid])?;
+            db.execute(
+                "UPDATE sources SET active=1 WHERE src=(SELECT src FROM sources WHERE sid=?
+                    ORDER BY complete_rows DESC,cursor DESC,keep_text DESC,src ASC LIMIT 1)",
+                [&sid],
+            )?;
+        }
+        Ok((if resume { "appended" } else { "indexed" }, cursor - start_cursor))
+    })
+}
+
+static SAFE_ACCOUNT: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9_-]{1,128}\z").unwrap());
+static SAFE_PROJECT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9_-]{1,80}\z").unwrap());
+static SAFE_SESSION: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9_-]{1,160}\z").unwrap());
+
+pub fn safe_account(s: &str) -> bool {
+    SAFE_ACCOUNT.is_match(s)
+}
+
+pub struct SyncArgs {
+    pub codex: Vec<String>,
+    pub claude: Vec<String>,
+    pub agy: Vec<String>,
+    pub rebuild: bool,
+    pub include_text: bool,
+    pub account: Option<String>,
+    pub project: Option<String>,
+}
+
+pub fn cmd_sync(db: &Connection, args: &SyncArgs, out: &mut dyn Write) -> Result<()> {
+    let provided: Vec<(&'static str, &String)> = args
+        .codex
+        .iter()
+        .map(|p| ("codex", p))
+        .chain(args.claude.iter().map(|p| ("claude", p)))
+        .chain(args.agy.iter().map(|p| ("antigravity", p)))
+        .collect();
+    let account = args.account.clone().filter(|a| !a.is_empty());
+    let project = args.project.clone().filter(|p| !p.is_empty());
+    if (account.is_some() || project.is_some()) && provided.len() != 1 {
+        return value("Account and project bindings require one explicit, verified transcript root");
+    }
+    if let Some(a) = &account {
+        if !SAFE_ACCOUNT.is_match(a) {
+            return value("Use an opaque account label without email or path components");
+        }
+    }
+    if let Some(p) = &project {
+        if !SAFE_PROJECT.is_match(p) {
+            return value("Project must be a public-safe short alias");
+        }
+    }
+    for (_, p) in &provided {
+        if fs::symlink_metadata(expanduser(p)).is_err() && fs::metadata(expanduser(p)).is_err() {
+            return value("Explicit transcript source does not exist");
+        }
+        if fs::metadata(expanduser(p)).is_err() {
+            return value("Explicit transcript source does not exist");
+        }
+    }
+    let roots: Vec<(&str, PathBuf)> = if provided.is_empty() {
+        default_roots()
+    } else {
+        provided.iter().map(|(h, p)| (*h, expanduser(p))).collect()
+    };
+    let mut counts: Map<String, Value> = Map::new();
+    for k in ["indexed", "appended", "unchanged", "ignored", "unavailable", "bytes_processed"] {
+        counts.insert(k.into(), Value::from(0));
+    }
+    let bump = |counts: &mut Map<String, Value>, k: &str, n: u64| {
+        let current = counts.get(k).and_then(Value::as_u64).unwrap_or(0);
+        counts.insert(k.into(), Value::from(current + n));
+    };
+    let mut seen = HashSet::new();
+    let opts = SyncOptions {
+        keep_text: args.include_text,
+        account,
+        project,
+        rebuild: args.rebuild,
+        read_exchange: None,
+    };
+    for (h, root) in roots {
+        for path in discover(h, &root) {
+            let source = (h, path_str(&absolute(&path)));
+            if !seen.insert(source) {
+                continue;
+            }
+            match sync_file(db, h, &path, &opts) {
+                Ok((status, bytes)) => {
+                    bump(&mut counts, status, 1);
+                    bump(&mut counts, "bytes_processed", bytes);
+                }
+                Err(Error::Io(e)) if matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound) => {
+                    bump(&mut counts, "unavailable", 1);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    let skipped: i64 = db.query_row("SELECT coalesce(sum(skipped),0) FROM sources", [], |r| r.get(0))?;
+    counts.insert("skipped_records".into(), Value::from(skipped));
+    writeln!(out, "{}", py::dumps(&Value::Object(counts), py::DEFAULT.sorted()))?;
+    Ok(())
+}
+
+/// `datetime.combine(date.fromisoformat(value), midnight, utc).timestamp()`.
+pub fn validate_date(value: &str) -> Result<f64> {
+    parser::iso_date(value).map(|days| (days * 86400) as f64).map_err(Error::Value)
+}
+
+#[derive(Default)]
+pub struct Filters {
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub project: Option<String>,
+}
+
+fn filters(args: &Filters, alias: &str) -> Result<(String, Vec<Sql>)> {
+    let mut clauses = Vec::new();
+    let mut values = Vec::new();
+    if let Some(since) = args.since.as_deref().filter(|s| !s.is_empty()) {
+        clauses.push(format!("{alias}.started>=?"));
+        values.push(Sql::Real(validate_date(since)?));
+    }
+    if let Some(until) = args.until.as_deref().filter(|s| !s.is_empty()) {
+        clauses.push(format!("{alias}.started<?"));
+        values.push(Sql::Real(validate_date(until)?));
+    }
+    if let Some(project) = args.project.as_deref().filter(|s| !s.is_empty()) {
+        clauses.push(format!("{alias}.project=?"));
+        values.push(text(project));
+    }
+    let clause = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", clauses.join(" AND "))
+    };
+    Ok((clause, values))
+}
+
+/// Unknown or custom model names can contain private fine-tune slugs or gateway aliases.
+fn public_model(model: &Value) -> Value {
+    if let Some(name) = model.as_str() {
+        if pricing::catalog()
+            .values()
+            .any(|models| models.as_object().is_some_and(|m| m.contains_key(name)))
+        {
+            return model.clone();
+        }
+    }
+    Value::String("unknown".into())
+}
+
+fn add(entry: &mut Map<String, Value>, k: &str, n: i64) {
+    let current = entry.get(k).and_then(Value::as_i64).unwrap_or(0);
+    entry.insert(k.into(), Value::from(current + n));
+}
+
+fn sql_rows(db: &Connection, sql: &str, values: &[Sql]) -> Result<Vec<Vec<Value>>> {
+    let mut statement = db.prepare(sql)?;
+    let n = statement.column_count();
+    let rows = statement.query_map(params_from_iter(values.iter()), |r| {
+        (0..n).map(|i| Ok(db::cell(r.get_ref(i)?))).collect()
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn sort_key(v: &Value) -> String {
+    v.as_str().map(str::to_owned).unwrap_or_default()
+}
+
+pub fn daily(db: &Connection, args: &Filters) -> Result<Value> {
+    let (clause, values) = filters(args, "e")?;
+    let mut totals: Vec<((String, String, String), Map<String, Value>)> = Vec::new();
+    let mut index: HashMap<(String, String, String), usize> = HashMap::new();
+    let mut group = |day: &Value, provider: &Value, model: &Value| -> usize {
+        let public = public_model(model);
+        let k = (sort_key(day), sort_key(provider), sort_key(&public));
+        if let Some(i) = index.get(&k) {
+            return *i;
+        }
+        let entry = object([
+            ("day", day.clone()),
+            ("provider", provider.clone()),
+            ("model", public),
+            ("exchanges", Value::from(0)),
+            ("completed", Value::from(0)),
+            ("calls", Value::from(0)),
+            ("input", Value::from(0)),
+            ("cache_read", Value::from(0)),
+            ("cache_write", Value::from(0)),
+            ("output", Value::from(0)),
+            ("tool_calls", Value::from(0)),
+            ("tool_ms", Value::from(0)),
+            ("timed_tools", Value::from(0)),
+        ]);
+        totals.push((k.clone(), entry.as_object().unwrap().clone()));
+        index.insert(k, totals.len() - 1);
+        totals.len() - 1
+    };
+    let to_i = |v: &Value| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).unwrap_or(0);
+    let selected = format!(" FROM trail_exchanges e{clause}");
+    let rows = sql_rows(
+        db,
+        &format!("SELECT date(e.started,'unixepoch'), e.harness, e.model, count(*),\n          sum(e.status='completed'){selected} GROUP BY 1,2,3"),
+        &values,
+    )?;
+    let mut pending = Vec::new();
+    for r in rows {
+        let i = group(&r[0], &r[1], &r[2]);
+        pending.push((i, vec![("exchanges", to_i(&r[3])), ("completed", to_i(&r[4]))]));
+    }
+    let rows = sql_rows(
+        db,
+        &format!(
+            "SELECT date(c.timestamp,'unixepoch'),e.harness,c.model,count(*),
+           sum(c.input),sum(c.cache_read),sum(c.cache_write),sum(c.output)
+           FROM trail_exchanges e JOIN trail_usage c ON c.exchange_id=e.id{clause} GROUP BY 1,2,3"
+        ),
+        &values,
+    )?;
+    for r in rows {
+        let i = group(&r[0], &r[1], &r[2]);
+        let fields = ["calls", "input", "cache_read", "cache_write", "output"];
+        pending.push((i, fields.iter().zip(&r[3..]).map(|(k, v)| (*k, to_i(v))).collect()));
+    }
+    let rows = sql_rows(
+        db,
+        &format!(
+            "SELECT date(t.started,'unixepoch'),e.harness,e.model,count(*),
+           coalesce(round(sum((t.ended-t.started)*1000)),0),count(t.ended)
+           FROM trail_exchanges e JOIN trail_tools t ON t.exchange_id=e.id{clause} GROUP BY 1,2,3"
+        ),
+        &values,
+    )?;
+    for r in rows {
+        let i = group(&r[0], &r[1], &r[2]);
+        let fields = ["tool_calls", "tool_ms", "timed_tools"];
+        pending.push((i, fields.iter().zip(&r[3..]).map(|(k, v)| (*k, to_i(v))).collect()));
+    }
+    for (i, adds) in pending {
+        for (k, n) in adds {
+            add(&mut totals[i].1, k, n);
+        }
+    }
+    totals.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(object([
+        ("schema", Value::String("vapor-trail.buildlog.v1".into())),
+        ("days", Value::Array(totals.into_iter().map(|(_, v)| Value::Object(v)).collect())),
+        (
+            "coverage",
+            object([
+                ("usage", Value::String("observed calls or cumulative deltas".into())),
+                ("time", Value::String("UTC".into())),
+                ("tool_ms", Value::String("sum of paired tool intervals".into())),
+                ("scope", Value::String("selected local exchanges".into())),
+            ]),
+        ),
+    ]))
+}
+
+fn f(m: &Map<String, Value>, k: &str) -> f64 {
+    m.get(k).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+pub fn exchange_detail(db: &Connection, eid: &str, include_text: bool) -> Result<Map<String, Value>> {
+    let Some(row) = db::first(db, "SELECT * FROM trail_exchanges WHERE id=?", [eid])? else {
+        return value("Unknown exchange");
+    };
+    let segments =
+        if db::s(&row, "harness") == Some("codex") && db::s(&row, "kind") != Some("worker") && py::truthy_opt(row.get("native_turn")) {
+            db::maps(
+                db,
+                "SELECT * FROM trail_exchanges WHERE session_id=? AND native_turn=?
+            ORDER BY started,(SELECT min(rowid) FROM exchanges WHERE id=trail_exchanges.id)",
+                params_from_iter([bind_opt(row.get("session_id")), bind_opt(row.get("native_turn"))]),
+            )?
+        } else {
+            vec![row]
+        };
+    let first = &segments[0];
+    let last = &segments[segments.len() - 1];
+    let ids: Vec<Value> = segments.iter().map(|r| r["id"].clone()).collect();
+    let ids_json = py::dumps(&Value::Array(ids), py::DEFAULT);
+    let mut result = first.clone();
+    if Some(eid) != db::s(first, "id") {
+        result.insert("selected_exchange_id".into(), Value::String(eid.into()));
+    }
+    let ended = segments.iter().map(|r| f(r, "ended")).fold(f64::NEG_INFINITY, f64::max);
+    let ended_value = segments
+        .iter()
+        .map(|r| r["ended"].clone())
+        .fold(None::<Value>, |best, v| match best {
+            Some(b) if b.as_f64().unwrap_or(0.0) >= v.as_f64().unwrap_or(0.0) => Some(b),
+            _ => Some(v),
+        });
+    result.insert("ended".into(), ended_value.unwrap_or_else(|| py::float_value(ended)));
+    result.insert("status".into(), last["status"].clone());
+    result.insert(
+        "words".into(),
+        Value::from(segments.iter().map(|r| db::i(r, "words").unwrap_or(0)).sum::<i64>()),
+    );
+    result.insert(
+        "chars".into(),
+        Value::from(segments.iter().map(|r| db::i(r, "chars").unwrap_or(0)).sum::<i64>()),
+    );
+    let mut prompts: Vec<Map<String, Value>> = segments
+        .iter()
+        .filter(|r| db::i(r, "words").unwrap_or(0) > 0)
+        .map(|r| {
+            object([
+                ("id", r["id"].clone()),
+                ("started", r["started"].clone()),
+                ("words", r["words"].clone()),
+                ("chars", r["chars"].clone()),
+            ])
+            .as_object()
+            .unwrap()
+            .clone()
+        })
+        .collect();
+    if include_text {
+        let content: HashMap<String, Map<String, Value>> = db::maps(
+            db,
+            "SELECT e.id,e.prompt,e.final FROM exchanges e
+            JOIN sources s ON s.src=e.src WHERE e.id IN (SELECT value FROM json_each(?))
+            AND s.active=1 AND e.blocked=0",
+            [&ids_json],
+        )?
+        .into_iter()
+        .map(|r| (db::s(&r, "id").unwrap_or_default().to_owned(), r))
+        .collect();
+        let lookup = |id: &Value, k: &str| -> Result<Value> {
+            let id = id.as_str().unwrap_or_default();
+            content.get(id).map(|r| r[k].clone()).ok_or_else(|| Error::Key(id.to_owned()))
+        };
+        for prompt in &mut prompts {
+            let t = lookup(&prompt["id"], "prompt")?;
+            prompt.insert("text".into(), t);
+        }
+        result.insert("prompts".into(), Value::Array(prompts.into_iter().map(Value::Object).collect()));
+        result.insert("prompt".into(), lookup(&first["id"], "prompt")?);
+        result.insert("final".into(), lookup(&last["id"], "final")?);
+    } else {
+        result.insert("prompts".into(), Value::Array(prompts.into_iter().map(Value::Object).collect()));
+    }
+    let usage = db::maps(
+        db,
+        "SELECT * FROM trail_usage
+        WHERE exchange_id IN (SELECT value FROM json_each(?)) ORDER BY timestamp,call_id",
+        [&ids_json],
+    )?;
+    result.insert("usage".into(), Value::Array(usage.into_iter().map(Value::Object).collect()));
+    let tools = db::maps(
+        db,
+        "SELECT * FROM trail_tools
+        WHERE exchange_id IN (SELECT value FROM json_each(?)) ORDER BY started,tool_id",
+        [&ids_json],
+    )?;
+    let mut intervals: Vec<(f64, f64)> = tools
+        .iter()
+        .filter(|t| !t["ended"].is_null())
+        .map(|t| (f(t, "started"), f(t, "ended")))
+        .collect();
+    intervals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let total_tools = tools.len();
+    result.insert("tools".into(), Value::Array(tools.into_iter().map(Value::Object).collect()));
+    let mut union = 0.0f64;
+    let mut until = f64::NEG_INFINITY;
+    for (start, end) in &intervals {
+        union += 0.0f64.max(end - start.max(until));
+        until = until.max(*end);
+    }
+    let started = f(&result, "started");
+    let ended = f(&result, "ended");
+    let completed = db::s(&result, "status") == Some("completed");
+    let summed = py::sum_floats(intervals.iter().map(|(s, e)| e - s)).as_f64();
+    result.insert(
+        "timing".into(),
+        object([
+            (
+                "observed_elapsed_ms",
+                if ended > started || completed {
+                    Value::from(py::round_int((ended - started) * 1000.0))
+                } else {
+                    Value::Null
+                },
+            ),
+            (
+                "summed_tool_ms",
+                if intervals.is_empty() {
+                    Value::Null
+                } else {
+                    Value::from(py::round_int(1000.0 * summed))
+                },
+            ),
+            (
+                "overlapping_tool_union_ms",
+                if intervals.is_empty() {
+                    Value::Null
+                } else {
+                    Value::from(py::round_int(1000.0 * union))
+                },
+            ),
+            ("timed_tools", Value::from(intervals.len())),
+            ("total_tools", Value::from(total_tools)),
+        ]),
+    );
+    Ok(result)
+}
+
+fn on_demand_text(db: &Connection, record: &Map<String, Value>, source: Option<&str>) -> Result<Option<Map<String, Value>>> {
+    let harness = db::s(record, "harness").unwrap_or_default().to_owned();
+    let registered: HashSet<String> = db
+        .prepare("SELECT src FROM sources WHERE sid=? AND harness=?")?
+        .query_map(params_from_iter([bind_opt(record.get("session_id")), text(&harness)]), |r| {
+            r.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let paths: Vec<PathBuf> = match source {
+        Some(s) => vec![expanduser(s)],
+        None => default_roots()
+            .into_iter()
+            .filter(|(h, _)| *h == harness)
+            .flat_map(|(h, root)| discover(h, &root))
+            .collect(),
+    };
+    let prompt_ids: Vec<String> = record["prompts"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| p.get("id").and_then(Value::as_str).map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let record_id = db::s(record, "id").unwrap_or_default().to_owned();
+    for p in paths {
+        if !registered.contains(&key(&[&harness, &path_str(&absolute(&p))])) {
+            continue;
+        }
+        if is_symlink(&p) || !fs::metadata(&p).map(|m| m.is_file()).unwrap_or(false) {
+            continue;
+        }
+        // Native adapters recheck the session ID, exchange ID, and mail exclusions.
+        // Only this exchange's human prompt and final answer can enter the in-memory database.
+        let tmp = open_db(":memory:")?;
+        let ids = if prompt_ids.is_empty() {
+            vec![record_id.clone()]
+        } else {
+            prompt_ids.clone()
+        };
+        sync_file(
+            &tmp,
+            &harness,
+            &p,
+            &SyncOptions {
+                read_exchange: Some(ids.clone()),
+                ..Default::default()
+            },
+        )?;
+        let ids_json = py::dumps(&Value::Array(ids.iter().map(|i| Value::String(i.clone())).collect()), py::DEFAULT);
+        let blocked: Option<i64> = tmp
+            .query_row(
+                "SELECT 1 FROM exchanges WHERE blocked=1 AND id IN (SELECT value FROM json_each(?))",
+                [&ids_json],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if blocked.is_some() {
+            return value("The selected source is excluded by the transcript privacy filters");
+        }
+        let hit: Option<i64> = tmp
+            .query_row(
+                "SELECT 1 FROM trail_exchanges WHERE id=? AND session_id=?",
+                params_from_iter([text(&record_id), bind_opt(record.get("session_id"))]),
+                |r| r.get(0),
+            )
+            .optional()?;
+        if hit.is_some() {
+            let detail = exchange_detail(&tmp, &record_id, true)?;
+            let ids_of = |v: &Value| -> Vec<Value> {
+                v.as_array()
+                    .map(|a| a.iter().map(|p| p.get("id").cloned().unwrap_or(Value::Null)).collect())
+                    .unwrap_or_default()
+            };
+            if ids_of(&detail["prompts"]) != ids_of(&record["prompts"]) {
+                return value("The source turn changed; sync the index before reading its text");
+            }
+            let mut text_fields = Map::new();
+            for k in ["prompt", "prompts", "final"] {
+                text_fields.insert(k.into(), detail[k].clone());
+            }
+            return Ok(Some(text_fields));
+        }
+    }
+    if source.is_some() {
+        return value("The selected source does not match this indexed exchange, is unavailable, or is excluded");
+    }
+    Ok(None)
+}
+
+pub fn cmd_show(db: &Connection, id: &str, include_text: bool, source: Option<&str>, out: &mut dyn Write) -> Result<()> {
+    let source = source.filter(|s| !s.is_empty());
+    if source.is_some() && !include_text {
+        return value("--source requires --include-text");
+    }
+    let mut record = exchange_detail(db, id, include_text)?;
+    if include_text {
+        let missing_prompt = record["prompts"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|p| !py::truthy_opt(p.get("text"))));
+        if source.is_some() || missing_prompt || !py::truthy_opt(record.get("final")) {
+            match on_demand_text(db, &record, source)? {
+                Some(fields) => {
+                    for (k, v) in fields {
+                        record.insert(k, v);
+                    }
+                    record.insert("text_source".into(), Value::String("on-demand".into()));
+                }
+                None => {
+                    let retained = py::truthy_opt(record.get("prompt")) || py::truthy_opt(record.get("final"));
+                    record.insert(
+                        "text_source".into(),
+                        Value::String(if retained { "retained" } else { "unavailable" }.into()),
+                    );
+                }
+            }
+        } else {
+            record.insert("text_source".into(), Value::String("retained".into()));
+        }
+    }
+    writeln!(out, "{}", py::dumps(&Value::Object(record), py::DEFAULT.unicode()))?;
+    Ok(())
+}
+
+pub fn cmd_list(db: &Connection, args: &Filters, limit: i64, after: Option<&str>, out: &mut dyn Write) -> Result<()> {
+    if !(1..=1000).contains(&limit) {
+        return value("Limit must be between 1 and 1000");
+    }
+    let (mut clause, mut values) = filters(args, "e")?;
+    if let Some(after) = after.filter(|a| !a.is_empty()) {
+        let boundary: Option<(Sql, Sql)> = db
+            .query_row("SELECT started,id FROM trail_exchanges WHERE id=?", [after], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let Some((started, id)) = boundary else {
+            return value("Unknown pagination cursor");
+        };
+        clause.push_str(if clause.is_empty() { " WHERE " } else { " AND " });
+        clause.push_str("(e.started,e.id)<(?,?)");
+        values.push(started);
+        values.push(id);
+    }
+    values.push(int(limit + 1));
+    let mut statement = db.prepare(&format!(
+        "SELECT e.* FROM trail_exchanges e{clause} ORDER BY e.started DESC,e.id DESC LIMIT ?"
+    ))?;
+    let names: Vec<String> = statement.column_names().into_iter().map(str::to_owned).collect();
+    let rows: Vec<Map<String, Value>> = statement
+        .query_map(params_from_iter(values.iter()), |r| db::row_map(r, &names))?
+        .collect::<rusqlite::Result<_>>()?;
+    let n = limit as usize;
+    let next = if rows.len() > n { rows[n - 1]["id"].clone() } else { Value::Null };
+    let exchanges: Vec<Value> = rows.into_iter().take(n).map(Value::Object).collect();
+    writeln!(
+        out,
+        "{}",
+        py::dumps(&object([("exchanges", Value::Array(exchanges)), ("next", next)]), py::DEFAULT)
+    )?;
+    Ok(())
+}
+
+pub struct ExportArgs {
+    pub filters: Filters,
+    pub format: String,
+    pub scope: Option<String>,
+    pub output: Option<String>,
+    pub include_text: bool,
+}
+
+fn write_exchanges(db: &Connection, args: &ExportArgs, out: &mut dyn Write) -> Result<()> {
+    let (clause, values) = filters(&args.filters, "e")?;
+    let mut emitted: HashSet<(String, String)> = HashSet::new();
+    let rows = sql_rows(
+        db,
+        &format!("SELECT e.id,e.session_id,e.native_turn,e.harness,e.kind FROM trail_exchanges e{clause} ORDER BY e.started,e.id"),
+        &values,
+    )?;
+    for row in rows {
+        let grouped = row[3].as_str() == Some("codex") && row[4].as_str() != Some("worker") && py::truthy(&row[2]);
+        let group = grouped.then(|| (py::str_of(&row[1]), py::str_of(&row[2])));
+        if let Some(g) = &group {
+            if emitted.contains(g) {
+                continue;
+            }
+        }
+        let mut record = exchange_detail(db, row[0].as_str().unwrap_or_default(), args.include_text)?;
+        if let Some(g) = group {
+            emitted.insert(g);
+            if record.contains_key("selected_exchange_id") {
+                // Date filters select turns by their first prompt.
+                let mut check = values.clone();
+                check.push(bind(&record["id"]));
+                let sql = format!(
+                    "SELECT 1 FROM trail_exchanges e{clause}{}e.id=?",
+                    if clause.is_empty() { " WHERE " } else { " AND " }
+                );
+                let root: Option<i64> = db.query_row(&sql, params_from_iter(check.iter()), |r| r.get(0)).optional()?;
+                if root.is_none() {
+                    continue;
+                }
+                record.shift_remove("selected_exchange_id");
+            }
+        }
+        record.insert("schema".into(), Value::String("vapor-trail.exchange.v1".into()));
+        writeln!(out, "{}", py::dumps(&Value::Object(record), py::COMPACT.unicode()))?;
+    }
+    Ok(())
+}
+
+/// Write to `path` through a synced temporary file in the same folder.
+pub fn atomic_write(path: &Path, body: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let (scratch, file) = temp_file(parent, "tmp")?;
+    let result = (|| -> Result<()> {
+        let mut writer = io::BufWriter::new(file);
+        body(&mut writer)?;
+        let file = writer.into_inner().map_err(|e| Error::Io(e.into_error()))?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&scratch, path)?;
+        Ok(())
+    })();
+    if scratch.exists() {
+        let _ = fs::remove_file(&scratch);
+    }
+    result
+}
+
+pub fn cmd_export(db: &Connection, args: &ExportArgs, out: &mut dyn Write) -> Result<()> {
+    let scope = args.scope.as_deref().filter(|s| !s.is_empty());
+    let has = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.is_empty());
+    if scope.is_some() && (args.format != "buildlog" || has(&args.filters.since) || has(&args.filters.until) || has(&args.filters.project))
+    {
+        return value("A reviewed buildlog scope sets its own observation boundaries");
+    }
+    if args.include_text && args.format != "exchanges" {
+        return value("Text is available only in private exchanges export");
+    }
+    let data = if let Some(scope) = scope {
+        let raw = fs::read_to_string(scope)?;
+        Some(crate::buildlog::scoped_export(db, &serde_json::from_str(&raw)?)?)
+    } else if args.format == "buildlog" {
+        Some(daily(db, &args.filters)?)
+    } else {
+        None
+    };
+    let write = |w: &mut dyn Write| -> Result<()> {
+        match &data {
+            Some(d) => {
+                writeln!(w, "{}", py::dumps(d, py::COMPACT.unicode()))?;
+                Ok(())
+            }
+            None => write_exchanges(db, args, w),
+        }
+    };
+    match args.output.as_deref().filter(|o| !o.is_empty()) {
+        Some(output) => atomic_write(&expanduser(output), write),
+        None => write(out),
+    }
+}
+
+pub fn bind_window(db: &Connection, provider: &str, session: &str, account: &str, start: f64, end: f64, out: &mut dyn Write) -> Result<()> {
+    if !SAFE_ACCOUNT.is_match(account) || !SAFE_SESSION.is_match(session) {
+        return value("Use a native session ID and an opaque account alias");
+    }
+    let valid = |t: f64| t.is_finite() && (0.0..253402300800.0).contains(&t);
+    if !valid(start) || !valid(end) || end <= start {
+        return value("Invalid runner lease interval");
+    }
+    let harness = PROVIDERS.iter().find(|(_, p)| *p == provider).map(|(h, _)| *h).unwrap_or("codex");
+    let sid = session_key(harness, session);
+    transaction(db, "BEGIN IMMEDIATE", || {
+        let conflict: Option<i64> = db
+            .query_row(
+                "SELECT 1 FROM billing_windows
+            WHERE session=? AND start<? AND end>? AND account!=? LIMIT 1",
+                params![sid, end, start, account],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let static_conflict: Option<i64> = db
+            .query_row(
+                "SELECT 1 FROM sources WHERE sid=? AND account IS NOT NULL AND account!=?",
+                params![sid, account],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if conflict.is_some() || static_conflict.is_some() {
+            return value("Conflicting verified account interval");
+        }
+        db.execute(
+            "INSERT OR IGNORE INTO billing_windows VALUES(?,?,?,?)",
+            params![sid, account, start, end],
+        )?;
+        Ok(())
+    })?;
+    let result = object([
+        ("bound", Value::Bool(true)),
+        ("session_key", Value::String(sid)),
+        ("from", py::float_value(start)),
+        ("until", py::float_value(end)),
+    ]);
+    writeln!(out, "{}", py::dumps(&result, py::DEFAULT))?;
+    Ok(())
+}
+
+/// Python `sum()` over JSON numbers that are known to be floats.
+pub fn sum_values<'a>(values: impl IntoIterator<Item = &'a Value>) -> Num {
+    py::sum_floats(values.into_iter().filter_map(Value::as_f64))
+}
+
+#[cfg(test)]
+#[path = "index_tests.rs"]
+mod tests;
