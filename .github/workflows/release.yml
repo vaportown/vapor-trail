@@ -50,6 +50,10 @@ jobs:
           binary="target/${{ matrix.target }}/release/trail"
           "$binary" --version
           "$binary" --db "$RUNNER_TEMP/trail.sqlite3" baseline > /dev/null
+          digest=$(shasum -a 256 "$binary" | cut -d ' ' -f 1)
+          HOME="$RUNNER_TEMP/home" "$binary" install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
+          cmp "$binary" "$RUNNER_TEMP/prefix/bin/trail"
+          HOME="$RUNNER_TEMP/home" "$RUNNER_TEMP/prefix/bin/trail" install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
           mkdir -p dist
           cp "$binary" "dist/trail-${{ matrix.target }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

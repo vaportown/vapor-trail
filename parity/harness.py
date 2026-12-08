@@ -14,6 +14,8 @@ import contextlib
 import io
 import json
 import os
+
+os.environ["TRAIL_PARITY_HARNESS"] = "1"  # Enables the binary's hidden parity-call.
 from pathlib import Path
 import shutil
 import sqlite3

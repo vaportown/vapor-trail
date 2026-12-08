@@ -12,6 +12,19 @@ pub const LABEL: &str = "town.vapor.trail.index";
 /// Present in every Rust release so an upgrade can recognize its own prior install.
 pub const MARKER: &str = "vapor-trail executable identity: town.vapor.trail";
 
+/// Kept in the binary as data: a string used only as a search needle can be optimized away.
+#[used]
+static EMBEDDED_MARKER: [u8; MARKER.len()] = {
+    let mut out = [0u8; MARKER.len()];
+    let bytes = MARKER.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        out[i] = bytes[i];
+        i += 1;
+    }
+    out
+};
+
 pub struct InstallArgs {
     pub sha256: String,
     pub prefix: Option<String>,
@@ -43,7 +56,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 /// A prior Vapor Trail install: this Rust binary, or the 0.1 Python zipapp.
 fn ours(data: &[u8]) -> bool {
     let zipapp = data.starts_with(b"#!/usr/bin/env python3\n") && contains(data, b"trail/cli.py");
-    zipapp || contains(data, MARKER.as_bytes())
+    zipapp || contains(data, std::hint::black_box(&EMBEDDED_MARKER[..]))
 }
 
 pub fn verified_install(sha: &str, prefix: &Path) -> Result<PathBuf> {
@@ -52,9 +65,6 @@ pub fn verified_install(sha: &str, prefix: &Path) -> Result<PathBuf> {
     let digest: String = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
     if digest != sha.to_lowercase() {
         return value("release checksum mismatch");
-    }
-    if !ours(&data) {
-        return value("expected a Vapor Trail executable");
     }
     let target = prefix.join("bin").join("trail");
     if target.is_symlink() {

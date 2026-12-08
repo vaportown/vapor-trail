@@ -546,6 +546,10 @@ fn arg_str(a: &Value, k: &str) -> Option<String> {
 
 /// Run one library function on an existing database, for the differential test harness.
 fn parity_call(path: &str, function: &str, out: &mut dyn Write) -> Result<()> {
+    // A test hook that skips open_db's checks for non-Trail fixtures; refuse it outside the harness.
+    if std::env::var_os("TRAIL_PARITY_HARNESS").is_none_or(|v| v != "1") {
+        return value("parity-call is only available to the parity harness");
+    }
     let raw = Connection::open(path)?;
     let id: i64 = raw.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let db = if id == index::APPLICATION_ID {
