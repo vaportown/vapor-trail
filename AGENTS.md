@@ -44,6 +44,8 @@ cargo run --example refresh_prices -- reference/models.dev-2026-12-06.json.gz --
 
 Bump `version` in `Cargo.toml` and `CITATION.cff`, merge to `main`, then push a `vX.Y.Z` tag on that commit. `release.yml` tests and builds `trail-x86_64-unknown-linux-gnu`, `trail-aarch64-unknown-linux-musl`, and `trail-aarch64-apple-darwin`, then publishes them with `SHA256SUMS` as an immutable GitHub release. Vapor pins the per-target digests in `scripts/trail-release.sha256`.
 
+Trail stores `PARSER_REVISION` from `src/index.rs` with every source it indexes, and an older Trail refuses a source that a newer revision indexed. Vapor bundles Trail, so a release that raises the revision stops every older Vapor from syncing those sources until it updates. `release.yml` therefore compares the revision with its value at the previous release tag and stops before building when it rose, unless `parser-revision.ack` at the repository root holds the new revision on its first line and, on its second, the Vapor release that bundles a Trail able to read it (for example `Vapor 0.8.0`). Write that file only once that Vapor release exists or is ready to ship with this one. A revision that falls always fails. Pull request CI runs `tools/parser-revision-guard.py --self-test` on fixture repositories, so the guard is tested before any tag exists; run `python3 -I tools/parser-revision-guard.py --since <previous tag>` to see what a release would decide.
+
 ## Writing & documentation standards (`WRITING.md` & `STYLE.md`)
 
 All prose in `README.md`, documentation, CLI help strings, and pull requests must follow [`WRITING.md`](WRITING.md) and [`STYLE.md`](STYLE.md):

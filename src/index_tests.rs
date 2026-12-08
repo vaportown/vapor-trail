@@ -39,11 +39,11 @@ impl Drop for Scratch {
     }
 }
 
-fn moment(offset: i64) -> String {
+pub(super) fn moment(offset: i64) -> String {
     format!("2026-10-01T12:00:{offset:02}.000Z")
 }
 
-fn codex(kind: &str, payload: Value, time: i64) -> Value {
+pub(super) fn codex(kind: &str, payload: Value, time: i64) -> Value {
     json!({"timestamp": moment(time), "type": kind, "payload": payload})
 }
 
@@ -96,7 +96,7 @@ pub fn native(thread: &str) -> Vec<Value> {
     ]
 }
 
-fn with_limits<T>(line: u64, revision: i64, f: impl FnOnce() -> T) -> T {
+pub(super) fn with_limits<T>(line: u64, revision: i64, f: impl FnOnce() -> T) -> T {
     TEST_LIMITS.with(|c| c.set((line, revision)));
     let result = f();
     TEST_LIMITS.with(|c| c.set((LINE_LIMIT, PARSER_REVISION)));

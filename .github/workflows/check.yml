@@ -42,6 +42,8 @@ jobs:
           HOME="$RUNNER_TEMP/home" target/release/trail install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
           cmp target/release/trail "$RUNNER_TEMP/prefix/bin/trail"
           HOME="$RUNNER_TEMP/home" "$RUNNER_TEMP/prefix/bin/trail" install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
+      - name: Test the release guard for the parser revision
+        run: python3 -I tools/parser-revision-guard.py --self-test
       - name: Reproduce the bundled reference rates
         run: |
           cargo run --locked --example refresh_prices -- reference/models.dev-2026-12-06.json.gz --date 2026-12-06 --out "$RUNNER_TEMP/rates.json"

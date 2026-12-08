@@ -18,6 +18,89 @@ pub const DELEGATES: [&str; 4] = ["agent", "task", "spawn_agent", "fork_agent"];
 const MAX_SOURCES: usize = 4096;
 const MAX_I63: i64 = i64::MAX;
 
+/// Why a Mission receipt has no fuel figure. The receipt prints `{"microfuel": null,
+/// "reason": NAME}`; the names form a closed set that callers can match on.
+///
+/// The reason is the first check that fails, in this order: each source in manifest
+/// order (`UnsupportedSource`, from the path alone and before the file is read,
+/// including a Claude Code session's `subagents` folder; then `SessionMismatch`,
+/// `IncompleteSource`), then the session
+/// family (`FamilyMismatch`, `IncompleteSource`, `SessionWithoutExchange`), then the
+/// exchanges (`BlockedExchange`, `ExchangeBeforeStart`, `OpenExchange`, each over all
+/// exchanges), then `MissingWorker`, then the calls (`UnpricedCall`,
+/// `UnmeteredExchange`, `FuelOutOfRange`). A manifest that is not a receipt request,
+/// or a source that Trail refuses to index, exits with an error on stderr instead.
+// spec[impl trail.settle.final]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsettled {
+    /// A source names a harness Trail does not read, an invalid session ID, or a path
+    /// that is not that harness's session file, or a Claude Code session's `subagents`
+    /// folder is behind a link.
+    UnsupportedSource,
+    /// The indexed file is not the active parent session the source names.
+    SessionMismatch,
+    /// A session file has a skipped line or was still growing when Trail read it.
+    IncompleteSource,
+    /// The worker sessions linked to the parents differ from the files Trail read.
+    FamilyMismatch,
+    /// A session started more workers than Trail found transcripts for.
+    MissingWorker,
+    /// A session in the family has no exchange.
+    SessionWithoutExchange,
+    /// An exchange is withheld because it touched recognized mail.
+    BlockedExchange,
+    /// An exchange started before the Mission pass.
+    ExchangeBeforeStart,
+    /// An exchange has not finished.
+    OpenExchange,
+    /// A model call has no reference price, for example under an unknown model.
+    UnpricedCall,
+    /// An exchange has no metered model call.
+    UnmeteredExchange,
+    /// The calls priced to zero fuel or past the 63-bit microfuel range.
+    FuelOutOfRange,
+}
+
+impl Unsettled {
+    pub const ALL: [Unsettled; 12] = [
+        Unsettled::UnsupportedSource,
+        Unsettled::SessionMismatch,
+        Unsettled::IncompleteSource,
+        Unsettled::FamilyMismatch,
+        Unsettled::MissingWorker,
+        Unsettled::SessionWithoutExchange,
+        Unsettled::BlockedExchange,
+        Unsettled::ExchangeBeforeStart,
+        Unsettled::OpenExchange,
+        Unsettled::UnpricedCall,
+        Unsettled::UnmeteredExchange,
+        Unsettled::FuelOutOfRange,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Unsettled::UnsupportedSource => "unsupported_source",
+            Unsettled::SessionMismatch => "session_mismatch",
+            Unsettled::IncompleteSource => "incomplete_source",
+            Unsettled::FamilyMismatch => "family_mismatch",
+            Unsettled::MissingWorker => "missing_worker",
+            Unsettled::SessionWithoutExchange => "session_without_exchange",
+            Unsettled::BlockedExchange => "blocked_exchange",
+            Unsettled::ExchangeBeforeStart => "exchange_before_start",
+            Unsettled::OpenExchange => "open_exchange",
+            Unsettled::UnpricedCall => "unpriced_call",
+            Unsettled::UnmeteredExchange => "unmetered_exchange",
+            Unsettled::FuelOutOfRange => "fuel_out_of_range",
+        }
+    }
+}
+
+/// A receipt without a fuel figure. Trail 0.1 printed only `microfuel`; Vapor reads
+/// that field alone, so the added `reason` keeps the receipt compatible.
+fn unsettled(reason: Unsettled) -> Value {
+    object([("microfuel", Value::Null), ("reason", Value::String(reason.as_str().into()))])
+}
+
 static DATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/sessions/(\d{4})/(\d{2})/(\d{2})\z").unwrap());
 
 fn delegated(db: &Connection, src: &str) -> Result<bool> {
@@ -191,7 +274,6 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
         Some(s) if py::is_int(started) && s >= 0 => s,
         _ => return value("Invalid pass start"),
     };
-    let missing = object([("microfuel", Value::Null)]);
     let mut root_ids: HashSet<String> = HashSet::new();
     let mut refreshed: HashSet<String> = HashSet::new();
     let opts = SyncOptions::default();
@@ -204,17 +286,17 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
         let path = path_of(field(root, "path")?)?;
         let harness = match harness.as_str() {
             Some(h @ ("claude" | "codex" | "antigravity")) => h,
-            _ => return Ok(missing),
+            _ => return Ok(unsettled(Unsettled::UnsupportedSource)),
         };
         let ident = match ident.as_str() {
             Some(i) if (1..=128).contains(&i.chars().count()) => i,
-            _ => return Ok(missing),
+            _ => return Ok(unsettled(Unsettled::UnsupportedSource)),
         };
         if !path.is_absolute() || resolve(&path) != path || !path.is_file() || path.extension().is_none_or(|e| e != "jsonl") {
-            return Ok(missing);
+            return Ok(unsettled(Unsettled::UnsupportedSource));
         }
         if path.file_name().is_some_and(|n| n == ".jsonl") {
-            return Ok(missing);
+            return Ok(unsettled(Unsettled::UnsupportedSource));
         }
         if harness == "antigravity"
             && (!file_name_is(Some(&path), "transcript.jsonl")
@@ -222,7 +304,13 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
                 || !file_name_is(path.parent().and_then(Path::parent), ".system_generated")
                 || index::native_agy(&path) != ident)
         {
-            return Ok(missing);
+            return Ok(unsettled(Unsettled::UnsupportedSource));
+        }
+        // Claude places a session's worker transcripts beside its parent transcript. The
+        // folder is checked with the path, before anything is read.
+        let children = path.with_extension("").join("subagents");
+        if harness == "claude" && resolve(&children) != children {
+            return Ok(unsettled(Unsettled::UnsupportedSource));
         }
         index::sync_file(db, harness, &path, &opts)?;
         let path_text = index::path_str(&path);
@@ -234,23 +322,18 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
             [&source_key],
         )?;
         let expected = session_key(harness, ident);
-        let Some(original) = original else { return Ok(missing) };
+        let Some(original) = original else {
+            return Ok(unsettled(Unsettled::SessionMismatch));
+        };
         let get = |k: &str| original.get(k).cloned().unwrap_or(Value::Null);
-        if !py::truthy(&get("active"))
-            || get("sid").as_str() != Some(expected.as_str())
-            || get("kind").as_str() != Some("parent")
-            || py::truthy(&get("skipped"))
-            || !py::eq(&get("size"), &get("cursor"))
-        {
-            return Ok(missing);
+        if !py::truthy(&get("active")) || get("sid").as_str() != Some(expected.as_str()) || get("kind").as_str() != Some("parent") {
+            return Ok(unsettled(Unsettled::SessionMismatch));
+        }
+        if py::truthy(&get("skipped")) || !py::eq(&get("size"), &get("cursor")) {
+            return Ok(unsettled(Unsettled::IncompleteSource));
         }
         root_ids.insert(expected.clone());
         if harness == "claude" {
-            // Claude places a session's worker transcripts beside its parent transcript.
-            let children = path.with_extension("").join("subagents");
-            if resolve(&children) != children {
-                return Ok(missing);
-            }
             for worker in index::discover(harness, &children) {
                 index::sync_file(db, harness, &worker, &opts)?;
                 refreshed.insert(key(&[harness, &index::path_str(&worker)]));
@@ -295,39 +378,44 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
     )?;
     let family_srcs: HashSet<String> = family.iter().map(|r| py::str_of(&r["src"])).collect();
     if family_srcs != refreshed {
-        return Ok(missing);
+        return Ok(unsettled(Unsettled::FamilyMismatch));
     }
     let family_sids: HashSet<String> = family.iter().map(|r| py::str_of(&r["sid"])).collect();
     if family.len() > MAX_SOURCES || !root_ids.is_subset(&family_sids) {
-        return Ok(missing);
+        return Ok(unsettled(Unsettled::FamilyMismatch));
     }
     let ledger = py::dumps(&Value::Array(family.iter().map(|r| r["src"].clone()).collect()), py::DEFAULT);
     if family
         .iter()
         .any(|r| py::truthy(&r["skipped"]) || !py::eq(&r["cursor"], &r["size"]))
     {
-        return Ok(missing);
+        return Ok(unsettled(Unsettled::IncompleteSource));
     }
     let exchanges = db::maps(
         db,
         "SELECT src,id,started,status,blocked FROM exchanges
-           WHERE src IN (SELECT value FROM json_each(?))",
+           WHERE src IN (SELECT value FROM json_each(?)) ORDER BY src,id",
         [&ledger],
     )?;
     let exchange_srcs: HashSet<String> = exchanges.iter().map(|e| py::str_of(&e["src"])).collect();
     if exchanges.is_empty() || exchange_srcs != family_srcs {
-        return Ok(missing);
+        return Ok(unsettled(Unsettled::SessionWithoutExchange));
     }
+    let mut starts = Vec::with_capacity(exchanges.len());
     for e in &exchanges {
         if py::truthy(&e["blocked"]) {
-            return Ok(missing);
+            return Ok(unsettled(Unsettled::BlockedExchange));
         }
         let Some(at) = e["started"].as_f64() else {
             return Err(Error::Type("'<' not supported between instances of 'NoneType' and 'int'".into()));
         };
-        if at < started as f64 || matches!(e["status"].as_str(), Some("open" | "working")) {
-            return Ok(missing);
-        }
+        starts.push(at);
+    }
+    if starts.iter().any(|at| *at < started as f64) {
+        return Ok(unsettled(Unsettled::ExchangeBeforeStart));
+    }
+    if exchanges.iter().any(|e| matches!(e["status"].as_str(), Some("open" | "working"))) {
+        return Ok(unsettled(Unsettled::OpenExchange));
     }
     let mut known_children: HashMap<String, i64> = HashMap::new();
     for row in &family {
@@ -346,7 +434,7 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
         .iter()
         .any(|(sid, count)| *count > known_children.get(&py::repr(sid)).copied().unwrap_or(0))
     {
-        return Ok(missing);
+        return Ok(unsettled(Unsettled::MissingWorker));
     }
     let rows = db::maps(
         db,
@@ -357,13 +445,18 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
     let mut total: i128 = 0;
     let mut metered: HashSet<String> = HashSet::new();
     for row in &rows {
-        let Some(price) = price_call(row) else { return Ok(missing) };
+        let Some(price) = price_call(row) else {
+            return Ok(unsettled(Unsettled::UnpricedCall));
+        };
         total += i128::from(price);
         metered.insert(py::str_of(&row["exchange_id"]));
     }
     let ids: HashSet<String> = exchanges.iter().map(|e| py::str_of(&e["id"])).collect();
-    if metered != ids || !(0 < total && total <= i128::from(MAX_I63)) {
-        return Ok(missing);
+    if metered != ids {
+        return Ok(unsettled(Unsettled::UnmeteredExchange));
+    }
+    if !(0 < total && total <= i128::from(MAX_I63)) {
+        return Ok(unsettled(Unsettled::FuelOutOfRange));
     }
     Ok(object([("microfuel", Value::from(total as i64))]))
 }

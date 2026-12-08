@@ -6,7 +6,8 @@ oversized lines, partial appends, rewrites, and token counts that cross pricing 
 Both implementations index the same files step by step into their own databases.
 After every step the harness compares the return value or error, then every table.
 Each case ends with random meter, binding, plan, task, and read commands, comparing the
-printed output, exit status, and database again.
+printed output, exit status, and database again. Intended departures from 0.1 are
+listed, justified, and proven in `parity/departures.py`.
 
 Usage: python3 -I parity/fuzz.py REFERENCE_DIR TRAIL_BINARY [--cases N] [--seed S]
 """
@@ -34,9 +35,16 @@ parser.add_argument("--cases", type=int, default=40)
 parser.add_argument("--seed", type=int, default=1)
 options = parser.parse_args()
 sys.path.insert(0, str(options.reference.resolve()))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 BINARY = str(options.binary.resolve())
 
-from trail import cli, index  # noqa: E402
+from trail import cli, index, mission, parser as reference_parser  # noqa: E402
+import departures  # noqa: E402
+
+# The binary departs from 0.1 on purpose where `parity/departures.py` says so.
+MODULES = {"index": index, "parser": reference_parser, "mission": mission, "sync_file": index.sync_file}
+DEPARTURES, FAILED_DEPARTURES = departures.verify(MODULES, BINARY)
+departures.install(MODULES)
 
 CAUGHT = (OSError, ValueError, TypeError, KeyError, sqlite3.Error)
 MODELS = {
@@ -119,6 +127,38 @@ def tokens(rng):
     return n, rng
 
 
+def _mission(title, instructions, run="run-1"):
+    context = '{"forum":"","goals":[],"prior_result":null}'
+    return (f"Mission: {title}{departures.OWNER}{instructions}{departures.MISSION_CONTEXT}{context}"
+            f"{departures.MISSION_RUN}{run}{departures.MISSION_END}")
+
+
+def _rotation(reason, ending, note=""):
+    return (f"{departures.ROTATION_OPEN}/w/app{departures.ROTATION_REASONS[reason]}{departures.ROTATION_BUNDLE}"
+            f"/w/.vapor/h1.json{departures.ROTATION_READ}{departures.ROTATION_ENDINGS[ending]}{note}")
+
+
+_HANDOFF = ("Continue this Vapor session in `/w/app` (handoff `agy-handoff-0123456789abcdef`, claude -> antigravity).\n"
+            "Public handoff bundle: `/w/.vapor/h2.json`.\nInspect the workspace and continue from the current state.")
+
+# Prompts that Vapor writes in every shape it has shipped, and a person's prompts that
+# begin the same way, which count in full.
+VAPOR_PROMPTS = [
+    _rotation(0, 0), _rotation(1, 1), _rotation(1, 0, "\n\nNote: Staged transcript at `/w/t.jsonl`."),
+    _HANDOFF, _HANDOFF + "\n\nRecent redacted screen output:\n$ make\nerror: fix this",
+    departures.INTERRUPTED,
+    _mission("Docs", "Fix stale links"), _mission("Docs\nand links", "Fix them"),
+    _mission("Tidy\nOwner's instructions:\nkeep", "Fix them"),
+    _mission("Tidy\nOwner's instructions:\nkeep it", "Tidy\nOwner's instructions:\nkeep it"),
+    _mission("Docs", "Fix them", run="run 1"),
+    "You are continuing an active coding session in my repo; please fix it",
+    _rotation(1, 1) + " Then update the changelog.",
+    _HANDOFF + " Then deploy.",
+    "Mission: Docs\nOwner's instructions:\nFix them",
+    "Mission: ship it today",
+]
+
+
 def codex_session(rng, thread, parent=None, models=MODELS["codex"]):
     t = rng.randrange(0, 5000)
     meta = {"id": thread, "cwd": rng.choice(["/w/app", "/w/other", None])}
@@ -134,13 +174,16 @@ def codex_session(rng, thread, parent=None, models=MODELS["codex"]):
         turn = f"turn{turn_no}"
         model = rng.choice(models)
         t += rng.randrange(1, 40)
-        ctx = {"turn_id": turn, "model": model}
+        ctx = {"turn_id": turn}
+        if rng.random() >= 0.15:
+            ctx["model"] = model
         if rng.random() < 0.4:
             ctx.update(effort=rng.choice(["low", "high", None]), service_tier=rng.choice(["priority", "flex", None]))
         rows.append({"timestamp": moment(rng, t), "type": "turn_context", "payload": ctx})
         if rng.random() < 0.3:
             rows.append({"timestamp": moment(rng, t), "type": "event_msg", "payload": {"type": "task_started", "turn_id": turn}})
-        prompt = rng.choice(["Please test this feature", "fix it", "", "<USER_REQUEST>x</USER_REQUEST>", "a " * 50])
+        prompt = rng.choice(["Please test this feature", "fix it", "", "<USER_REQUEST>x</USER_REQUEST>", "a " * 50,
+                             rng.choice(VAPOR_PROMPTS)])
         rows.append({"timestamp": moment(rng, t + 1), "type": "event_msg", "payload": {"type": "user_message", "message": prompt}})
         rows.append({"timestamp": moment(rng, t + 1), "type": "response_item",
                      "payload": {"type": "message", "role": "user", "content": prompt}})
@@ -153,6 +196,10 @@ def codex_session(rng, thread, parent=None, models=MODELS["codex"]):
             if rng.random() < 0.8:
                 rows.append({"timestamp": moment(rng, t + 3), "type": "response_item",
                              "payload": {"type": kind + "_output", "call_id": call, "output": "ok"}})
+        if rng.random() < 0.2:
+            # Another context for the same turn, which may name a different model.
+            rows.append({"timestamp": moment(rng, t + 2), "type": "turn_context",
+                         "payload": {"turn_id": turn, "model": rng.choice(models)}})
         n, _ = tokens(rng)
         usage = {"input_tokens": n(), "cached_input_tokens": n(), "output_tokens": n(),
                  "reasoning_output_tokens": n()}
@@ -160,9 +207,16 @@ def codex_session(rng, thread, parent=None, models=MODELS["codex"]):
             usage["cache_write_input_tokens"] = n()
         style = rng.random()
         if style < 0.5:
-            rows.append({"timestamp": moment(rng, t + 3), "type": "token_usage_record", "payload": {
-                "thread_id": thread, "turn_id": turn, "root_turn_id": rng.choice([turn, "turn0"]),
-                "response_id": f"r{thread}{turn_no}{rng.randrange(3)}", "model": model, "usage": usage}})
+            receipt = {"thread_id": thread, "turn_id": turn, "root_turn_id": rng.choice([turn, "turn0"]),
+                       "response_id": f"r{thread}{turn_no}{rng.randrange(3)}", "model": model, "usage": usage}
+            if rng.random() < 0.5:
+                del receipt["model"]  # Codex often leaves the model to the turn context.
+                shape = rng.random()
+                if shape < 0.15:
+                    del receipt["turn_id"]
+                elif shape < 0.3:
+                    receipt["turn_id"] = rng.choice(["turn9", f"turn{max(turn_no - 1, 0)}"])
+            rows.append({"timestamp": moment(rng, t + 3), "type": "token_usage_record", "payload": receipt})
         else:
             for k, key in enumerate(["input_tokens", "cached_input_tokens", "output_tokens"]):
                 total[k] += usage[key] if rng.random() < 0.9 else -usage[key]
@@ -234,7 +288,8 @@ def claude_session(rng, sid, models=MODELS["claude"]):
         return row
 
     for turn in range(rng.randrange(1, 4)):
-        rows.append(item("user", {"role": "user", "content": rng.choice(["fix the bug", "Subject: x\nFrom: a@b.c", [{"type": "text", "text": "hi"}]])}))
+        rows.append(item("user", {"role": "user", "content": rng.choice(
+            ["fix the bug", "Subject: x\nFrom: a@b.c", [{"type": "text", "text": "hi"}], rng.choice(VAPOR_PROMPTS)])}))
         model = rng.choice(models)
         n, _ = tokens(rng)
         usage = {"input_tokens": n(), "cache_creation_input_tokens": n(), "cache_read_input_tokens": n(), "output_tokens": n()}
@@ -250,6 +305,41 @@ def claude_session(rng, sid, models=MODELS["claude"]):
         rows.append(item("assistant", {"id": rid, "model": model, "usage": dict(usage, output_tokens=usage["output_tokens"] + 5),
                                        "stop_reason": rng.choice(["end_turn", "tool_use", None]),
                                        "content": [{"type": "text", "text": "done"}]}))
+    return rows
+
+
+def claude_worker(rng, sid, agent, models=MODELS["claude"]):
+    """A Claude Code worker transcript that often ends by handing back through a tool."""
+    t = rng.randrange(0, 5000)
+    rows = []
+
+    def item(kind, msg, i):
+        return {"type": kind, "timestamp": moment(rng, t + i), "uuid": f"{agent}u{i}", "sessionId": sid,
+                "isSidechain": True, "agentId": agent, "message": msg}
+
+    n, _ = tokens(rng)
+    usage = {"input_tokens": n(), "cache_read_input_tokens": n(), "output_tokens": n()}
+    rows.append(item("user", {"role": "user", "content": "Draft one section"}, 0))
+    if rng.random() < 0.4:
+        rows.append(item("assistant", {"id": f"{agent}m0", "model": rng.choice(models), "usage": usage,
+                                       "stop_reason": "end_turn", "content": [{"type": "text", "text": "First draft."}]}, 1))
+    name = rng.choice(["SubagentHandback", "StructuredOutput", "Bash"])
+    text = [{"type": "text", "text": "Handing back."}] if rng.random() < 0.5 else []
+    rows.append(item("assistant", {"id": f"{agent}m1", "model": rng.choice(models), "usage": usage,
+                                   "stop_reason": rng.choice(["tool_use", "end_turn", None]),
+                                   "content": text + [{"type": "tool_use", "id": f"{agent}h", "name": name, "input": {}}]}, 2))
+    if rng.random() < 0.2:
+        for row in rows:
+            if row["type"] == "assistant":
+                del row["message"]["id"]  # Rows with no message key, which never match each other.
+    after = rng.random()
+    if after < 0.3:
+        rows.append(item("user", {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"{agent}h",
+                                                               "content": "ok", "is_error": rng.random() < 0.5}]}, 3))
+    elif after < 0.5:
+        rows.append(item("assistant", {"id": rng.choice([f"{agent}m1", f"{agent}m2", None]), "model": rng.choice(models),
+                                       "usage": usage, "stop_reason": rng.choice(["tool_use", "end_turn"]),
+                                       "content": [{"type": "text", "text": "More."}]}, 4))
     return rows
 
 
@@ -309,7 +399,7 @@ def dump_file(path):
 
 report = {"cases": 0, "steps": 0, "commands": 0, "mismatches": [], "error_text": 0, "python_crashes": []}
 coverage = {"sync_errors": 0, "command_errors": 0, "usage_errors": 0, "forecast_spans": 0, "forecast_fit_yes_no": 0,
-            "calibrated_models": 0, "priced_calls": 0, "task_cohorts": 0}
+            "calibrated_models": 0, "priced_calls": 0, "task_cohorts": 0, "receipt_reasons": {}}
 report["coverage"] = coverage
 
 
@@ -390,6 +480,16 @@ def run_case(case, root):
         files.append(("codex", root / f"rollout-{thread}.jsonl", encode(rng, codex_session(rng, thread, parent))))
     for i in range(rng.randrange(1, 3)):
         files.append(("claude", root / f"claude-{i}.jsonl", encode(rng, claude_session(rng, f"sid{case}{i}"))))
+        workers = rng.randrange(3)
+        if not workers and rng.random() < 0.3:
+            # A workers folder behind a link, which a Mission receipt refuses before reading the session.
+            (root / f"linked-{i}").mkdir()
+            (root / f"claude-{i}").mkdir()
+            (root / f"claude-{i}" / "subagents").symlink_to(root / f"linked-{i}")
+        for w in range(workers):
+            worker = root / f"claude-{i}" / "subagents" / f"agent-w{w}.jsonl"
+            worker.parent.mkdir(parents=True, exist_ok=True)
+            files.append(("claude", worker, encode(rng, claude_worker(rng, f"sid{case}{i}", f"w{w}"))))
     work_meters = []
     if rng.random() < 0.6:
         rows, work_meters = workload(rng, f"work{case}", 6000, rng.randrange(12, 45))
@@ -439,11 +539,17 @@ def run_case(case, root):
         py.close()
 
     def command(argv, stdin=b""):
+        expected = departures.expected_receipt(MODULES, py_db, stdin) if argv[0] == "mission-receipt" else None
         code, out, err = python_cli(["--db", str(py_db), *argv], stdin)
         if code is None:
             report["python_crashes"].append({"case": case, "step": argv, "error": err})
             return
         rcode, rout, rerr = rust(["--db", str(rs_db), *argv], stdin)
+        if argv[0] == "mission-receipt" and rcode == 0:
+            reasons = coverage["receipt_reasons"]
+            reason = json.loads(rout).get("reason", "settled")
+            reasons[reason] = reasons.get(reason, 0) + 1
+        rout = departures.normalize_receipt(rout, expected)
         a = {"code": code, "out": out, "db": dump_file(py_db)}
         b = {"code": rcode, "out": rout, "db": dump_file(rs_db)}
         if code == 1:
@@ -456,6 +562,15 @@ def run_case(case, root):
         observe(argv, code, out)
         compare(case, " ".join(argv), a, b)
 
+    # Mission receipts over the indexed sessions, each with the reason the reference port expects.
+    for harness, path, _ in files:
+        if path.parent == root and rng.random() < 0.7:
+            ident = path.stem[len("rollout-"):] if harness == "codex" else f"sid{case}{path.stem.split('-')[-1]}"
+            if harness == "antigravity":
+                continue
+            started = rng.choice([0, 0, 1790856000 + 2500, 1900000000])
+            manifest = {"started_at_secs": started, "sources": [{"harness": harness, "id": ident, "path": str(path)}]}
+            command(["mission-receipt"], json.dumps(manifest).encode())
     base = 1790856000
     accounts = ["acctA", "acctB"]
     for t in threads:
@@ -523,13 +638,15 @@ def run_case(case, root):
 
 def main():
     for case in range(options.cases):
-        root = Path(tempfile.mkdtemp(prefix="trail-fuzz-"))
+        # Resolved, so Mission receipts accept the transcript paths.
+        root = Path(tempfile.mkdtemp(prefix="trail-fuzz-")).resolve()
         try:
             run_case(case, root)
         finally:
             shutil.rmtree(root, ignore_errors=True)
+    report["departures"] = [dict(d, applied=departures.applied[d["id"]]) for d in DEPARTURES]
     print(json.dumps(report, indent=2, default=repr))
-    return 1 if report["mismatches"] or not report["cases"] else 0
+    return 1 if report["mismatches"] or FAILED_DEPARTURES or not report["cases"] else 0
 
 
 if __name__ == "__main__":

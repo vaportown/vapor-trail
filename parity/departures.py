@@ -1,0 +1,595 @@
+"""Intended departures of the Rust binary from the Trail 0.1 reference.
+
+Each departure below fixes a metering defect that the port copied from 0.1. The parity
+tools install the decoder departures into the Python reference before replaying its
+tests or fuzzing, so every other call still compares byte for byte. The Mission receipt
+departure adds a `reason`; `expected_receipt` computes the reason the binary must print
+with a port of the reference `mission.receipt`, so a wrong reason fails as a mismatch.
+
+`verify` proves each entry with its own fixture: the binary must differ from the plain
+reference, and must match the reference once every departure is installed. A departure
+that does nothing, or that does not explain the difference, fails the run.
+"""
+
+import json
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+from collections import Counter
+from pathlib import Path
+
+PARSER_REVISION = 5  # src/index.rs PARSER_REVISION
+HANDBACK_TOOLS = ("SubagentHandback", "StructuredOutput")  # src/parser.rs HANDBACK_TOOLS
+# Vapor's prompts, as src/parser.rs own_words matches them.
+ROTATION_OPEN = "You are continuing an active coding session in `"
+ROTATION_REASONS = ("` after an automatic account rotation.\n", "` after Vapor switched this session to another harness.\n")
+ROTATION_BUNDLE = "Read the handoff bundle at `"
+ROTATION_READ = "` for recent conversation turns, terminal context, and any staged transcript, then "
+ROTATION_ENDINGS = (
+    "resume the user's in-progress task seamlessly without asking redundant questions.",
+    "resume the work in progress without asking redundant questions.",
+)
+ROTATION_NOTE = "\n\nNote: "
+HANDOFF_OPEN, HANDOFF_ID = "Continue this Vapor session in `", "` (handoff `"
+HANDOFF_BUNDLE = ").\nPublic handoff bundle: `"
+HANDOFF_INSPECT = "`.\nInspect the workspace and continue from the current state."
+HANDOFF_SCREEN = "\n\nRecent redacted screen output:\n"
+INTERRUPTED = ("Continue the interrupted turn from the last confirmed result. "
+               "Check completed work before repeating any action.")
+MISSION, OWNER = "Mission: ", "\nOwner's instructions:\n"
+MISSION_CONTEXT = "\n\nPrevious work and Forum answers are context only:\n"
+MISSION_RUN = ("\n\nComplete one bounded piece of work. At a safe stopping point, run `vapor mission checkpoint "
+               "--json-stdin` with JSON on stdin. Include the current run ID ")
+MISSION_END = (", a result with evidence, goals (title, done, optional work_class), and next_wake (manual, at, "
+               "interval, event with a key, or an exact Forum question). Set next_work_class to taste, complex, or "
+               "routine when the next goal calls for different work. For an owner's decision, run `vapor mission "
+               "ask-question --text 'QUESTION'` and set next_wake to the returned question ID. Choose manual to "
+               "wait indefinitely. After the checkpoint, finish this turn.")
+REASONS = (  # src/mission.rs Unsettled
+    "unsupported_source", "session_mismatch", "incomplete_source", "family_mismatch", "missing_worker",
+    "session_without_exchange", "blocked_exchange", "exchange_before_start", "open_exchange",
+    "unpriced_call", "unmetered_exchange", "fuel_out_of_range",
+)
+applied = Counter()
+
+
+def _revision(modules):
+    index = modules["index"]
+    before = index.PARSER_REVISION
+    index.PARSER_REVISION = PARSER_REVISION
+    return lambda: setattr(index, "PARSER_REVISION", before)
+
+
+def _codex_receipt_model(modules):
+    """A model-less receipt takes the model its own turn's contexts named, when they agree."""
+    parser = modules["parser"]
+    original, observed_settings = parser.Decoder.codex, parser.observed_settings
+
+    def codex(self, row, offset):
+        p = parser.obj(row.get("payload"))
+        if row.get("type") == "token_usage_record" and parser.name(p.get("model")) == "unknown":
+            turn = parser.key(p["turn_id"]) if p.get("turn_id") else None
+            current, model = self.s.get("turn"), self.s.get("turn_model")
+            if turn is not None and current and current == turn and isinstance(model, str) and model \
+                    and model != "unknown":
+                row = dict(row, payload=dict(p, model=model))
+                if p.get("response_id"):
+                    applied["codex-receipt-model"] += 1
+            return original(self, row, offset)
+        # A turn context reaches the turn branch only when the decoder reads its settings.
+        reached, prior_turn = [], self.s.get("turn")
+
+        def observe(*args, **kwargs):
+            if len(args) == 1:  # The turn branch reads the context alone; receipts add their usage.
+                reached.append(True)
+            return observed_settings(*args, **kwargs)
+
+        parser.observed_settings = observe
+        try:
+            result = original(self, row, offset)
+        finally:
+            parser.observed_settings = observed_settings
+        if reached:
+            new_turn = parser.key(p["turn_id"]) if p.get("turn_id") else None
+            if new_turn and prior_turn != new_turn:
+                self.s.pop("turn_model", None)
+            if p.get("model"):
+                named = parser.name(p["model"])
+                self.s["turn_model"] = named if self.s.get("turn_model", named) == named else None
+        return result
+
+    parser.Decoder.codex = codex
+    return lambda: setattr(parser.Decoder, "codex", original)
+
+
+def _claude_worker_handback(modules):
+    """A worker handback completes the worker; a later message or an error result reopens it."""
+    parser = modules["parser"]
+    original = parser.Decoder.claude
+
+    def claude(self, row, offset):
+        typ, sid = row.get("type"), row.get("sessionId")
+        worker = row.get("isSidechain") is True or bool(row.get("agentId"))
+        reached = isinstance(sid, str) and parser.timestamp(row.get("timestamp")) is not None \
+            and typ in ("user", "assistant") and worker and bool(self.s.get("worker_file"))
+        msg = parser.obj(row.get("message"))
+        blocks = msg.get("content") if isinstance(msg.get("content"), list) else []
+        message_key = msg.get("id") or row.get("requestId") or None
+        handback = self.s.get("handback")
+        if reached and handback and self.s.get("own") == parser.key(sid):
+            if typ == "assistant":
+                reopen = message_key is None or message_key != handback[0]
+            else:
+                reopen = any(isinstance(p, dict) and p.get("type") == "tool_result"
+                             and p.get("tool_use_id") == handback[1] and p.get("is_error") for p in blocks)
+            if reopen:
+                self.db.execute("UPDATE exchanges SET status='open' WHERE src=? AND id=? AND status='completed'",
+                                (self.source, self.s.get("exchange")))
+                self.s.pop("handback")
+                applied["claude-worker-handback"] += 1
+        call = None
+        if reached and typ == "assistant":
+            call = next((p for p in blocks if isinstance(p, dict) and p.get("type") == "tool_use"
+                         and isinstance(p.get("name"), str) and p["name"] in HANDBACK_TOOLS), None)
+        text = ""
+        if call is not None:
+            text = parser.text_content(msg.get("content"))
+            # With text, the handback is an end_turn; without it, completion keeps the earlier final text.
+            stop = "end_turn" if text else None
+            row = dict(row, message=dict(msg, stop_reason=stop))
+            applied["claude-worker-handback"] += 1
+        result = original(self, row, offset)
+        if call is not None and self.s.get("own") == parser.key(sid):
+            if not text:
+                self.activity(parser.timestamp(row.get("timestamp")), "completed", None)
+            self.s["handback"] = [message_key, call.get("id")]
+        return result
+
+    parser.Decoder.claude = claude
+    return lambda: setattr(parser.Decoder, "claude", original)
+
+
+def own_words(prompt):
+    """The person's words in a prompt: src/parser.rs own_words."""
+    if prompt == INTERRUPTED or _is_rotation(prompt) or _is_handoff(prompt):
+        return ""
+    found = _mission_instructions(prompt)
+    return prompt if found is None else found
+
+
+def _after(text, part):
+    at = text.find(part)
+    return None if at < 0 else text[at + len(part):]
+
+
+def _is_rotation(prompt):
+    if not prompt.startswith(ROTATION_OPEN):
+        return False
+    rest = prompt[len(ROTATION_OPEN):]
+    rest = next((r for r in (_after(rest, x) for x in ROTATION_REASONS) if r is not None), None)
+    if rest is None or not rest.startswith(ROTATION_BUNDLE):
+        return False
+    rest = _after(rest[len(ROTATION_BUNDLE):], ROTATION_READ)
+    if rest is None:
+        return False
+    return any(rest.startswith(e) and (rest == e or rest[len(e):].startswith(ROTATION_NOTE)) for e in ROTATION_ENDINGS)
+
+
+def _is_name(s):
+    return bool(s) and all(c.isascii() and (c.isalnum() or c in "-_") for c in s)
+
+
+def _is_handoff(prompt):
+    if not prompt.startswith(HANDOFF_OPEN):
+        return False
+    rest = _after(prompt[len(HANDOFF_OPEN):], HANDOFF_ID)
+    if rest is None or "`, " not in rest:
+        return False
+    rest = rest.split("`, ", 1)[1]
+    if HANDOFF_BUNDLE not in rest:
+        return False
+    route, rest = rest.split(HANDOFF_BUNDLE, 1)
+    a, arrow, b = route.partition(" -> ")
+    if not (arrow and _is_name(a) and _is_name(b)):
+        return False
+    tail = _after(rest, HANDOFF_INSPECT)
+    return tail is not None and (tail == "" or tail.startswith(HANDOFF_SCREEN))
+
+
+def _mission_instructions(prompt):
+    if not prompt.startswith(MISSION):
+        return None
+    rest = prompt[len(MISSION):]
+    run_at = rest.rfind(MISSION_RUN)
+    if run_at < 0:
+        return None
+    run = rest[run_at + len(MISSION_RUN):]
+    if not run.endswith(MISSION_END):
+        return None
+    run = run[:-len(MISSION_END)]
+    if not run or any(c.isspace() for c in run):
+        return None
+    head = rest[:run_at]
+    context_at = head.rfind(MISSION_CONTEXT)
+    if context_at < 0 or "\n" in head[context_at + len(MISSION_CONTEXT):]:
+        return None
+    head = head[:context_at]
+    splits, at = [], head.find(OWNER)
+    while at >= 0:
+        splits.append((head[:at], head[at + len(OWNER):]))
+        at = head.find(OWNER, at + len(OWNER))
+    if not splits:
+        return None
+    chosen = next((x for x in splits if x[1][:72] == x[0]), splits[-1])
+    return chosen[1].strip()
+
+
+def _vapor_prompts(modules):
+    """Vapor's prompts open exchanges as before but count only the person's words."""
+    parser = modules["parser"]
+    original = parser.Decoder.exchange
+
+    def exchange(self, stamp, identity, words=None, *, worker=False):
+        own = own_words(words) if isinstance(words, str) and words else words
+        if own == words:
+            return original(self, stamp, identity, words, worker=worker)
+        eid = "e_" + parser.key(self.s["sid"], identity) if self.s.get("sid") else None
+
+        def exists():
+            return eid is not None and self.db.execute(
+                "SELECT 1 FROM exchanges WHERE src=? AND id=?", (self.source, eid)).fetchone() is not None
+
+        before = exists()
+        result = original(self, stamp, identity, words, worker=worker)
+        if not before and exists():
+            self.db.execute(
+                "UPDATE exchanges SET words=?,chars=?,prompt=CASE WHEN prompt IS NULL THEN NULL ELSE ? END "
+                "WHERE src=? AND id=? AND blocked=0",
+                (len(own.split()) if own else 0, len(own) if own else 0, own or None, self.source, eid))
+            applied["vapor-prompts"] += 1
+        return result
+
+    parser.Decoder.exchange = exchange
+    return lambda: setattr(parser.Decoder, "exchange", original)
+
+
+def receipt(modules, db, manifest):
+    """The reference `mission.receipt` with the binary's reasons, check for check."""
+    mission = modules["mission"]
+    index, key, session_key, price_call = mission.index, mission.key, mission.session_key, mission.price_call
+    sync_file = modules.get("sync_file", index.sync_file)  # The unwrapped one, so no call is replayed.
+
+    def unsettled(reason):
+        return {"microfuel": None, "reason": reason}
+
+    if not isinstance(manifest, dict):
+        raise ValueError("Expected a Mission receipt object")
+    roots = manifest["sources"]
+    started = manifest["started_at_secs"]
+    if not isinstance(roots, list) or not 1 <= len(roots) <= 128:
+        raise ValueError("Expected 1 to 128 native session receipts")
+    if type(started) is not int or not 0 <= started <= (1 << 63) - 1:
+        raise ValueError("Invalid pass start")
+    root_ids, refreshed = set(), set()
+    for root in roots:
+        if not isinstance(root, dict):
+            raise ValueError("Invalid Mission source")
+        harness, ident, path = root["harness"], root["id"], Path(root["path"])
+        if harness not in ("claude", "codex", "antigravity") or not isinstance(ident, str) or not 1 <= len(ident) <= 128:
+            return unsettled("unsupported_source")
+        if not path.is_absolute() or path.resolve() != path or not path.is_file() or path.suffix != ".jsonl":
+            return unsettled("unsupported_source")
+        if harness == "antigravity" and (
+            path.name != "transcript.jsonl" or path.parent.name != "logs"
+            or path.parent.parent.name != ".system_generated" or index.native_agy(path) != ident
+        ):
+            return unsettled("unsupported_source")
+        children = path.with_suffix("") / "subagents"
+        if harness == "claude" and children.resolve() != children:
+            return unsettled("unsupported_source")
+        sync_file(db, harness, path)
+        source_key = key(harness, str(path))
+        refreshed.add(source_key)
+        original = db.execute("SELECT sid,kind,skipped,size,cursor,active FROM sources WHERE src=?",
+                              (source_key,)).fetchone()
+        expected = session_key(harness, ident)
+        if not original or not original["active"] or original["sid"] != expected or original["kind"] != "parent":
+            return unsettled("session_mismatch")
+        if original["skipped"] or original["size"] != original["cursor"]:
+            return unsettled("incomplete_source")
+        root_ids.add(expected)
+        if harness == "claude":
+            for worker in index.discover(harness, children):
+                sync_file(db, harness, worker)
+                refreshed.add(key(harness, str(worker)))
+        if harness == "codex" and (mission.delegated(db, source_key) or db.execute(
+            "SELECT 1 FROM sources WHERE parent=? AND active=1 LIMIT 1", (expected,)
+        ).fetchone()):
+            for worker in mission.codex_workers(path, ident):
+                sync_file(db, harness, worker)
+                refreshed.add(key(harness, str(worker)))
+    db.execute("BEGIN")
+    family = list(db.execute(
+        """WITH RECURSIVE family(sid) AS (
+            SELECT value FROM json_each(?)
+            UNION
+            SELECT s.sid FROM sources s JOIN family f ON s.parent=f.sid
+            WHERE s.kind='worker' AND s.active=1)
+           SELECT s.sid,s.src,s.parent,s.skipped,s.cursor,s.size FROM family f
+           JOIN sources s ON s.sid=f.sid AND s.active=1 LIMIT 4097""",
+        (json.dumps(sorted(root_ids)),),
+    ))
+    if {r["src"] for r in family} != refreshed:
+        return unsettled("family_mismatch")
+    if len(family) > mission.MAX_SOURCES or not root_ids.issubset({r["sid"] for r in family}):
+        return unsettled("family_mismatch")
+    ledger = json.dumps([r["src"] for r in family])
+    if any(r["skipped"] or r["cursor"] != r["size"] for r in family):
+        return unsettled("incomplete_source")
+    exchanges = list(db.execute(
+        "SELECT src,id,started,status,blocked FROM exchanges WHERE src IN (SELECT value FROM json_each(?))",
+        (ledger,)))
+    if not exchanges or {e["src"] for e in exchanges} != {r["src"] for r in family}:
+        return unsettled("session_without_exchange")
+    if any(e["blocked"] for e in exchanges):
+        return unsettled("blocked_exchange")
+    if any(e["started"] < started for e in exchanges):
+        return unsettled("exchange_before_start")
+    if any(e["status"] in ("open", "working") for e in exchanges):
+        return unsettled("open_exchange")
+    known_children = {}
+    for row in family:
+        known_children[row["parent"]] = known_children.get(row["parent"], 0) + 1
+    delegates = db.execute(
+        """SELECT s.sid,count(*) FROM tools t JOIN sources s ON s.src=t.src
+           WHERE t.src IN (SELECT value FROM json_each(?))
+           AND lower(t.name) IN ('agent','task','spawn_agent','fork_agent')
+           GROUP BY s.sid""", (ledger,))
+    if any(count > known_children.get(sid, 0) for sid, count in delegates):
+        return unsettled("missing_worker")
+    rows = db.execute(
+        """SELECT u.* FROM trail_usage u WHERE exchange_id IN
+           (SELECT id FROM exchanges WHERE src IN (SELECT value FROM json_each(?)))""", (ledger,))
+    total, metered = 0, set()
+    for row in rows:
+        price = price_call(row)
+        if price is None:
+            return unsettled("unpriced_call")
+        total += price
+        metered.add(row["exchange_id"])
+    if metered != {e["id"] for e in exchanges}:
+        return unsettled("unmetered_exchange")
+    if not 0 < total <= (1 << 63) - 1:
+        return unsettled("fuel_out_of_range")
+    return {"microfuel": total}
+
+
+def expected_receipt(modules, db_path, stdin):
+    """The receipt text the binary must print for `stdin` on a copy of `db_path`, or None."""
+    index = modules["index"]
+    scratch = Path(tempfile.mkdtemp(prefix="trail-receipt-"))
+    try:
+        copy = scratch / "db.sqlite3"
+        if db_path is not None and Path(db_path).exists():
+            source = sqlite3.connect(db_path)
+            copy.write_bytes(source.serialize())
+            source.close()
+        conn = index.open_db(copy)
+        try:
+            return json.dumps(receipt(modules, conn, json.loads(stdin)))
+        except Exception:  # The binary must then fail; the ordinary comparison covers it.
+            return None
+        finally:
+            conn.close()
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def normalize_receipt(rust_text, expected):
+    """Accept the binary's receipt when it is exactly the expected one with its reason."""
+    if expected is None or rust_text.rstrip("\n") != expected:
+        return rust_text
+    value = json.loads(expected)
+    if value.get("reason") not in REASONS:
+        return rust_text
+    applied["receipt-reason"] += 1
+    return json.dumps({"microfuel": None}) + ("\n" if rust_text.endswith("\n") else "")
+
+
+def _moment(i):
+    return "2026-10-01T12:00:%02d.000Z" % i
+
+
+def _codex(kind, payload, i):
+    return {"timestamp": _moment(i), "type": kind, "payload": payload}
+
+
+def _claude(kind, i, message, agent=None):
+    row = {"type": kind, "timestamp": _moment(i), "uuid": "u%d" % i, "sessionId": "s-fixture", "message": message}
+    if agent:
+        row.update(isSidechain=True, agentId=agent)
+    return row
+
+
+def _reply(ident, stop, content):
+    return {"id": ident, "model": "claude-opus-5-5", "stop_reason": stop, "content": content,
+            "usage": {"input_tokens": 1200, "cache_read_input_tokens": 9000, "output_tokens": 450}}
+
+
+def _model_less_codex():
+    receipt = {"thread_id": "fixture", "turn_id": "t1", "response_id": "r1",
+               "usage": {"input_tokens": 5000, "cached_input_tokens": 4000, "output_tokens": 300}}
+    return [_codex("session_meta", {"id": "fixture"}, 0),
+            _codex("turn_context", {"turn_id": "t1", "model": "gpt-6.2-sol"}, 1),
+            _codex("event_msg", {"type": "user_message", "message": "Rename the config loader"}, 2),
+            _codex("token_usage_record", receipt, 3),
+            _codex("event_msg", {"type": "task_complete", "turn_id": "t1"}, 4)]
+
+
+DONE = [{"type": "text", "text": "Done."}]
+HANDBACK = [{"type": "tool_use", "id": "h1", "name": "SubagentHandback", "input": {}}]
+# id, why, install (None for the receipt), fixture files [(harness, path, rows)]
+DEPARTURES = [
+    ("parser-revision-5",
+     "Raising PARSER_REVISION makes databases indexed at revision 4 re-read their sources with the fixed "
+     "decoder; sources.state records revision 5, and the schema version is 5.",
+     _revision, [("codex", "rollout-fixture.jsonl", _model_less_codex()[:3])]),
+    ("codex-receipt-model",
+     "A Codex token_usage_record without a model takes the model the current turn context named, when the "
+     "record carries that turn_id; 0.1 stored every model-less receipt as unknown.",
+     _codex_receipt_model, [("codex", "rollout-fixture.jsonl", _model_less_codex())]),
+    ("claude-worker-handback",
+     "A Claude Code worker that calls SubagentHandback or StructuredOutput has given its final answer, so its "
+     "exchange completes until the worker goes on or the call fails; 0.1 left it open.",
+     _claude_worker_handback,
+     [("claude", "s-fixture/subagents/agent-w1.jsonl", [
+         _claude("user", 1, {"role": "user", "content": "Draft one section"}, "w1"),
+         _claude("assistant", 2, _reply("m1", "tool_use", HANDBACK), "w1")])]),
+    ("vapor-prompts",
+     "Vapor's continuation, handoff, retry and Mission pass prompts, in the whole shape Vapor writes, open the "
+     "same exchanges as before, but only the owner's instructions count as a person's words; 0.1 counted the "
+     "whole prompt.",
+     _vapor_prompts,
+     [("claude", "s-fixture.jsonl", [
+         _claude("user", 1, {"role": "user", "content": f"{MISSION}Keep the docs current{OWNER}Fix links"
+                             f"{MISSION_CONTEXT}{{}}{MISSION_RUN}run-1{MISSION_END}"}),
+         _claude("assistant", 2, _reply("m1", "end_turn", DONE))]),
+      ("codex", "rollout-continue.jsonl", [
+          _codex("session_meta", {"id": "continue"}, 0),
+          _codex("event_msg", {"type": "user_message", "message":
+                               f"{ROTATION_OPEN}/w/app{ROTATION_REASONS[0]}{ROTATION_BUNDLE}/w/h.json"
+                               f"{ROTATION_READ}{ROTATION_ENDINGS[0]}"}, 1)])]),
+    ("receipt-reason",
+     "A null Mission receipt names the first failing check in a new `reason` field; Vapor reads only "
+     "`microfuel`.",
+     None,
+     [("claude", "s-fixture.jsonl", [
+         _claude("user", 1, {"role": "user", "content": "Write the release notes"}),
+         _claude("assistant", 2, _reply("m1", "tool_use", DONE))])]),
+]
+
+
+def _receipt_order(modules):
+    """The binary checks a Claude Code session's `subagents` folder with the path, before it
+    reads the file; 0.1 indexed the parent first. Both receipts are null either way."""
+    mission = modules["mission"]
+    original, real_index = mission.receipt, mission.index
+
+    class Refused(Exception):
+        pass
+
+    class Index:
+        def __init__(self, roots):
+            self.roots = roots
+
+        def __getattr__(self, name):
+            return getattr(real_index, name)
+
+        def sync_file(self, db, harness, path, *args, **kwargs):
+            path = Path(path)
+            if harness == "claude" and path in self.roots:
+                children = path.with_suffix("") / "subagents"
+                if children.resolve() != children:
+                    raise Refused
+            return real_index.sync_file(db, harness, path, *args, **kwargs)
+
+    def receipt(db, manifest):
+        sources = manifest.get("sources") if isinstance(manifest, dict) else None
+        roots = {Path(r["path"]) for r in sources if isinstance(r, dict) and isinstance(r.get("path"), str)} \
+            if isinstance(sources, list) else set()
+        mission.index = Index(roots)
+        try:
+            return original(db, manifest)
+        except Refused:
+            applied["receipt-order"] += 1
+            return {"microfuel": None}
+        finally:
+            mission.index = real_index
+
+    mission.receipt = receipt
+
+    def undo():
+        mission.receipt = original
+    return undo
+
+
+def install(modules, skip=None):
+    """Install every departure except `skip`; returns a function that removes them."""
+    undo = [entry[2](modules) for entry in DEPARTURES if entry[2] and entry[0] != skip]
+    if skip != "receipt-reason":
+        undo.append(_receipt_order(modules))
+    return lambda: [u() for u in reversed(undo)]
+
+
+def _dump(path):
+    conn = sqlite3.connect(path)
+    try:
+        out = [("pragma", conn.execute("PRAGMA user_version").fetchone()[0])]
+        for (name,) in list(conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")):
+            out += [(name,) + tuple((type(v).__name__, v) for v in r)
+                    for r in conn.execute(f'SELECT rowid,* FROM "{name}" ORDER BY rowid')]
+        return out
+    finally:
+        conn.close()
+
+
+def _run(modules, binary, files, skip, receipt_check):
+    """Index `files` in the reference (with departures, less `skip`) and in the binary."""
+    index, mission = modules["index"], modules["mission"]
+    root = Path(tempfile.mkdtemp(prefix="trail-departure-")).resolve()
+    try:
+        paths = []
+        for harness, name, rows in files:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            paths.append((harness, path))
+        py_db, rs_db = root / "py.sqlite3", root / "rs.sqlite3"
+        index.open_db(py_db).close()
+        rs_db.write_bytes(py_db.read_bytes())
+        manifest = {"started_at_secs": 0, "sources": [{"harness": h, "id": "s-fixture", "path": str(p)}
+                                                      for h, p in paths]}
+        undo = install(modules, skip)
+        try:
+            if receipt_check:
+                expected = expected_receipt(modules, py_db, json.dumps(manifest))
+                conn = index.open_db(py_db)
+                plain = json.dumps(mission.receipt(conn, manifest))
+                conn.close()
+            else:
+                conn = index.open_db(py_db)
+                for harness, path in paths:
+                    index.sync_file(conn, harness, path)
+                conn.commit()
+                conn.close()
+        finally:
+            undo()
+        if receipt_check:
+            proc = subprocess.run([binary, "--db", str(rs_db), "parity-call", "receipt"],
+                                  input=json.dumps({"manifest": manifest}).encode(), capture_output=True)
+            return plain, expected, proc.stdout.decode().rstrip("\n")
+        for harness, path in paths:
+            subprocess.run([binary, "--db", str(rs_db), "parity-call", "sync_file"], check=True, capture_output=True,
+                           input=json.dumps(dict(harness=harness, path=str(path))).encode())
+        return _dump(py_db), _dump(rs_db)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def verify(modules, binary):
+    """Check every departure against its fixture; returns (report, failures)."""
+    report, failures = [], []
+    for ident, why, patch, files in DEPARTURES:
+        if patch is None:
+            plain, expected, rust = _run(modules, binary, files, None, True)
+            shown = plain != rust and rust == expected and normalize_receipt(rust, expected) == plain
+        else:
+            with_all = _run(modules, binary, files, None, False)
+            without = _run(modules, binary, files, ident, False)
+            shown = with_all[0] == with_all[1] and without[0] != without[1]
+        report.append({"id": ident, "why": why, "fixture_shows_departure": shown})
+        if not shown:
+            failures.append(ident)
+    applied.clear()
+    return report, failures
