@@ -6,6 +6,7 @@
 // Ported functions keep the argument lists and row shapes of the reference implementation.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
+pub mod badge;
 pub mod buildlog;
 pub mod calibration;
 pub mod cli;
