@@ -1,0 +1,410 @@
+//! Fuel reports, verified task outcomes, and empirical budget estimates.
+
+use crate::db;
+use crate::error::{value, Error, Result};
+use crate::pricing::{fuel, price_call, BASIS};
+use crate::py::{self, object, round_to, sum_floats};
+use crate::quota::quantile;
+use indexmap::IndexMap;
+use rusqlite::types::Value as Sql;
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+pub fn schema(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS tasks (
+            id TEXT PRIMARY KEY, kind TEXT NOT NULL, outcome TEXT NOT NULL,
+            budget REAL, evidence TEXT);
+        CREATE TABLE IF NOT EXISTS task_exchanges (
+            exchange_id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id));
+        CREATE INDEX IF NOT EXISTS by_task ON task_exchanges(task_id);
+        CREATE INDEX IF NOT EXISTS finished_task_kinds ON tasks(kind,id) WHERE outcome!='open';
+    ",
+    )?;
+    Ok(())
+}
+
+const TOKEN_CLASSES: [&str; 4] = ["input", "cache_read", "cache_write", "output"];
+
+/// Group usage rows by provider and model, and price them.
+pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
+    struct Entry {
+        provider: Value,
+        model: Value,
+        calls: i64,
+        priced: i64,
+        microfuel: i64,
+        tokens: [i64; 4],
+    }
+    let mut grouped: IndexMap<String, Entry> = IndexMap::new();
+    for row in rows {
+        let provider = row.get("provider").cloned().unwrap_or(Value::Null);
+        let model = row.get("model").cloned().unwrap_or(Value::Null);
+        let k = format!("{}\u{0}{}", py::repr(&provider), py::repr(&model));
+        let item = grouped.entry(k).or_insert_with(|| Entry {
+            provider,
+            model,
+            calls: 0,
+            priced: 0,
+            microfuel: 0,
+            tokens: [0; 4],
+        });
+        item.calls += 1;
+        for (i, k) in TOKEN_CLASSES.iter().enumerate() {
+            item.tokens[i] += row.get(*k).and_then(Value::as_i64).unwrap_or(0);
+        }
+        if let Some(price) = price_call(row) {
+            item.priced += 1;
+            item.microfuel += price;
+        }
+    }
+    let mut entries: Vec<Entry> = grouped.into_values().collect();
+    // sorted(key=lambda g: -g["microfuel"]) is stable.
+    entries.sort_by_key(|e| std::cmp::Reverse(e.microfuel));
+    let total: i64 = entries.iter().map(|e| e.microfuel).sum();
+    let calls: i64 = entries.iter().map(|e| e.calls).sum();
+    let priced: i64 = entries.iter().map(|e| e.priced).sum();
+    let models: Vec<Value> = entries
+        .into_iter()
+        .map(|e| {
+            object([
+                ("provider", e.provider),
+                ("model", e.model),
+                ("calls", Value::from(e.calls)),
+                ("priced_calls", Value::from(e.priced)),
+                ("input", Value::from(e.tokens[0])),
+                ("cache_read", Value::from(e.tokens[1])),
+                ("cache_write", Value::from(e.tokens[2])),
+                ("output", Value::from(e.tokens[3])),
+                ("fuel", py::float_value(fuel(e.microfuel))),
+            ])
+        })
+        .collect();
+    let mut result = Map::new();
+    result.insert("basis".into(), Value::String(BASIS.into()));
+    result.insert("priced_fuel".into(), py::float_value(fuel(total)));
+    result.insert("calls".into(), Value::from(calls));
+    result.insert("priced_calls".into(), Value::from(priced));
+    result.insert("models".into(), Value::Array(models));
+    result
+}
+
+pub struct ReportArgs {
+    pub account: Option<String>,
+    pub exchange_id: Option<String>,
+    pub task: Option<String>,
+    pub month: Option<String>,
+    pub fee: Option<f64>,
+}
+
+fn month_bounds(month: &str) -> Result<(f64, f64)> {
+    // datetime.strptime(month, "%Y-%m"): four year digits, then the longest valid month.
+    static MONTH: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)^(\d\d\d\d)-(1[0-2]|0[1-9]|[1-9])").unwrap());
+    let Some(c) = MONTH.captures(month).filter(|c| c[1].is_ascii()) else {
+        return Err(Error::Value(format!(
+            "time data {} does not match format '%Y-%m'",
+            py::repr_str(month)
+        )));
+    };
+    let rest = &month[c[0].len()..];
+    if !rest.is_empty() {
+        return Err(Error::Value(format!("unconverted data remains: {rest}")));
+    }
+    let (y, m): (i64, i64) = (c[1].parse().unwrap_or(0), c[2].parse().unwrap_or(0));
+    let start = crate::parser::date_ordinal_days(&format!("{y:04}-{m:02}-01")).unwrap_or(0) * 86400;
+    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    let end = crate::parser::date_ordinal_days(&format!("{ny:04}-{nm:02}-01")).unwrap_or(0) * 86400;
+    Ok((start as f64, end as f64))
+}
+
+pub fn report(db: &Connection, a: &ReportArgs) -> Result<Value> {
+    let mut query = "SELECT u.* FROM trail_usage u".to_owned();
+    let mut values: Vec<Sql> = Vec::new();
+    let mut clauses: Vec<String> = Vec::new();
+    let task = a.task.as_deref().filter(|t| !t.is_empty());
+    if let Some(task) = task {
+        query.push_str(" JOIN task_exchanges t ON t.exchange_id=u.exchange_id");
+        clauses.push("t.task_id=?".into());
+        values.push(db::text(task));
+    }
+    for (column, val) in [("account", &a.account), ("exchange_id", &a.exchange_id)] {
+        if let Some(v) = val {
+            clauses.push(format!("u.{column}=?"));
+            values.push(db::text(v));
+        }
+    }
+    let month = a.month.as_deref().filter(|m| !m.is_empty());
+    if let Some(month) = month {
+        let (start, end) = month_bounds(month)?;
+        clauses.push("u.timestamp>=? AND u.timestamp<?".into());
+        values.push(Sql::Real(start));
+        values.push(Sql::Real(end));
+    }
+    if !clauses.is_empty() {
+        query.push_str(" WHERE ");
+        query.push_str(&clauses.join(" AND "));
+    }
+    let rows = db::maps(db, &query, params_from_iter(values.iter()))?;
+    let mut result = totals(&rows);
+    let priced = result["priced_fuel"].as_f64().unwrap_or(0.0);
+    if let Some(fee) = a.fee {
+        let account = a.account.as_deref().is_some_and(|s| !s.is_empty());
+        let exchange = a.exchange_id.as_deref().is_some_and(|s| !s.is_empty());
+        if !(account && month.is_some() && fee != 0.0 && task.is_none() && !exchange) {
+            return value("subscription comparison requires a positive --fee, --month and --account");
+        }
+        result.insert("observed_api_value_usd".into(), py::float_value(round_to(priced / 100.0, 4)));
+        result.insert(
+            "observed_value_per_fee".into(),
+            py::float_value(round_to(priced / (100.0 * fee), 3)),
+        );
+    }
+    if let Some(task) = task {
+        let Some(found) = db::first(db, "SELECT * FROM tasks WHERE id=?", [task])? else {
+            return value("unknown task");
+        };
+        let remaining = match found.get("budget").and_then(Value::as_f64) {
+            Some(budget) => py::float_value(round_to(budget - priced, 6)),
+            None => Value::Null,
+        };
+        result.insert("task".into(), Value::Object(found));
+        result.insert("budget_remaining_after_priced_calls".into(), remaining);
+    }
+    Ok(Value::Object(result))
+}
+
+pub struct AssignArgs {
+    pub id: String,
+    pub kind: Option<String>,
+    pub exchange: Vec<String>,
+    pub budget: Option<f64>,
+    pub outcome: Option<String>,
+    pub evidence: Option<String>,
+}
+
+pub fn assign(db: &Connection, a: &AssignArgs) -> Result<Value> {
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    let result = (|| -> Result<()> {
+        for exchange in &a.exchange {
+            let known: Option<i64> = db
+                .query_row("SELECT 1 FROM trail_exchanges WHERE id=?", [exchange], |r| r.get(0))
+                .optional()?;
+            if known.is_none() {
+                return value(format!("unknown exchange: {exchange}"));
+            }
+            let owner: Option<String> = db
+                .query_row("SELECT task_id FROM task_exchanges WHERE exchange_id=?", [exchange], |r| r.get(0))
+                .optional()?;
+            if owner.is_some_and(|o| o != a.id) {
+                return value("exchange already belongs to another task");
+            }
+        }
+        let old = db::first(db, "SELECT * FROM tasks WHERE id=?", [&a.id])?;
+        let kind = a.kind.clone().filter(|k| !k.is_empty());
+        if old.is_none() && kind.is_none() {
+            return value("new tasks require --kind");
+        }
+        let old_field = |k: &str| old.as_ref().map(|o| db::bind_opt(o.get(k))).unwrap_or(Sql::Null);
+        let kind = kind.map(Sql::Text).unwrap_or_else(|| old_field("kind"));
+        let outcome = match a.outcome.clone().filter(|o| !o.is_empty()) {
+            Some(o) => Sql::Text(o),
+            None if old.is_some() => old_field("outcome"),
+            None => Sql::Text("open".into()),
+        };
+        let budget = match a.budget {
+            Some(b) => Sql::Real(b),
+            None => old_field("budget"),
+        };
+        let evidence = match a.evidence.clone().filter(|e| !e.is_empty()) {
+            Some(e) => Sql::Text(e),
+            None => old_field("evidence"),
+        };
+        db.execute(
+            "INSERT INTO tasks VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+               kind=excluded.kind,outcome=excluded.outcome,budget=excluded.budget,evidence=excluded.evidence",
+            params_from_iter([Sql::Text(a.id.clone()), kind, outcome, budget, evidence]),
+        )?;
+        for exchange in &a.exchange {
+            db.execute("INSERT OR IGNORE INTO task_exchanges VALUES(?,?)", params![exchange, a.id])?;
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => db.execute_batch("COMMIT")?,
+        Err(e) => {
+            let _ = db.execute_batch("ROLLBACK");
+            return Err(e);
+        }
+    }
+    Ok(object([("task", Value::String(a.id.clone()))]))
+}
+
+struct TaskSample {
+    outcome: String,
+    exchanges: HashSet<String>,
+    models: BTreeSet<String>,
+    tokens: [i64; 4],
+    microfuel: i64,
+    unpriced: bool,
+    timed_exchanges: usize,
+    first: Option<f64>,
+    last: Option<f64>,
+}
+
+fn percentiles(values: &[f64]) -> Value {
+    if values.is_empty() {
+        return Value::Null;
+    }
+    object([
+        ("p50", py::float_value(round_to(quantile(values, 0.5), 3))),
+        ("p90", py::float_value(round_to(quantile(values, 0.9), 3))),
+    ])
+}
+
+pub fn task_estimate(db: &Connection, kind: &str, limit: Option<f64>) -> Result<Value> {
+    // Joining the full ledger views through a LEFT JOIN makes SQLite materialize the
+    // entire private corpus, even for a kind with no tasks. Scope both reads by ID.
+    let mut tasks: IndexMap<String, TaskSample> = IndexMap::new();
+    let mut owners: IndexMap<String, String> = IndexMap::new();
+    let rows: Vec<(String, String, Option<String>)> = db
+        .prepare(
+            "SELECT t.id,t.outcome,x.exchange_id FROM tasks t
+           LEFT JOIN task_exchanges x ON x.task_id=t.id
+           WHERE t.kind=? AND t.outcome!='open' ORDER BY t.id",
+        )?
+        .query_map([kind], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (task_id, outcome, exchange_id) in rows {
+        let task = tasks.entry(task_id.clone()).or_insert_with(|| TaskSample {
+            outcome,
+            exchanges: HashSet::new(),
+            models: BTreeSet::new(),
+            tokens: [0; 4],
+            microfuel: 0,
+            unpriced: false,
+            timed_exchanges: 0,
+            first: None,
+            last: None,
+        });
+        if let Some(e) = exchange_id {
+            task.exchanges.insert(e.clone());
+            owners.insert(e, task_id);
+        }
+    }
+    let exchange_ids: Vec<String> = owners.keys().cloned().collect();
+    let mut measured: HashSet<String> = HashSet::new();
+    for batch in exchange_ids.chunks(400) {
+        let marks = vec!["?"; batch.len()].join(",");
+        let usage = db::maps(
+            db,
+            &format!(
+                "SELECT exchange_id,provider,model,input,cache_read,cache_write,output,
+                cache_write_1h,method FROM trail_usage WHERE exchange_id IN ({marks})"
+            ),
+            params_from_iter(batch.iter()),
+        )?;
+        for row in usage {
+            let exchange_id = db::s(&row, "exchange_id").unwrap_or_default().to_owned();
+            let task = &mut tasks[&owners[&exchange_id]];
+            measured.insert(exchange_id);
+            task.models.insert(db::s(&row, "model").unwrap_or_default().to_owned());
+            for (i, k) in TOKEN_CLASSES.iter().enumerate() {
+                task.tokens[i] += db::i(&row, k).unwrap_or(0);
+            }
+            match price_call(&row) {
+                None => task.unpriced = true,
+                Some(cost) => task.microfuel += cost,
+            }
+        }
+        // Every linked exchange needs an observed terminal boundary before reporting
+        // the span for the task. The envelope includes any idle time between turns.
+        let spans: Vec<(String, Option<f64>, Option<f64>, Option<String>)> = db
+            .prepare(&format!(
+                "SELECT id,MIN(started),MAX(ended),MIN(status) FROM trail_exchanges
+                WHERE id IN ({marks}) GROUP BY id HAVING COUNT(*)=1"
+            ))?
+            .query_map(params_from_iter(batch.iter()), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (exchange_id, first, last, status) in spans {
+            let terminal = matches!(status.as_deref(), Some("completed" | "failed" | "interrupted"));
+            let (Some(first), Some(last)) = (first, last) else { continue };
+            if !terminal || last <= first {
+                continue;
+            }
+            let task = &mut tasks[&owners[&exchange_id]];
+            task.timed_exchanges += 1;
+            task.first = Some(task.first.map_or(first, |f| f.min(first)));
+            task.last = Some(task.last.map_or(last, |l| l.max(last)));
+        }
+    }
+    let mut groups: BTreeMap<Vec<String>, Vec<&TaskSample>> = BTreeMap::new();
+    let mut missing_usage = 0usize;
+    for task in tasks.values() {
+        if task.exchanges.is_empty() || !task.exchanges.is_subset(&measured) {
+            missing_usage += 1;
+            continue;
+        }
+        groups.entry(task.models.iter().cloned().collect()).or_default().push(task);
+    }
+    let mut cohorts = Vec::new();
+    let mut unpriced_tasks = 0usize;
+    for (models, cohort) in &groups {
+        let costs: Vec<f64> = cohort.iter().filter(|t| !t.unpriced).map(|t| fuel(t.microfuel)).collect();
+        let accepted = cohort.iter().filter(|t| t.outcome == "accepted").count();
+        let fully_priced = costs.len() == cohort.len();
+        unpriced_tasks += cohort.len() - costs.len();
+        let budgets = percentiles(&costs);
+        let spans: Vec<f64> = cohort
+            .iter()
+            .filter(|t| t.timed_exchanges == t.exchanges.len())
+            .map(|t| t.last.unwrap_or(0.0) - t.first.unwrap_or(0.0))
+            .collect();
+        let mut tokens = Map::new();
+        for (i, k) in TOKEN_CLASSES.iter().enumerate() {
+            tokens.insert(
+                (*k).into(),
+                percentiles(&cohort.iter().map(|t| t.tokens[i] as f64).collect::<Vec<_>>()),
+            );
+        }
+        let per_accepted = if accepted > 0 && fully_priced {
+            py::float_value(round_to(sum_floats(costs.iter().copied()).as_f64() / accepted as f64, 3))
+        } else {
+            Value::Null
+        };
+        let within = match limit {
+            Some(limit) if !costs.is_empty() => py::float_value(costs.iter().filter(|c| **c <= limit).count() as f64 / costs.len() as f64),
+            _ => Value::Null,
+        };
+        cohorts.push(object([
+            ("models", Value::Array(models.iter().map(|m| Value::String(m.clone())).collect())),
+            ("completed_tasks", Value::from(cohort.len())),
+            ("accepted", Value::from(accepted)),
+            ("observed_acceptance_share", py::float_value(accepted as f64 / cohort.len() as f64)),
+            ("fully_priced_tasks", Value::from(costs.len())),
+            ("observed_fuel_per_accepted_result", per_accepted),
+            ("historical_budget_p50", budgets.get("p50").cloned().unwrap_or(Value::Null)),
+            ("historical_budget_p90", budgets.get("p90").cloned().unwrap_or(Value::Null)),
+            ("tokens", Value::Object(tokens)),
+            (
+                "total_tokens",
+                percentiles(&cohort.iter().map(|t| t.tokens.iter().sum::<i64>() as f64).collect::<Vec<_>>()),
+            ),
+            ("observed_span_seconds", percentiles(&spans)),
+            ("timed_tasks", Value::from(spans.len())),
+            ("within_budget_share", within),
+        ]));
+    }
+    let accepted_outcomes = tasks.values().filter(|t| t.outcome == "accepted").count();
+    Ok(object([
+        ("kind", Value::String(kind.into())),
+        ("basis", Value::String(BASIS.into())),
+        ("cohorts", Value::Array(cohorts)),
+        ("outcomes_recorded", Value::from(tasks.len())),
+        ("accepted_outcomes", Value::from(accepted_outcomes)),
+        ("tasks_missing_usage", Value::from(missing_usage)),
+        ("incomplete_tasks", Value::from(missing_usage + unpriced_tasks)),
+    ]))
+}

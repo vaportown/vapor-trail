@@ -2,7 +2,7 @@
 
 # Vapor Trail
 
-See what your Claude Code, Codex, and Antigravity sessions cost in cents (`fuel`) and forecast how much work fits before quotas reset (local SQLite, Python 3.9+, MIT).
+See what your Claude Code, Codex, and Antigravity sessions cost in cents (`fuel`) and forecast how much work fits before quotas reset (one local binary, SQLite, MIT).
 
 ## Why raw token counts mislead
 
@@ -16,21 +16,23 @@ Vapor Trail normalizes every metered call into four disjoint token classes: fres
 
 ## Install
 
-Requires Python 3.9 or newer on macOS or Linux, with zero third-party packages. Download the immutable GitHub release zipapp and verify its attestation:
+Trail ships as one self-contained `trail` binary for macOS on Apple silicon (`aarch64-apple-darwin`) and Linux (`x86_64-unknown-linux-gnu` and the static `aarch64-unknown-linux-musl`). Download the immutable GitHub release binary for your platform and verify its attestation:
 
 ```sh
-gh release download v0.1.3 --repo vaportown/vapor-trail --pattern vapor-trail.pyz
-gh release verify-asset v0.1.3 vapor-trail.pyz --repo vaportown/vapor-trail
-python3 -I vapor-trail.pyz --version
+target=aarch64-apple-darwin
+gh release download v0.2.0 --repo vaportown/vapor-trail --pattern "trail-$target" --pattern SHA256SUMS
+gh release verify-asset v0.2.0 "trail-$target" --repo vaportown/vapor-trail
+chmod 755 "trail-$target"
+"./trail-$target" --version
 ```
 
-From a matching source checkout, install `~/.local/bin/trail` and schedule metadata-only indexing every 15 minutes via a macOS `LaunchAgent` or Linux `systemd` user timer:
+Install `~/.local/bin/trail` and schedule metadata-only indexing every 15 minutes via a macOS `LaunchAgent` or Linux `systemd` user timer:
 
 ```sh
-python3 tools/install.py vapor-trail.pyz --sha256 DIGEST --background
+"./trail-$target" install --sha256 "$(awk -v f="trail-$target" '$2 == f {print $1}' SHA256SUMS)" --background
 ```
 
-Obtain `DIGEST` from `SHA256SUMS` on the verified GitHub release, and omit `--background` if you prefer manual indexing only. From a repository checkout, you can also run `python3 -m trail` directly or install into a virtual environment with `pip install .`. To teach Claude Code, Codex, or Antigravity the `trail` workflow directly, install the bundled skill (`skills/vapor-trail/SKILL.md`) via `npx skills add vaportown/vapor-trail`.
+`trail install` refuses to run unless the executable matches the digest from the verified `SHA256SUMS`. Omit `--background` if you prefer manual indexing, and pass `--prefix DIR` to install somewhere other than `~/.local`. Installing over Trail 0.1 replaces its `vapor-trail.pyz` zipapp and keeps your database, which both versions read and write in the same format. On macOS, a 0.1 indexing schedule must be unloaded first: run `launchctl bootout gui/$(id -u)/town.vapor.trail.index` once the current run finishes, then install with `--background` again. To teach Claude Code, Codex, or Antigravity the `trail` workflow directly, install the bundled skill (`skills/vapor-trail/SKILL.md`) via `npx skills add vaportown/vapor-trail`.
 
 ## Quickstart
 
@@ -55,7 +57,7 @@ Vapor Trail  ·  since 2026-11-29
   openai / gpt-6.2-sol: 1,240.50 fuel (272/272 priced)
 ```
 
-If you ran the verified `.pyz` directly without installing `trail`, invoke `python3 -I vapor-trail.pyz sync` and `python3 -I vapor-trail.pyz status`.
+If you skipped `trail install`, run the downloaded binary directly, for example `./trail-aarch64-apple-darwin sync`.
 
 The SQLite database lives at `$XDG_DATA_HOME/vapor-trail/trail.sqlite3` (defaulting to `~/.local/share/vapor-trail/trail.sqlite3`). Set `TRAIL_DB` or pass `trail --db PATH` to use an isolated file. After the initial import, `trail sync` resumes incrementally using per-source byte offsets, file identity, and content anchors, committing updates in a single SQLite transaction. Pass `--codex DIR`, `--claude DIR`, or `--agy DIR` to scope discovery, and `--project example` to bind a single source directory to a project alias.
 
@@ -127,16 +129,26 @@ This produces a scoped public export containing only approved event IDs, numeric
 <a id="verification--architecture"></a>
 ## Verification & architecture
 
-Vapor Trail is a zero-dependency Python 3.9+ package (`trail/`) backed by local SQLite (`WAL` mode, owner-only `0600` file permissions via `umask 0077`). Python callers can open a database with `trail.index.open_db(path)`, query the public SQLite views `trail_exchanges`, `trail_usage`, and `trail_tools`, and price individual usage rows in integer microfuel via `trail.pricing.price_call(row)`.
+Vapor Trail is a Rust crate (`vapor-trail`, library `vapor_trail`) that builds the `trail` binary, with SQLite compiled in. The database runs in `WAL` mode with owner-only `0600` permissions (`umask 0077`). Other programs can query the SQLite views `trail_exchanges`, `trail_usage`, and `trail_tools` directly. Rust callers can open a database with `vapor_trail::index::open_db(path)` and price individual usage rows in integer microfuel via `vapor_trail::pricing::price_call(&row)`.
 
-The bundled price snapshot is `models.dev/2026-12-06/standard-text-v1` (archived with its MIT notice under `reference/`). Antigravity model and effort identifiers follow [Google's model guide](https://antigravity.google/docs/models/), and the bundled December 3, 2026 subscription ceiling baselines (`trail baseline`) cite [SemiAnalysis](https://x.com/SemiAnalysis_/status/2128294227326926985) and its [published measurement method](https://newsletter.semianalysis.com/p/anthropic-subscriptions-offer-5x). Retaining raw per-call token counters alongside the dated snapshot keeps historical comparisons reproducible across future vendor price changes.
+Version 0.2 replaced the Python 0.1 package with this port while keeping its command-line interface, JSON output, exit statuses, and database format. Two differential checks run on every pull request against the last Python release (commit `2975509`):
 
-Rebuild the rate table, run the test suite, and build the byte-reproducible zipapp locally:
+- **Reference suite replay.** `parity/harness.py` runs the Python test suite and repeats every call it makes in the Rust binary against a snapshot of the same database. It compares the JSON byte for byte, the exit status, and every table row with its SQLite storage class, and reports any change in error text.
+- **Differential fuzzing.** `parity/fuzz.py` writes seeded Claude Code, Codex, and Antigravity transcripts with mutated fields, garbage lines, and partial appends. Both implementations index them step by step, then answer the same meter, forecast, task, and export commands.
+
+Inputs that Python's JSON module accepts but Rust rejects stay errors: `NaN` and `Infinity` literals, lone UTF-16 surrogates, and nesting deeper than 128 levels. Integers beyond 64 bits are read as floating-point numbers. The argument parser also differs at the edges: option values that begin with `-` and contain a space, and numbers written with non-ASCII digits, are usage errors (exit status 2).
+
+The bundled price snapshot is `models.dev/2026-12-06/standard-text-v1` (archived with its MIT notice under `reference/`, and printed by `trail licenses`). Antigravity model and effort identifiers follow [Google's model guide](https://antigravity.google/docs/models/), and the bundled December 3, 2026 subscription ceiling baselines (`trail baseline`) cite [SemiAnalysis](https://x.com/SemiAnalysis_/status/2128294227326926985) and its [published measurement method](https://newsletter.semianalysis.com/p/anthropic-subscriptions-offer-5x). Retaining raw per-call token counters alongside the dated snapshot keeps historical comparisons reproducible across future vendor price changes.
+
+Run the tests, rebuild the rate table, and replay the Python suite locally:
 
 ```sh
-python3 tools/refresh_prices.py reference/models.dev-2026-12-06.json.gz --date 2026-12-06 --out trail/rates.json
-python3 -m unittest discover -s tests
-python3 tools/package.py dist/vapor-trail.pyz
+cargo test --locked
+cargo run --example refresh_prices -- reference/models.dev-2026-12-06.json.gz --date 2026-12-06 --out data/rates.json
+cargo build --release --locked
+mkdir -p /tmp/trail-reference && git archive 2975509 trail tests | tar -x -C /tmp/trail-reference
+python3 -I parity/harness.py /tmp/trail-reference target/release/trail
+python3 -I parity/fuzz.py /tmp/trail-reference target/release/trail --cases 80
 ```
 
 ## Vapor suite

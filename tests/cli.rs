@@ -1,0 +1,178 @@
+//! The `trail` command-line contract: output, exit status, atomic batches, and installation.
+
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("trail-cli-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+    fn db(&self) -> String {
+        self.0.join("trail.sqlite3").to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn trail(home: &Path, args: &[&str], stdin: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_trail"))
+        .args(args)
+        .env("HOME", home)
+        .env_remove("TRAIL_DB")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+#[test]
+fn version_and_default_status() {
+    let s = Scratch::new();
+    let out = trail(&s.0, &["--version"], b"");
+    assert_eq!(text(&out.stdout), format!("vapor-trail {}\n", env!("CARGO_PKG_VERSION")));
+    let out = trail(&s.0, &[], b"");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).starts_with("Vapor Trail  ·  since "));
+    assert!(s.0.join(".local/share/vapor-trail/trail.sqlite3").is_file());
+}
+
+#[test]
+fn usage_errors_exit_2_and_failures_exit_1() {
+    let s = Scratch::new();
+    assert_eq!(trail(&s.0, &["--db", &s.db(), "forecast"], b"").status.code(), Some(2));
+    assert_eq!(
+        trail(
+            &s.0,
+            &[
+                "--db",
+                &s.db(),
+                "meter",
+                "--account",
+                "a",
+                "--provider",
+                "x",
+                "--bucket",
+                "b",
+                "--used",
+                "1",
+                "--reset",
+                "2"
+            ],
+            b""
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    let out = trail(&s.0, &["--db", &s.db(), "fuel", "--month", "2026-13"], b"");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stderr), "trail: unconverted data remains: 3\n");
+    let out = trail(&s.0, &["--db", &s.db(), "show", "e_000000000000000000000000"], b"");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).starts_with("trail: "));
+}
+
+#[test]
+fn meter_batch_is_atomic() {
+    let s = Scratch::new();
+    let good = r#"{"account":"P","provider":"openai","bucket":"weekly","used":10,"reset":2000,"at":1000,"plan":"pro"}"#;
+    let bad = r#"{"account":"P","provider":"openai","bucket":"weekly","used":101,"reset":2000,"at":1001}"#;
+    let out = trail(&s.0, &["--db", &s.db(), "meter-batch"], format!("[{good},{bad}]").as_bytes());
+    assert_eq!(out.status.code(), Some(1));
+    let out = trail(&s.0, &["--db", &s.db(), "accounts"], b"");
+    assert_eq!(text(&out.stdout), "{\"meters\": []}\n");
+    let out = trail(&s.0, &["--db", &s.db(), "meter-batch"], format!("[{good}]").as_bytes());
+    assert_eq!(text(&out.stdout), "{\"recorded\": 1}\n");
+    let out = trail(&s.0, &["--db", &s.db(), "accounts"], b"");
+    assert!(text(&out.stdout).contains("\"observations\": 1"));
+}
+
+#[test]
+fn show_finds_text_in_the_standard_roots() {
+    let s = Scratch::new();
+    let sessions = s.0.join(".codex/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let rows = [
+        r#"{"timestamp": "2026-10-01T12:00:00.000Z", "type": "session_meta", "payload": {"id": "t"}}"#,
+        r#"{"timestamp": "2026-10-01T12:00:00.000Z", "type": "turn_context", "payload": {"turn_id": "turn", "model": "gpt-6.2-sol"}}"#,
+        r#"{"timestamp": "2026-10-01T12:00:01.000Z", "type": "event_msg", "payload": {"type": "user_message", "message": "Please test this feature"}}"#,
+        r#"{"timestamp": "2026-10-01T12:00:03.000Z", "type": "token_usage_record", "payload": {"thread_id": "t", "turn_id": "turn", "root_turn_id": "turn", "response_id": "r", "model": "gpt-6.2-sol", "usage": {"input_tokens": 15, "cached_input_tokens": 4, "output_tokens": 7}}}"#,
+        r#"{"timestamp": "2026-10-01T12:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "phase": "final_answer", "content": "Verified result."}}"#,
+    ];
+    fs::write(sessions.join("rollout-t.jsonl"), rows.join("\n") + "\n").unwrap();
+    let out = trail(&s.0, &["--db", &s.db(), "sync"], b"");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let list = trail(&s.0, &["--db", &s.db(), "list"], b"");
+    let id = text(&list.stdout).split("\"id\": \"").nth(1).unwrap()[..26].to_owned();
+    let out = trail(&s.0, &["--db", &s.db(), "show", &id, "--include-text"], b"");
+    let shown = text(&out.stdout);
+    assert!(shown.contains("\"text_source\": \"on-demand\""), "{shown}");
+    assert!(shown.contains("\"prompt\": \"Please test this feature\""), "{shown}");
+}
+
+#[test]
+fn installs_exact_bytes_and_preserves_foreign_executable() {
+    let s = Scratch::new();
+    let binary = fs::read(env!("CARGO_BIN_EXE_trail")).unwrap();
+    let sha: String = Sha256::digest(&binary).iter().map(|b| format!("{b:02x}")).collect();
+    let prefix = s.0.join("prefix");
+    let prefix_arg = prefix.to_string_lossy().into_owned();
+    let out = trail(&s.0, &["install", "--sha256", "bad", "--prefix", &prefix_arg], b"");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stderr), "trail: release checksum mismatch\n");
+    let out = trail(&s.0, &["install", "--sha256", &sha.to_uppercase(), "--prefix", &prefix_arg], b"");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let target = fs::canonicalize(&prefix).unwrap().join("bin/trail");
+    assert_eq!(fs::read(&target).unwrap(), binary);
+    assert!(text(&out.stdout).starts_with("vapor-trail "));
+    // A prior 0.1 zipapp is replaced; another application's executable is not.
+    fs::write(&target, b"#!/usr/bin/env python3\nPK...trail/cli.py...").unwrap();
+    assert!(trail(&s.0, &["install", "--sha256", &sha, "--prefix", &prefix_arg], b"")
+        .status
+        .success());
+    assert_eq!(fs::read(&target).unwrap(), binary);
+    fs::write(&target, b"other executable").unwrap();
+    let out = trail(&s.0, &["install", "--sha256", &sha, "--prefix", &prefix_arg], b"");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(fs::read(&target).unwrap(), b"other executable");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn foreign_systemd_unit_is_preserved() {
+    let s = Scratch::new();
+    let binary = fs::read(env!("CARGO_BIN_EXE_trail")).unwrap();
+    let sha: String = Sha256::digest(&binary).iter().map(|b| format!("{b:02x}")).collect();
+    let units = s.0.join(".config/systemd/user");
+    fs::create_dir_all(&units).unwrap();
+    fs::write(units.join("town.vapor.trail.index.timer"), b"[Timer]\nforeign\n").unwrap();
+    let prefix = s.0.join("prefix").to_string_lossy().into_owned();
+    let out = trail(&s.0, &["install", "--sha256", &sha, "--prefix", &prefix, "--background"], b"");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stderr), "trail: existing user unit belongs to another application\n");
+    assert_eq!(fs::read(units.join("town.vapor.trail.index.timer")).unwrap(), b"[Timer]\nforeign\n");
+}

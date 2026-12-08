@@ -4,26 +4,86 @@ on:
     tags: ["v*"]
 permissions:
   contents: read
+env:
+  CARGO_TERM_COLOR: always
 jobs:
-  release:
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    timeout-minutes: 5
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            musl: true
+          - target: aarch64-apple-darwin
+            os: macos-latest
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - name: Verify version and publish reviewed artifact
+      - name: Verify the tag matches the crate version on main
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          test "$GITHUB_REF_NAME" = "v$(python3 -c 'from trail import __version__; print(__version__)')"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          test "$GITHUB_REF_NAME" = "v$version"
           gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status | grep -Eq '^(ahead|identical)$'
-          python3 -m unittest discover -s tests
-          python3 tools/package.py dist/vapor-trail.pyz
-          python3 -I dist/vapor-trail.pyz --version
+      - name: Install the musl toolchain
+        if: matrix.musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Test and build
+        shell: bash
+        run: |
+          set -eu
+          cargo test --locked
+          cargo build --release --locked --target "${{ matrix.target }}"
+          binary="target/${{ matrix.target }}/release/trail"
+          "$binary" --version
+          "$binary" --db "$RUNNER_TEMP/trail.sqlite3" baseline > /dev/null
+          digest=$(shasum -a 256 "$binary" | cut -d ' ' -f 1)
+          HOME="$RUNNER_TEMP/home" "$binary" install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
+          cmp "$binary" "$RUNNER_TEMP/prefix/bin/trail"
+          HOME="$RUNNER_TEMP/home" "$RUNNER_TEMP/prefix/bin/trail" install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
+          mkdir -p dist
+          cp "$binary" "dist/trail-${{ matrix.target }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trail-${{ matrix.target }}
+          path: dist/trail-${{ matrix.target }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish the GitHub release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish reviewed binaries and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
           cd dist
-          sha256sum vapor-trail.pyz > SHA256SUMS
-          bash ../tools/publish-release.sh "$GITHUB_REF_NAME"
+          chmod 755 trail-*
+          sha256sum trail-* > SHA256SUMS
+          cat SHA256SUMS
+          bash ../tools/publish-release.sh "$GITHUB_REF_NAME" trail-* SHA256SUMS
