@@ -3,7 +3,7 @@
 use crate::error::{value, Error, Result};
 use crate::index::{self, ExportArgs, Filters, SyncArgs, SyncOptions};
 use crate::py::{self, object};
-use crate::{badge, install, mission, plans, quota, status, tasks};
+use crate::{approvals, badge, install, mission, plans, quota, status, tasks};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -237,6 +237,15 @@ pub fn command() -> Command {
             "print the licenses for Vapor Trail and its bundled models.dev prices",
         ))
         .subcommand(sub("meter-batch", "record a JSON array of account observations from stdin"))
+        .subcommand(
+            sub("record-approvals", "record a JSON array of Vapor approval records from stdin")
+                .arg(flag("include-text").help("keep the command, reasons, and folder; metadata only without it")),
+        )
+        .subcommand(
+            sub("approvals", "list Vapor approval requests as vapor.approval trail events")
+                .arg(opt("session").help("Vapor session ID"))
+                .arg(flag("all").help("every recorded state, not only the latest")),
+        )
         .subcommand(
             sub("install", "install this verified release binary and optionally schedule indexing")
                 .arg(opt("sha256").required(true).help("trusted release asset digest"))
@@ -473,6 +482,12 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
             out,
         ),
         "meter-batch" => meter_batch(db, out),
+        "record-approvals" => {
+            let mut payload = Vec::new();
+            std::io::stdin().lock().take(1_048_577).read_to_end(&mut payload)?;
+            print(out, &approvals::record(db, &payload, m.get_flag("include-text"))?)
+        }
+        "approvals" => print(out, &approvals::list(db, s(m, "session").as_deref(), m.get_flag("all"))?),
         other => value(format!("unknown command: {other}")),
     }
 }

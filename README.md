@@ -121,6 +121,16 @@ Codex transcripts also include native quota readings, which Trail preserves duri
 
 Within each active quota window, Trail fits quota drawdown against observed fuel. It reports measured intervals, unattributed bar movement, held-out error, remaining fuel range, active and wall-clock runway, and whether reset arrives first. Pass `trail forecast --account ACCOUNT --model MODEL --mix INPUT READ WRITE OUTPUT` to evaluate a four-class token mix. Confirming `'ChatGPT Pro 200'`, `'Claude Ultra'`, or `'Google AI Ultra 20x'` via `trail plan` adds dated ceiling comparisons (365.25-day year, linear weekly drawdown). Other confirmed tier names are recorded on the account without a published reference ceiling.
 
+## Approvals Vapor answered
+
+When a client stops to ask before it runs a command or edits a file, Vapor can approve the request for you through a judge model. Vapor appends each request and its outcome to Trail, so a session's record shows what Vapor approved, which model judged it, and why. `vapor` pipes a JSON array of its `approval_updated` records to `trail record-approvals`, and each approval and state is stored once. Read them back as `vapor.approval` trail events:
+
+```sh
+trail approvals --session SESSION_ID
+```
+
+The command line, the client's reason, the working folder, and the judge's reason are stored only when Vapor passes `--include-text`. Without it, Trail keeps the action kind, the outcome, the judge's provider and model, and the times. `--all` lists every recorded state instead of the latest one.
+
 ## Buildlog exports
 
 To publish aggregate timing and fuel figures for reviewed public entries on [vapor.town/buildlog](https://vapor.town/buildlog), run:

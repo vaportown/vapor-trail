@@ -112,6 +112,27 @@ fn meter_batch_is_atomic() {
 }
 
 #[test]
+fn approval_records_round_trip_through_the_command_line() {
+    let s = Scratch::new();
+    let rec = r#"{"type":"approval_updated","approval_id":"vapor-7-1/1","session_id":"vapor-7-1","provider":"claude","account_id":"claude:work","kind":"edit","summary":"src/main.rs","cwd":"/w","state":"escalated","rationale":"Off the work.","requested_at_secs":10,"decided_at_secs":12}"#;
+    let out = trail(
+        &s.0,
+        &["--db", &s.db(), "record-approvals", "--include-text"],
+        format!("[{rec},{rec}]").as_bytes(),
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "{\"recorded\": 1, \"unchanged\": 1}\n");
+    let out = trail(&s.0, &["--db", &s.db(), "approvals", "--session", "vapor-7-1"], b"");
+    let listed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(listed[0]["event"], "vapor.approval");
+    assert_eq!(listed[0]["state"], "escalated");
+    assert_eq!(listed[0]["summary"], "src/main.rs");
+    let out = trail(&s.0, &["--db", &s.db(), "record-approvals"], b"[{\"state\":\"approved\"}]");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).starts_with("trail: "));
+}
+
+#[test]
 fn show_finds_text_in_the_standard_roots() {
     let s = Scratch::new();
     let sessions = s.0.join(".codex/sessions");
