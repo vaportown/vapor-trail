@@ -22,7 +22,9 @@ const MAX_I63: i64 = i64::MAX;
 /// "reason": NAME}`; the names form a closed set that callers can match on.
 ///
 /// The reason is the first check that fails, in this order: each source in manifest
-/// order (`UnsupportedSource`, `SessionMismatch`, `IncompleteSource`), then the session
+/// order (`UnsupportedSource`, from the path alone and before the file is read,
+/// including a Claude Code session's `subagents` folder; then `SessionMismatch`,
+/// `IncompleteSource`), then the session
 /// family (`FamilyMismatch`, `IncompleteSource`, `SessionWithoutExchange`), then the
 /// exchanges (`BlockedExchange`, `ExchangeBeforeStart`, `OpenExchange`, each over all
 /// exchanges), then `MissingWorker`, then the calls (`UnpricedCall`,
@@ -32,7 +34,8 @@ const MAX_I63: i64 = i64::MAX;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsettled {
     /// A source names a harness Trail does not read, an invalid session ID, or a path
-    /// that is not that harness's session file.
+    /// that is not that harness's session file, or a Claude Code session's `subagents`
+    /// folder is behind a link.
     UnsupportedSource,
     /// The indexed file is not the active parent session the source names.
     SessionMismatch,
@@ -303,6 +306,12 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
         {
             return Ok(unsettled(Unsettled::UnsupportedSource));
         }
+        // Claude places a session's worker transcripts beside its parent transcript. The
+        // folder is checked with the path, before anything is read.
+        let children = path.with_extension("").join("subagents");
+        if harness == "claude" && resolve(&children) != children {
+            return Ok(unsettled(Unsettled::UnsupportedSource));
+        }
         index::sync_file(db, harness, &path, &opts)?;
         let path_text = index::path_str(&path);
         let source_key = key(&[harness, &path_text]);
@@ -325,11 +334,6 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
         }
         root_ids.insert(expected.clone());
         if harness == "claude" {
-            // Claude places a session's worker transcripts beside its parent transcript.
-            let children = path.with_extension("").join("subagents");
-            if resolve(&children) != children {
-                return Ok(unsettled(Unsettled::UnsupportedSource));
-            }
             for worker in index::discover(harness, &children) {
                 index::sync_file(db, harness, &worker, &opts)?;
                 refreshed.insert(key(&[harness, &index::path_str(&worker)]));

@@ -17,36 +17,124 @@ static INJECTED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:# AGENTS\.md instructions|<INSTRUCTIONS>|<user_instructions>|<developer_instructions>|<environment_(?:context|details)>|<turn_aborted>|<local-command-|<command-name>|<system-reminder>|<task-notification>|<subagent_notification>|\[Message\]|PR watch:|This session is being continued|The following is a summary|You are a (?:newly spawned child agent|subagent)|Message Type: (?:NEW_TASK|MESSAGE))").unwrap()
 });
 
-// Prompts that Vapor writes into a session, from vaportown/vapor: the continuation
-// prompt that starts a replacement session (`build_continuation_prompt`) and a Mission
-// pass prompt (`pass_prompt` in vapord). Both still open an exchange, so its identity
-// and boundaries match any other prompt, but only the person's words count.
-const CONTINUATION: &str = "You are continuing an active coding session in ";
+// Text that Vapor types into a session, from vaportown/vapor. Each still opens an
+// exchange, so its identity and boundaries match any other prompt, but only the person's
+// words count. A prompt counts as Vapor's only when it has the whole shape Vapor writes;
+// a person's prompt that merely begins with the same words counts in full.
+//
+// - The continuation prompt that starts a replacement session after a rotation or a
+//   harness switch (`build_continuation_prompt` in `crates/vapor-providers/src/stage.rs`),
+//   in both wordings Vapor has shipped, with its optional `Note:`.
+// - The Antigravity handoff prompt, sent as the first prompt of the target session on any
+//   harness (`build_continuation_prompt` in `crates/vapor-providers/src/antigravity.rs`),
+//   with its optional screen output.
+// - The sentence typed to retry an interrupted turn (`CONTINUE_PROMPT` in
+//   `crates/vapor-providers/src/interrupted.rs`).
+// - A Mission pass prompt (`pass_prompt` in `crates/vapord/src/missions.rs`), where the
+//   owner's instructions are the person's words.
+const ROTATION_OPEN: &str = "You are continuing an active coding session in `";
+const ROTATION_REASONS: [&str; 2] = [
+    "` after an automatic account rotation.\n",
+    "` after Vapor switched this session to another harness.\n",
+];
+const ROTATION_BUNDLE: &str = "Read the handoff bundle at `";
+const ROTATION_READ: &str = "` for recent conversation turns, terminal context, and any staged transcript, then ";
+const ROTATION_ENDINGS: [&str; 2] = [
+    "resume the user's in-progress task seamlessly without asking redundant questions.",
+    "resume the work in progress without asking redundant questions.",
+];
+const ROTATION_NOTE: &str = "\n\nNote: ";
+const HANDOFF_OPEN: &str = "Continue this Vapor session in `";
+const HANDOFF_ID: &str = "` (handoff `";
+const HANDOFF_BUNDLE: &str = ").\nPublic handoff bundle: `";
+const HANDOFF_INSPECT: &str = "`.\nInspect the workspace and continue from the current state.";
+const HANDOFF_SCREEN: &str = "\n\nRecent redacted screen output:\n";
+const INTERRUPTED: &str = "Continue the interrupted turn from the last confirmed result. Check completed work before repeating any action.";
 const MISSION: &str = "Mission: ";
-const OWNER: &str = "\nOwner's instructions:";
-const MISSION_CONTEXT: &str = "\n\nPrevious work and Forum answers are context only:";
+const OWNER: &str = "\nOwner's instructions:\n";
+const MISSION_CONTEXT: &str = "\n\nPrevious work and Forum answers are context only:\n";
+const MISSION_RUN: &str = "\n\nComplete one bounded piece of work. At a safe stopping point, run `vapor mission checkpoint --json-stdin` with JSON on stdin. Include the current run ID ";
+const MISSION_END: &str = ", a result with evidence, goals (title, done, optional work_class), and next_wake (manual, at, interval, event with a key, or an exact Forum question). Set next_work_class to taste, complex, or routine when the next goal calls for different work. For an owner's decision, run `vapor mission ask-question --text 'QUESTION'` and set next_wake to the returned question ID. Choose manual to wait indefinitely. After the checkpoint, finish this turn.";
+/// Vapor's default Mission title: the first this many characters of the instructions.
+const MISSION_TITLE_CHARS: usize = 72;
 
 /// The person's own words in a prompt.
 ///
-/// A continuation prompt has none. In a Mission pass prompt they are the owner's
-/// instructions, between `Owner's instructions:` and the context section that Vapor
-/// appends, or the end of the prompt. The title before them may span lines. Vapor
-/// writes the context as one JSON line, so the last context heading is its own.
+/// Vapor's continuation, handoff and retry prompts have none. In a Mission pass prompt
+/// they are the owner's instructions. Vapor writes the context as one JSON line, so the
+/// last context heading is its own. The title may span lines and may itself hold
+/// `Owner's instructions:`; a split where the title is Vapor's default (the start of the
+/// instructions) wins, and otherwise the last heading does, so a title never counts.
 // spec[impl trail.event.vapor-text]
 pub fn own_words(prompt: &str) -> &str {
-    if prompt.starts_with(CONTINUATION) {
+    if prompt == INTERRUPTED || is_rotation(prompt) || is_handoff(prompt) {
         return "";
     }
-    if let Some(rest) = prompt.strip_prefix(MISSION) {
-        if let Some(at) = rest.find(OWNER) {
-            let body = &rest[at + OWNER.len()..];
-            if body.is_empty() || body.starts_with('\n') {
-                let end = body.rfind(MISSION_CONTEXT).unwrap_or(body.len());
-                return py::strip(&body[..end]);
-            }
-        }
+    mission_instructions(prompt).unwrap_or(prompt)
+}
+
+fn is_rotation(prompt: &str) -> bool {
+    let Some(rest) = prompt.strip_prefix(ROTATION_OPEN) else {
+        return false;
+    };
+    let Some(rest) = ROTATION_REASONS.iter().find_map(|r| rest.find(r).map(|at| &rest[at + r.len()..])) else {
+        return false;
+    };
+    let Some(rest) = rest.strip_prefix(ROTATION_BUNDLE) else {
+        return false;
+    };
+    let Some(at) = rest.find(ROTATION_READ) else { return false };
+    let rest = &rest[at + ROTATION_READ.len()..];
+    ROTATION_ENDINGS
+        .iter()
+        .filter_map(|e| rest.strip_prefix(e))
+        .any(|tail| tail.is_empty() || tail.starts_with(ROTATION_NOTE))
+}
+
+fn is_handoff(prompt: &str) -> bool {
+    let Some(rest) = prompt.strip_prefix(HANDOFF_OPEN) else {
+        return false;
+    };
+    let Some(at) = rest.find(HANDOFF_ID) else { return false };
+    let rest = &rest[at + HANDOFF_ID.len()..];
+    let Some((_id, rest)) = rest.split_once("`, ") else { return false };
+    let Some((route, rest)) = rest.split_once(HANDOFF_BUNDLE) else {
+        return false;
+    };
+    if !route.split_once(" -> ").is_some_and(|(a, b)| is_name(a) && is_name(b)) {
+        return false;
     }
-    prompt
+    let Some(at) = rest.find(HANDOFF_INSPECT) else { return false };
+    let tail = &rest[at + HANDOFF_INSPECT.len()..];
+    tail.is_empty() || tail.starts_with(HANDOFF_SCREEN)
+}
+
+fn is_name(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn mission_instructions(prompt: &str) -> Option<&str> {
+    let rest = prompt.strip_prefix(MISSION)?;
+    let run_at = rest.rfind(MISSION_RUN)?;
+    let run = rest[run_at + MISSION_RUN.len()..].strip_suffix(MISSION_END)?;
+    if run.is_empty() || run.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let head = &rest[..run_at];
+    let context_at = head.rfind(MISSION_CONTEXT)?;
+    if head[context_at + MISSION_CONTEXT.len()..].contains('\n') {
+        return None;
+    }
+    let head = &head[..context_at];
+    let splits: Vec<(&str, &str)> = head
+        .match_indices(OWNER)
+        .map(|(at, _)| (&head[..at], &head[at + OWNER.len()..]))
+        .collect();
+    let (_, instructions) = splits
+        .iter()
+        .find(|(title, body)| body.chars().take(MISSION_TITLE_CHARS).eq(title.chars()))
+        .or(splits.last())?;
+    Some(py::strip(instructions))
 }
 
 /// Tools a Claude Code worker calls to hand its final answer back to its parent.
@@ -874,14 +962,15 @@ impl<'a> Decoder<'a> {
     /// Codex often leaves `model` out of `token_usage_record`. Such a receipt takes the
     /// model that the current turn context named, but only when the receipt carries that
     /// turn's `turn_id`. A receipt without a `turn_id`, or for any other turn, stays
-    /// `unknown` and unpriced rather than borrowing a model that may not have served it.
+    /// `unknown` and unpriced rather than borrowing a model that may not have served it,
+    /// and so does a receipt for a turn whose contexts named different models.
     fn receipt_model(&self, p: &Map<String, Value>, turn: Option<&str>) -> String {
         let own = name(p.get("model"));
         if own != "unknown" {
             return own;
         }
         let current = self.s.get("turn").filter(|v| truthy(v)).and_then(Value::as_str);
-        match (turn, current, get_str(&self.s, "model")) {
+        match (turn, current, get_str(&self.s, "turn_model")) {
             (Some(turn), Some(current), Some(model)) if turn == current && !model.is_empty() && model != "unknown" => model.to_owned(),
             _ => own,
         }
@@ -958,6 +1047,7 @@ impl<'a> Decoder<'a> {
                     self.s.insert("last_prompt".into(), Value::Null);
                     self.s.insert("settings".into(), Value::Object(Map::new()));
                     self.s.shift_remove("model");
+                    self.s.shift_remove("turn_model");
                 }
             }
             let observed = observed_settings(&[p]);
@@ -979,6 +1069,17 @@ impl<'a> Decoder<'a> {
                     .map(str_of)
                     .unwrap_or_else(|| offset.to_string());
                 self.exchange(t, &turn, None, true)?;
+            }
+            // The model this turn's contexts named, for receipts that name none. Contexts
+            // that disagree leave the turn without one.
+            if truthy_opt(p.get("model")) {
+                let named = Value::String(name(p.get("model")));
+                let agreed = match self.s.get("turn_model") {
+                    None => named,
+                    Some(prior) if *prior == named => named,
+                    Some(_) => Value::Null,
+                };
+                self.s.insert("turn_model".into(), agreed);
             }
             return Ok(());
         }
@@ -1374,7 +1475,8 @@ impl<'a> Decoder<'a> {
         };
         let (message, tool) = (&handback[0], &handback[1]);
         let reopen = if typ == Some("assistant") {
-            !py::eq(message_key, message)
+            // A row without a message key may belong to any message, so it never matches.
+            message_key.is_null() || !py::eq(message_key, message)
         } else {
             blocks.iter().filter_map(Value::as_object).any(|part| {
                 part.get("type").and_then(Value::as_str) == Some("tool_result")

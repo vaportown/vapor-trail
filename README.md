@@ -148,12 +148,14 @@ Version 0.2 replaced the Python 0.1 package with this port while keeping its com
 - **Reference suite replay.** `parity/harness.py` runs the Python test suite and repeats every call it makes in the Rust binary against a snapshot of the same database. It compares the JSON byte for byte, the exit status, and every table row with its SQLite storage class, and reports any change in error text.
 - **Differential fuzzing.** `parity/fuzz.py` writes seeded Claude Code, Codex, and Antigravity transcripts with mutated fields, garbage lines, and partial appends. Both implementations index them step by step, then answer the same meter, forecast, task, and export commands.
 
+This part of the section describes `main`. The published release is 0.2.1, which the install commands above download; it has none of these departures and parser revision 4.
+
 Trail departs from 0.1 on purpose in four places, each a metering defect that the port had copied. `parity/departures.py` lists each departure with its reason and a fixture, and both checks prove every fixture before they compare anything else:
 
-- **Codex usage without a model.** A per-response usage record that names no model takes the model of the current turn context when it carries that turn's ID. Any other record without a model is unpriced.
-- **Worker handback.** A Claude Code worker that calls `SubagentHandback` or `StructuredOutput` completes its exchange. A later message from that worker, or an error result for that call, reopens it.
-- **Prompts that Vapor writes.** A continuation prompt and a Mission pass prompt each open an exchange, as any prompt does. The owner's instructions in a Mission pass prompt count as your words, and the rest of both prompts counts as none.
-- **Reasons beside a null Mission receipt.** `trail mission-receipt` prints `{"microfuel": null, "reason": NAME}` when it cannot settle. The reason is the first check that fails, in this order: each source in manifest order, the session family, the exchanges, the workers the sessions started, and the calls.
+- **Codex usage without a model.** A per-response usage record that names no model takes the model of the current turn context when it carries that turn's ID. Any other record without a model is unpriced, and so is one for a turn whose contexts named different models.
+- **Worker handback.** A Claude Code worker that calls `SubagentHandback` or `StructuredOutput` completes its exchange. A later message from that worker, or an error result for that call, reopens it. A message with neither a message ID nor a request ID always counts as a later message.
+- **Prompts that Vapor writes.** Vapor's continuation prompt after a rotation or a harness switch, its handoff prompt with recent screen output, the sentence it types to retry an interrupted turn, and a Mission pass prompt each open an exchange, as any prompt does. The owner's instructions in a Mission pass prompt count as your words, and the rest of these prompts counts as none. Trail recognizes a prompt only in the whole shape Vapor writes, so your own prompt that begins with the same words counts in full.
+- **Reasons beside a null Mission receipt.** `trail mission-receipt` prints `{"microfuel": null, "reason": NAME}` when it cannot settle. The reason is the first check that fails, in this order: each source in manifest order (its path, including a Claude Code session's `subagents` folder, before Trail reads the file), the session family, the exchanges, the workers the sessions started, and the calls.
 
 The parser revision is 5, so a database indexed at revision 4 re-reads its sources on the next `sync`. The schema version is 5.
 

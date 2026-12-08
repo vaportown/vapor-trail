@@ -11,9 +11,21 @@ use serde_json::json;
 
 const SESSION: &str = "0b5e7c1d-8f4a-4c2e-9a71-3d6f2b8e4c10";
 const OTHER: &str = "7f1c2a9e-3b4d-4e6f-8a0b-1c2d3e4f5a6b";
-const CONTINUATION: &str = "You are continuing an active coding session in `/w/app` after an automatic rotation.\nRead the handoff bundle.";
-const MISSION: &str = "Mission: Keep the docs current\nOwner's instructions:\nFix stale links\n\n\
-Previous work and Forum answers are context only:\n{\"forum\":\"\"}\n\nComplete one bounded piece of work.";
+const CONTINUATION: &str = "You are continuing an active coding session in `/w/app` after Vapor switched this session to another harness.\n\
+Read the handoff bundle at `/w/.vapor/h1.json` for recent conversation turns, terminal context, and any staged transcript, then resume the work in progress without asking redundant questions.";
+const MISSION_RUN: &str = "\n\nComplete one bounded piece of work. At a safe stopping point, run `vapor mission checkpoint --json-stdin` with JSON on stdin. Include the current run ID run-1, a result with evidence, goals (title, done, optional work_class), and next_wake (manual, at, interval, event with a key, or an exact Forum question). Set next_work_class to taste, complex, or routine when the next goal calls for different work. For an owner's decision, run `vapor mission ask-question --text 'QUESTION'` and set next_wake to the returned question ID. Choose manual to wait indefinitely. After the checkpoint, finish this turn.";
+
+/// A Mission pass prompt as `pass_prompt` in vapord writes it.
+fn mission_prompt(title: &str, instructions: &str) -> String {
+    format!(
+        "Mission: {title}\nOwner's instructions:\n{instructions}\n\nPrevious work and Forum answers are context only:\n{}{MISSION_RUN}",
+        json!({"forum": "", "goals": [], "prior_result": null})
+    )
+}
+
+fn mission() -> String {
+    mission_prompt("Keep the docs current", "Fix stale links")
+}
 
 fn scratch() -> (Scratch, Connection) {
     let mut dir = Scratch::new();
@@ -184,6 +196,32 @@ fn codex_receipts_that_do_not_match_the_current_turn_stay_unpriced() {
     }
 }
 
+#[test]
+fn codex_receipts_after_a_turn_names_a_second_model_stay_unpriced() {
+    let (dir, db) = scratch();
+    let context = |model: &str, at| codex("turn_context", json!({"turn_id": "t1", "model": model}), at);
+    let rows = codex_session(
+        "switched",
+        vec![
+            codex_turn("t1", Some("gpt-6.2-sol"), "Rename the config loader", 1),
+            vec![
+                codex_receipt("switched", Some("t1"), "r1", 3),
+                context("gpt-6.2-sol", 4),
+                codex_receipt("switched", Some("t1"), "r2", 5),
+                context("gpt-6.1-sol", 6),
+                codex_receipt("switched", Some("t1"), "r3", 7),
+                // Naming the first model again does not settle which one served the turn.
+                context("gpt-6.2-sol", 8),
+                codex_receipt("switched", Some("t1"), "r4", 9),
+            ],
+        ],
+    );
+    let path = dir.write("rollout-switched.jsonl", &rows, false);
+    sync_file(&db, "codex", &path, &SyncOptions::default()).unwrap();
+    let models: Vec<String> = priced(&db).into_iter().map(|(model, _)| model).collect();
+    assert_eq!(models, ["gpt-6.2-sol", "gpt-6.2-sol", "unknown", "unknown"]);
+}
+
 // Defect 2: a worker that hands back through a tool never completed, so the Mission
 // receipt for its parent stayed null.
 
@@ -253,6 +291,15 @@ fn handback_reopens_when_the_worker_goes_on() {
     // So does a later assistant message.
     let later = claude("assistant", 4, reply("m2", "tool_use", tool("t2", "Bash")), Some("w1"));
     assert_eq!(worker(&[start.clone(), handback.clone(), later]), "open");
+    // Rows with neither a message ID nor a request ID never match each other.
+    let keyless = |at, content| {
+        let mut message = reply("", "tool_use", content);
+        message.as_object_mut().unwrap().remove("id");
+        claude("assistant", at, message, Some("w1"))
+    };
+    let first = keyless(2, tool("h1", "SubagentHandback"));
+    assert_eq!(worker(&[start.clone(), first.clone()]), "completed");
+    assert_eq!(worker(&[start, first, keyless(4, tool("t2", "Bash"))]), "open");
 }
 
 #[test]
@@ -285,26 +332,64 @@ fn handback_without_text_keeps_the_earlier_final_text() {
 
 #[test]
 fn only_the_persons_words_in_vapor_prompts_count() {
-    assert_eq!(parser::own_words(CONTINUATION), "");
-    assert_eq!(parser::own_words(MISSION), "Fix stale links");
-    // A title may span lines, and the prompt may end with the instructions or the heading.
+    // Each wording of the continuation prompt, with and without its note.
+    let opening = "You are continuing an active coding session in `/w/app` after ";
+    for reason in ["an automatic account rotation.", "Vapor switched this session to another harness."] {
+        for ending in [
+            "resume the user's in-progress task seamlessly without asking redundant questions.",
+            "resume the work in progress without asking redundant questions.",
+        ] {
+            let text = format!(
+                "{opening}{reason}\nRead the handoff bundle at `/w/.vapor/h1.json` for recent conversation turns, \
+                 terminal context, and any staged transcript, then {ending}"
+            );
+            assert_eq!(parser::own_words(&text), "", "{text}");
+            let noted = format!("{text}\n\nNote: Staged transcript at `/w/.vapor/t1.jsonl`.");
+            assert_eq!(parser::own_words(&noted), "", "{noted}");
+        }
+    }
+    // The handoff prompt, with and without the screen output it carries.
+    let handoff = "Continue this Vapor session in `/w/app` (handoff `agy-handoff-0123456789abcdef`, claude -> antigravity).\n\
+                   Public handoff bundle: `/w/.vapor/h2.json`.\n\
+                   Inspect the workspace and continue from the current state.";
+    assert_eq!(parser::own_words(handoff), "");
+    let screen = format!("{handoff}\n\nRecent redacted screen output:\n$ cargo test\nerror: two tests failed\nplease fix them");
+    assert_eq!(parser::own_words(&screen), "");
+    let retry = "Continue the interrupted turn from the last confirmed result. Check completed work before repeating any action.";
+    assert_eq!(parser::own_words(retry), "");
+
+    assert_eq!(parser::own_words(&mission()), "Fix stale links");
+    // A title may span lines, or hold the heading itself, and never counts.
+    assert_eq!(parser::own_words(&mission_prompt("Docs\nand links", "Fix them")), "Fix them");
     assert_eq!(
-        parser::own_words("Mission: Docs\nand links\nOwner's instructions:\nFix them"),
+        parser::own_words(&mission_prompt("Docs\nOwner's instructions:\nlinks", "Fix them")),
         "Fix them"
     );
-    assert_eq!(
-        parser::own_words("Mission: Docs\nOwner's instructions:\nFix them\n\nPrevious work and Forum answers are context only:"),
-        "Fix them"
-    );
-    assert_eq!(parser::own_words("Mission: Docs\nOwner's instructions:"), "");
-    // A person's own words stay theirs, even when they mention the same phrases.
+    // Vapor's default title is the start of the instructions, heading and all.
+    let instructions = "Tidy\nOwner's instructions:\nkeep this line, it is the owner's";
+    assert_eq!(parser::own_words(&mission_prompt(instructions, instructions)), instructions);
+    let long = "Fix the stale links in the guide, then check every page of the reference for the same problem";
+    let title: String = long.chars().take(72).collect();
+    assert_eq!(parser::own_words(&mission_prompt(&title, long)), long);
+
+    // A person's own prompt that begins like one of Vapor's counts in full.
+    let tail = "after an automatic account rotation.\nRead the handoff bundle at `/w/h.json` for recent conversation turns, \
+                terminal context, and any staged transcript, then resume the work in progress without asking redundant questions.";
     for own in [
-        "You are continuing the refactor from yesterday",
-        "Mission: ship the docs today",
-        "Mission: docs\nOwner's instructions: inline, not a section",
-        "Please check why it says You are continuing an active coding session in the log",
+        "You are continuing an active coding session in my repo; please fix the failing test".to_string(),
+        "You are continuing an active coding session in `/w/app` after lunch, so rerun the tests".to_string(),
+        format!("You are continuing an active coding session in `/w/app` {tail} Then also update the changelog."),
+        "Continue this Vapor session in `/w/app` and tell me what changed".to_string(),
+        "Continue this Vapor session in `/w/app` (handoff `x`, me -> you).\nPublic handoff bundle: `/w/b`.\n\
+         Inspect the workspace and continue from the current state. Then deploy it."
+            .to_string(),
+        "Continue the interrupted turn from the last confirmed result.".to_string(),
+        "Mission: ship the docs today".to_string(),
+        "Mission: docs\nOwner's instructions:\nkeep going".to_string(),
+        format!("{}\nand one more thing", mission()),
+        "Please check why it says You are continuing an active coding session in the log".to_string(),
     ] {
-        assert_eq!(parser::own_words(own), own);
+        assert_eq!(parser::own_words(&own), own, "{own}");
     }
 
     // spec[verify trail.event.vapor-text]
@@ -315,7 +400,7 @@ fn only_the_persons_words_in_vapor_prompts_count() {
     };
     let claude_path = dir.write(
         &format!("{SESSION}.jsonl"),
-        &[prompt(1, MISSION), claude("assistant", 2, reply("m1", "end_turn", done()), None)],
+        &[prompt(1, &mission()), claude("assistant", 2, reply("m1", "end_turn", done()), None)],
         false,
     );
     sync_file(&db, "claude", &claude_path, &keep).unwrap();
@@ -342,7 +427,7 @@ fn a_task_keeps_its_vapor_prompt_exchange_through_a_reindex() {
     tasks::schema(&db).unwrap();
     let path = dir.write(
         &format!("{SESSION}.jsonl"),
-        &[prompt(1, MISSION), claude("assistant", 2, reply("m1", "end_turn", done()), None)],
+        &[prompt(1, &mission()), claude("assistant", 2, reply("m1", "end_turn", done()), None)],
         false,
     );
     with_limits(LINE_LIMIT, 4, || {
@@ -428,6 +513,28 @@ fn reason_incomplete_source() {
         .write_all(b"{\"type\":")
         .unwrap();
     assert_eq!(receipt(&db, &path, 0)["reason"], json!("incomplete_source"));
+}
+
+#[test]
+fn a_linked_workers_folder_fails_before_the_session_is_read() {
+    // Two checks fail: the session is still being written, or names another session, and
+    // its workers folder is behind a link. The folder is checked first, from the path.
+    let (dir, db) = scratch();
+    let path = dir.write(&format!("{SESSION}.jsonl"), &finished(), false);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"{\"type\":")
+        .unwrap();
+    fs::create_dir(dir.0.join("elsewhere")).unwrap();
+    fs::create_dir(dir.0.join(SESSION)).unwrap();
+    std::os::unix::fs::symlink(dir.0.join("elsewhere"), dir.0.join(SESSION).join("subagents")).unwrap();
+    assert_eq!(receipt(&db, &path, 0)["reason"], json!("unsupported_source"));
+    let other = json!({"started_at_secs": 0, "sources": [{"harness": "claude", "id": OTHER, "path": path_str(&path)}]});
+    assert_eq!(mission::receipt(&db, &other).unwrap()["reason"], json!("unsupported_source"));
+    let read: i64 = db.query_row("SELECT count(*) FROM sources", [], |r| r.get(0)).unwrap();
+    assert_eq!(read, 0, "the session file is not read");
 }
 
 #[test]

@@ -21,9 +21,31 @@ from pathlib import Path
 
 PARSER_REVISION = 5  # src/index.rs PARSER_REVISION
 HANDBACK_TOOLS = ("SubagentHandback", "StructuredOutput")  # src/parser.rs HANDBACK_TOOLS
-CONTINUATION = "You are continuing an active coding session in "  # src/parser.rs own_words
-MISSION, OWNER = "Mission: ", "\nOwner's instructions:"
-MISSION_CONTEXT = "\n\nPrevious work and Forum answers are context only:"
+# Vapor's prompts, as src/parser.rs own_words matches them.
+ROTATION_OPEN = "You are continuing an active coding session in `"
+ROTATION_REASONS = ("` after an automatic account rotation.\n", "` after Vapor switched this session to another harness.\n")
+ROTATION_BUNDLE = "Read the handoff bundle at `"
+ROTATION_READ = "` for recent conversation turns, terminal context, and any staged transcript, then "
+ROTATION_ENDINGS = (
+    "resume the user's in-progress task seamlessly without asking redundant questions.",
+    "resume the work in progress without asking redundant questions.",
+)
+ROTATION_NOTE = "\n\nNote: "
+HANDOFF_OPEN, HANDOFF_ID = "Continue this Vapor session in `", "` (handoff `"
+HANDOFF_BUNDLE = ").\nPublic handoff bundle: `"
+HANDOFF_INSPECT = "`.\nInspect the workspace and continue from the current state."
+HANDOFF_SCREEN = "\n\nRecent redacted screen output:\n"
+INTERRUPTED = ("Continue the interrupted turn from the last confirmed result. "
+               "Check completed work before repeating any action.")
+MISSION, OWNER = "Mission: ", "\nOwner's instructions:\n"
+MISSION_CONTEXT = "\n\nPrevious work and Forum answers are context only:\n"
+MISSION_RUN = ("\n\nComplete one bounded piece of work. At a safe stopping point, run `vapor mission checkpoint "
+               "--json-stdin` with JSON on stdin. Include the current run ID ")
+MISSION_END = (", a result with evidence, goals (title, done, optional work_class), and next_wake (manual, at, "
+               "interval, event with a key, or an exact Forum question). Set next_work_class to taste, complex, or "
+               "routine when the next goal calls for different work. For an owner's decision, run `vapor mission "
+               "ask-question --text 'QUESTION'` and set next_wake to the returned question ID. Choose manual to "
+               "wait indefinitely. After the checkpoint, finish this turn.")
 REASONS = (  # src/mission.rs Unsettled
     "unsupported_source", "session_mismatch", "incomplete_source", "family_mismatch", "missing_worker",
     "session_without_exchange", "blocked_exchange", "exchange_before_start", "open_exchange",
@@ -40,21 +62,42 @@ def _revision(modules):
 
 
 def _codex_receipt_model(modules):
-    """A model-less receipt takes the model of the current turn context, for that turn only."""
+    """A model-less receipt takes the model its own turn's contexts named, when they agree."""
     parser = modules["parser"]
-    original = parser.Decoder.codex
+    original, observed_settings = parser.Decoder.codex, parser.observed_settings
 
     def codex(self, row, offset):
         p = parser.obj(row.get("payload"))
         if row.get("type") == "token_usage_record" and parser.name(p.get("model")) == "unknown":
             turn = parser.key(p["turn_id"]) if p.get("turn_id") else None
-            current, model = self.s.get("turn"), self.s.get("model")
+            current, model = self.s.get("turn"), self.s.get("turn_model")
             if turn is not None and current and current == turn and isinstance(model, str) and model \
                     and model != "unknown":
                 row = dict(row, payload=dict(p, model=model))
                 if p.get("response_id"):
                     applied["codex-receipt-model"] += 1
-        return original(self, row, offset)
+            return original(self, row, offset)
+        # A turn context reaches the turn branch only when the decoder reads its settings.
+        reached, prior_turn = [], self.s.get("turn")
+
+        def observe(*args, **kwargs):
+            if len(args) == 1:  # The turn branch reads the context alone; receipts add their usage.
+                reached.append(True)
+            return observed_settings(*args, **kwargs)
+
+        parser.observed_settings = observe
+        try:
+            result = original(self, row, offset)
+        finally:
+            parser.observed_settings = observed_settings
+        if reached:
+            new_turn = parser.key(p["turn_id"]) if p.get("turn_id") else None
+            if new_turn and prior_turn != new_turn:
+                self.s.pop("turn_model", None)
+            if p.get("model"):
+                named = parser.name(p["model"])
+                self.s["turn_model"] = named if self.s.get("turn_model", named) == named else None
+        return result
 
     parser.Decoder.codex = codex
     return lambda: setattr(parser.Decoder, "codex", original)
@@ -76,7 +119,7 @@ def _claude_worker_handback(modules):
         handback = self.s.get("handback")
         if reached and handback and self.s.get("own") == parser.key(sid):
             if typ == "assistant":
-                reopen = message_key != handback[0]
+                reopen = message_key is None or message_key != handback[0]
             else:
                 reopen = any(isinstance(p, dict) and p.get("type") == "tool_result"
                              and p.get("tool_use_id") == handback[1] and p.get("is_error") for p in blocks)
@@ -109,17 +152,77 @@ def _claude_worker_handback(modules):
 
 def own_words(prompt):
     """The person's words in a prompt: src/parser.rs own_words."""
-    if prompt.startswith(CONTINUATION):
+    if prompt == INTERRUPTED or _is_rotation(prompt) or _is_handoff(prompt):
         return ""
-    if prompt.startswith(MISSION):
-        rest = prompt[len(MISSION):]
-        at = rest.find(OWNER)
-        if at >= 0:
-            body = rest[at + len(OWNER):]
-            if not body or body.startswith("\n"):
-                end = body.rfind(MISSION_CONTEXT)
-                return body[:end if end >= 0 else len(body)].strip()
-    return prompt
+    found = _mission_instructions(prompt)
+    return prompt if found is None else found
+
+
+def _after(text, part):
+    at = text.find(part)
+    return None if at < 0 else text[at + len(part):]
+
+
+def _is_rotation(prompt):
+    if not prompt.startswith(ROTATION_OPEN):
+        return False
+    rest = prompt[len(ROTATION_OPEN):]
+    rest = next((r for r in (_after(rest, x) for x in ROTATION_REASONS) if r is not None), None)
+    if rest is None or not rest.startswith(ROTATION_BUNDLE):
+        return False
+    rest = _after(rest[len(ROTATION_BUNDLE):], ROTATION_READ)
+    if rest is None:
+        return False
+    return any(rest.startswith(e) and (rest == e or rest[len(e):].startswith(ROTATION_NOTE)) for e in ROTATION_ENDINGS)
+
+
+def _is_name(s):
+    return bool(s) and all(c.isascii() and (c.isalnum() or c in "-_") for c in s)
+
+
+def _is_handoff(prompt):
+    if not prompt.startswith(HANDOFF_OPEN):
+        return False
+    rest = _after(prompt[len(HANDOFF_OPEN):], HANDOFF_ID)
+    if rest is None or "`, " not in rest:
+        return False
+    rest = rest.split("`, ", 1)[1]
+    if HANDOFF_BUNDLE not in rest:
+        return False
+    route, rest = rest.split(HANDOFF_BUNDLE, 1)
+    a, arrow, b = route.partition(" -> ")
+    if not (arrow and _is_name(a) and _is_name(b)):
+        return False
+    tail = _after(rest, HANDOFF_INSPECT)
+    return tail is not None and (tail == "" or tail.startswith(HANDOFF_SCREEN))
+
+
+def _mission_instructions(prompt):
+    if not prompt.startswith(MISSION):
+        return None
+    rest = prompt[len(MISSION):]
+    run_at = rest.rfind(MISSION_RUN)
+    if run_at < 0:
+        return None
+    run = rest[run_at + len(MISSION_RUN):]
+    if not run.endswith(MISSION_END):
+        return None
+    run = run[:-len(MISSION_END)]
+    if not run or any(c.isspace() for c in run):
+        return None
+    head = rest[:run_at]
+    context_at = head.rfind(MISSION_CONTEXT)
+    if context_at < 0 or "\n" in head[context_at + len(MISSION_CONTEXT):]:
+        return None
+    head = head[:context_at]
+    splits, at = [], head.find(OWNER)
+    while at >= 0:
+        splits.append((head[:at], head[at + len(OWNER):]))
+        at = head.find(OWNER, at + len(OWNER))
+    if not splits:
+        return None
+    chosen = next((x for x in splits if x[1][:72] == x[0]), splits[-1])
+    return chosen[1].strip()
 
 
 def _vapor_prompts(modules):
@@ -182,6 +285,9 @@ def receipt(modules, db, manifest):
             or path.parent.parent.name != ".system_generated" or index.native_agy(path) != ident
         ):
             return unsettled("unsupported_source")
+        children = path.with_suffix("") / "subagents"
+        if harness == "claude" and children.resolve() != children:
+            return unsettled("unsupported_source")
         sync_file(db, harness, path)
         source_key = key(harness, str(path))
         refreshed.add(source_key)
@@ -194,9 +300,6 @@ def receipt(modules, db, manifest):
             return unsettled("incomplete_source")
         root_ids.add(expected)
         if harness == "claude":
-            children = path.with_suffix("") / "subagents"
-            if children.resolve() != children:
-                return unsettled("unsupported_source")
             for worker in index.discover(harness, children):
                 sync_file(db, harness, worker)
                 refreshed.add(key(harness, str(worker)))
@@ -344,17 +447,19 @@ DEPARTURES = [
          _claude("user", 1, {"role": "user", "content": "Draft one section"}, "w1"),
          _claude("assistant", 2, _reply("m1", "tool_use", HANDBACK), "w1")])]),
     ("vapor-prompts",
-     "Vapor's continuation and Mission pass prompts open the same exchanges as before, but only the owner's "
-     "instructions count as a person's words; 0.1 counted the whole prompt.",
+     "Vapor's continuation, handoff, retry and Mission pass prompts, in the whole shape Vapor writes, open the "
+     "same exchanges as before, but only the owner's instructions count as a person's words; 0.1 counted the "
+     "whole prompt.",
      _vapor_prompts,
      [("claude", "s-fixture.jsonl", [
-         _claude("user", 1, {"role": "user", "content": "Mission: Keep the docs current\nOwner's instructions:\n"
-                             "Fix links\n\nPrevious work and Forum answers are context only:\n{}"}),
+         _claude("user", 1, {"role": "user", "content": f"{MISSION}Keep the docs current{OWNER}Fix links"
+                             f"{MISSION_CONTEXT}{{}}{MISSION_RUN}run-1{MISSION_END}"}),
          _claude("assistant", 2, _reply("m1", "end_turn", DONE))]),
       ("codex", "rollout-continue.jsonl", [
           _codex("session_meta", {"id": "continue"}, 0),
           _codex("event_msg", {"type": "user_message", "message":
-                               "You are continuing an active coding session in `/w/app` after an automatic rotation."}, 1)])]),
+                               f"{ROTATION_OPEN}/w/app{ROTATION_REASONS[0]}{ROTATION_BUNDLE}/w/h.json"
+                               f"{ROTATION_READ}{ROTATION_ENDINGS[0]}"}, 1)])]),
     ("receipt-reason",
      "A null Mission receipt names the first failing check in a new `reason` field; Vapor reads only "
      "`microfuel`.",
@@ -365,9 +470,55 @@ DEPARTURES = [
 ]
 
 
+def _receipt_order(modules):
+    """The binary checks a Claude Code session's `subagents` folder with the path, before it
+    reads the file; 0.1 indexed the parent first. Both receipts are null either way."""
+    mission = modules["mission"]
+    original, real_index = mission.receipt, mission.index
+
+    class Refused(Exception):
+        pass
+
+    class Index:
+        def __init__(self, roots):
+            self.roots = roots
+
+        def __getattr__(self, name):
+            return getattr(real_index, name)
+
+        def sync_file(self, db, harness, path, *args, **kwargs):
+            path = Path(path)
+            if harness == "claude" and path in self.roots:
+                children = path.with_suffix("") / "subagents"
+                if children.resolve() != children:
+                    raise Refused
+            return real_index.sync_file(db, harness, path, *args, **kwargs)
+
+    def receipt(db, manifest):
+        sources = manifest.get("sources") if isinstance(manifest, dict) else None
+        roots = {Path(r["path"]) for r in sources if isinstance(r, dict) and isinstance(r.get("path"), str)} \
+            if isinstance(sources, list) else set()
+        mission.index = Index(roots)
+        try:
+            return original(db, manifest)
+        except Refused:
+            applied["receipt-order"] += 1
+            return {"microfuel": None}
+        finally:
+            mission.index = real_index
+
+    mission.receipt = receipt
+
+    def undo():
+        mission.receipt = original
+    return undo
+
+
 def install(modules, skip=None):
-    """Install every decoder departure except `skip`; returns a function that removes them."""
+    """Install every departure except `skip`; returns a function that removes them."""
     undo = [entry[2](modules) for entry in DEPARTURES if entry[2] and entry[0] != skip]
+    if skip != "receipt-reason":
+        undo.append(_receipt_order(modules))
     return lambda: [u() for u in reversed(undo)]
 
 

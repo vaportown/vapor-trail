@@ -127,13 +127,34 @@ def tokens(rng):
     return n, rng
 
 
-# Prompts that Vapor writes, including a title over two lines and a prompt cut after the instructions.
+def _mission(title, instructions, run="run-1"):
+    context = '{"forum":"","goals":[],"prior_result":null}'
+    return (f"Mission: {title}{departures.OWNER}{instructions}{departures.MISSION_CONTEXT}{context}"
+            f"{departures.MISSION_RUN}{run}{departures.MISSION_END}")
+
+
+def _rotation(reason, ending, note=""):
+    return (f"{departures.ROTATION_OPEN}/w/app{departures.ROTATION_REASONS[reason]}{departures.ROTATION_BUNDLE}"
+            f"/w/.vapor/h1.json{departures.ROTATION_READ}{departures.ROTATION_ENDINGS[ending]}{note}")
+
+
+_HANDOFF = ("Continue this Vapor session in `/w/app` (handoff `agy-handoff-0123456789abcdef`, claude -> antigravity).\n"
+            "Public handoff bundle: `/w/.vapor/h2.json`.\nInspect the workspace and continue from the current state.")
+
+# Prompts that Vapor writes in every shape it has shipped, and a person's prompts that
+# begin the same way, which count in full.
 VAPOR_PROMPTS = [
-    "You are continuing an active coding session in `/w/app` after an automatic rotation.\nRead the handoff bundle.",
-    "Mission: Docs\nOwner's instructions:\nFix stale links\n\nPrevious work and Forum answers are context only:\n"
-    "{\"forum\":\"\"}\n\nComplete one bounded piece of work.",
-    "Mission: Docs\nand links\nOwner's instructions:\nFix them",
-    "Mission: Docs\nOwner's instructions:\n\n\nPrevious work and Forum answers are context only:",
+    _rotation(0, 0), _rotation(1, 1), _rotation(1, 0, "\n\nNote: Staged transcript at `/w/t.jsonl`."),
+    _HANDOFF, _HANDOFF + "\n\nRecent redacted screen output:\n$ make\nerror: fix this",
+    departures.INTERRUPTED,
+    _mission("Docs", "Fix stale links"), _mission("Docs\nand links", "Fix them"),
+    _mission("Tidy\nOwner's instructions:\nkeep", "Fix them"),
+    _mission("Tidy\nOwner's instructions:\nkeep it", "Tidy\nOwner's instructions:\nkeep it"),
+    _mission("Docs", "Fix them", run="run 1"),
+    "You are continuing an active coding session in my repo; please fix it",
+    _rotation(1, 1) + " Then update the changelog.",
+    _HANDOFF + " Then deploy.",
+    "Mission: Docs\nOwner's instructions:\nFix them",
     "Mission: ship it today",
 ]
 
@@ -175,6 +196,10 @@ def codex_session(rng, thread, parent=None, models=MODELS["codex"]):
             if rng.random() < 0.8:
                 rows.append({"timestamp": moment(rng, t + 3), "type": "response_item",
                              "payload": {"type": kind + "_output", "call_id": call, "output": "ok"}})
+        if rng.random() < 0.2:
+            # Another context for the same turn, which may name a different model.
+            rows.append({"timestamp": moment(rng, t + 2), "type": "turn_context",
+                         "payload": {"turn_id": turn, "model": rng.choice(models)}})
         n, _ = tokens(rng)
         usage = {"input_tokens": n(), "cached_input_tokens": n(), "output_tokens": n(),
                  "reasoning_output_tokens": n()}
@@ -303,12 +328,16 @@ def claude_worker(rng, sid, agent, models=MODELS["claude"]):
     rows.append(item("assistant", {"id": f"{agent}m1", "model": rng.choice(models), "usage": usage,
                                    "stop_reason": rng.choice(["tool_use", "end_turn", None]),
                                    "content": text + [{"type": "tool_use", "id": f"{agent}h", "name": name, "input": {}}]}, 2))
+    if rng.random() < 0.2:
+        for row in rows:
+            if row["type"] == "assistant":
+                del row["message"]["id"]  # Rows with no message key, which never match each other.
     after = rng.random()
     if after < 0.3:
         rows.append(item("user", {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"{agent}h",
                                                                "content": "ok", "is_error": rng.random() < 0.5}]}, 3))
     elif after < 0.5:
-        rows.append(item("assistant", {"id": rng.choice([f"{agent}m1", f"{agent}m2"]), "model": rng.choice(models),
+        rows.append(item("assistant", {"id": rng.choice([f"{agent}m1", f"{agent}m2", None]), "model": rng.choice(models),
                                        "usage": usage, "stop_reason": rng.choice(["tool_use", "end_turn"]),
                                        "content": [{"type": "text", "text": "More."}]}, 4))
     return rows
@@ -451,7 +480,13 @@ def run_case(case, root):
         files.append(("codex", root / f"rollout-{thread}.jsonl", encode(rng, codex_session(rng, thread, parent))))
     for i in range(rng.randrange(1, 3)):
         files.append(("claude", root / f"claude-{i}.jsonl", encode(rng, claude_session(rng, f"sid{case}{i}"))))
-        for w in range(rng.randrange(3)):
+        workers = rng.randrange(3)
+        if not workers and rng.random() < 0.3:
+            # A workers folder behind a link, which a Mission receipt refuses before reading the session.
+            (root / f"linked-{i}").mkdir()
+            (root / f"claude-{i}").mkdir()
+            (root / f"claude-{i}" / "subagents").symlink_to(root / f"linked-{i}")
+        for w in range(workers):
             worker = root / f"claude-{i}" / "subagents" / f"agent-w{w}.jsonl"
             worker.parent.mkdir(parents=True, exist_ok=True)
             files.append(("claude", worker, encode(rng, claude_worker(rng, f"sid{case}{i}", f"w{w}"))))
