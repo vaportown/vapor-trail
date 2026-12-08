@@ -1,14 +1,19 @@
-//! Metering cases where Trail 0.2.2 departs from Trail 0.1 on purpose. Each test
-//! fails on 0.2.1 and names the defect it covers. `parity/departures.py` lists the
-//! same departures for the differential harness.
+//! Metering cases where Trail departs from Trail 0.1 on purpose. Each test fails on
+//! 0.2.1 and names the defect it covers. `parity/departures.py` lists the same
+//! departures for the differential harness.
 
 use super::tests::{codex, with_limits, Scratch};
 use super::*;
 use crate::mission::{self, Unsettled};
 use crate::pricing::price_call;
+use crate::tasks;
 use serde_json::json;
 
 const SESSION: &str = "0b5e7c1d-8f4a-4c2e-9a71-3d6f2b8e4c10";
+const OTHER: &str = "7f1c2a9e-3b4d-4e6f-8a0b-1c2d3e4f5a6b";
+const CONTINUATION: &str = "You are continuing an active coding session in `/w/app` after an automatic rotation.\nRead the handoff bundle.";
+const MISSION: &str = "Mission: Keep the docs current\nOwner's instructions:\nFix stale links\n\n\
+Previous work and Forum answers are context only:\n{\"forum\":\"\"}\n\nComplete one bounded piece of work.";
 
 fn scratch() -> (Scratch, Connection) {
     let mut dir = Scratch::new();
@@ -18,12 +23,12 @@ fn scratch() -> (Scratch, Connection) {
     (dir, db)
 }
 
-fn claude(kind: &str, i: i64, message: Value, worker: Option<&str>) -> Value {
+fn claude_as(session: &str, kind: &str, i: i64, message: Value, worker: Option<&str>) -> Value {
     let mut row = json!({
         "type": kind,
         "timestamp": format!("2026-10-01T12:00:{i:02}.000Z"),
         "uuid": format!("u{i}"),
-        "sessionId": SESSION,
+        "sessionId": session,
         "message": message,
     });
     if let Some(agent) = worker {
@@ -33,12 +38,32 @@ fn claude(kind: &str, i: i64, message: Value, worker: Option<&str>) -> Value {
     row
 }
 
+fn claude(kind: &str, i: i64, message: Value, worker: Option<&str>) -> Value {
+    claude_as(SESSION, kind, i, message, worker)
+}
+
+fn prompt(i: i64, text: &str) -> Value {
+    claude("user", i, json!({"role": "user", "content": text}), None)
+}
+
 fn usage() -> Value {
     json!({"input_tokens": 1200, "cache_read_input_tokens": 9000, "cache_creation_input_tokens": 300, "output_tokens": 450})
 }
 
 fn reply(id: &str, stop: &str, content: Value) -> Value {
     json!({"id": id, "model": "claude-opus-5-5", "usage": usage(), "stop_reason": stop, "content": content})
+}
+
+fn done() -> Value {
+    json!([{"type": "text", "text": "Done."}])
+}
+
+fn tool(id: &str, name: &str) -> Value {
+    json!([{"type": "tool_use", "id": id, "name": name, "input": {}}])
+}
+
+fn result(id: &str, error: bool) -> Value {
+    json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "ok", "is_error": error}]})
 }
 
 fn receipt(db: &Connection, path: &Path, started: i64) -> Value {
@@ -58,103 +83,133 @@ fn priced(db: &Connection) -> Vec<(String, Option<i64>)> {
         .collect()
 }
 
-fn model_less_codex(thread: &str, turn_model: Option<&str>) -> Vec<Value> {
-    let mut context = json!({"turn_id": "t1"});
-    if let Some(m) = turn_model {
+fn status(db: &Connection) -> String {
+    db.query_row("SELECT status FROM exchanges", [], |r| r.get(0)).unwrap()
+}
+
+fn codex_receipt(thread: &str, turn: Option<&str>, response: &str, at: i64) -> Value {
+    let mut payload = json!({"thread_id": thread, "response_id": response,
+                             "usage": {"input_tokens": 5000, "cached_input_tokens": 4000, "output_tokens": 300}});
+    if let Some(turn) = turn {
+        payload["turn_id"] = json!(turn);
+    }
+    codex("token_usage_record", payload, at)
+}
+
+fn codex_turn(turn: &str, model: Option<&str>, words: &str, at: i64) -> Vec<Value> {
+    let mut context = json!({"turn_id": turn});
+    if let Some(m) = model {
         context["model"] = json!(m);
     }
-    let receipt = |turn: &str, response: &str, at: i64| {
-        codex(
-            "token_usage_record",
-            json!({"thread_id": thread, "turn_id": turn, "response_id": response,
-                   "usage": {"input_tokens": 5000, "cached_input_tokens": 4000, "output_tokens": 300}}),
-            at,
-        )
-    };
     vec![
-        codex("session_meta", json!({"id": thread}), 0),
-        codex("turn_context", context, 1),
-        codex(
-            "event_msg",
-            json!({"type": "user_message", "message": "Rename the config loader"}),
-            2,
-        ),
-        receipt("t1", "r1", 3),
-        codex("event_msg", json!({"type": "task_complete", "turn_id": "t1"}), 4),
-        // A later turn whose context names no model.
-        codex("turn_context", json!({"turn_id": "t2"}), 5),
-        codex("event_msg", json!({"type": "user_message", "message": "Now update the tests"}), 6),
-        receipt("t2", "r2", 7),
-        codex("event_msg", json!({"type": "task_complete", "turn_id": "t2"}), 8),
+        codex("turn_context", context, at),
+        codex("event_msg", json!({"type": "user_message", "message": words}), at + 1),
     ]
 }
 
-/// Defect 1: a Codex receipt without `model` was stored as `unknown` and left unpriced.
-#[test]
-fn codex_receipt_without_a_model_takes_its_turns_model() {
-    let (dir, db) = scratch();
-    let path = dir.write("rollout-known.jsonl", &model_less_codex("known", Some("gpt-6.2-sol")), false);
-    sync_file(&db, "codex", &path, &SyncOptions::default()).unwrap();
-    let calls = priced(&db);
-    assert_eq!(calls.len(), 2);
-    for (model, price) in &calls {
-        assert_eq!(model, "gpt-6.2-sol");
-        assert!(price.is_some_and(|p| p > 0), "{calls:?}");
-    }
-
-    // With no model anywhere in the session the receipt stays unknown and unpriced.
-    let (dir, db) = scratch();
-    let path = dir.write("rollout-none.jsonl", &model_less_codex("none", None), false);
-    sync_file(&db, "codex", &path, &SyncOptions::default()).unwrap();
-    assert_eq!(priced(&db), vec![("unknown".into(), None), ("unknown".into(), None)]);
+fn codex_session(thread: &str, rows: Vec<Vec<Value>>) -> Vec<Value> {
+    let mut all = vec![codex("session_meta", json!({"id": thread}), 0)];
+    all.extend(rows.into_iter().flatten());
+    all
 }
 
-/// Defect 2: a worker that hands back through a tool never completed, so the
-/// Mission receipt for its parent stayed null.
+// Defect 1: a Codex receipt without `model` was stored as `unknown` and left unpriced.
+
+#[test]
+fn codex_receipt_without_a_model_takes_its_own_turns_model() {
+    let (dir, db) = scratch();
+    let rows = codex_session(
+        "known",
+        vec![
+            codex_turn("t1", Some("gpt-6.2-sol"), "Rename the config loader", 1),
+            vec![codex_receipt("known", Some("t1"), "r1", 3)],
+        ],
+    );
+    let path = dir.write("rollout-known.jsonl", &rows, false);
+    sync_file(&db, "codex", &path, &SyncOptions::default()).unwrap();
+    let calls = priced(&db);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "gpt-6.2-sol");
+    assert!(calls[0].1.is_some_and(|p| p > 0), "{calls:?}");
+}
+
+#[test]
+fn codex_receipts_that_do_not_match_the_current_turn_stay_unpriced() {
+    let cases = [
+        // A late receipt for turn 1 after turn 2 named another model.
+        (
+            "late",
+            vec![
+                codex_turn("t1", Some("gpt-6.2-sol"), "Rename the config loader", 1),
+                codex_turn("t2", Some("gpt-6.1-sol"), "Now update the tests", 5),
+                vec![codex_receipt("late", Some("t1"), "r1", 8)],
+            ],
+        ),
+        // A receipt for a turn Trail never saw.
+        (
+            "unseen",
+            vec![
+                codex_turn("t1", Some("gpt-6.2-sol"), "Rename the config loader", 1),
+                vec![codex_receipt("unseen", Some("t9"), "r1", 3)],
+            ],
+        ),
+        // A receipt without a turn ID.
+        (
+            "unturned",
+            vec![
+                codex_turn("t1", Some("gpt-6.2-sol"), "Rename the config loader", 1),
+                vec![codex_receipt("unturned", None, "r1", 3)],
+            ],
+        ),
+    ];
+    for (thread, turns) in cases {
+        let (dir, db) = scratch();
+        let path = dir.write(&format!("rollout-{thread}.jsonl"), &codex_session(thread, turns), false);
+        sync_file(&db, "codex", &path, &SyncOptions::default()).unwrap();
+        assert_eq!(priced(&db), vec![("unknown".into(), None)], "{thread}");
+        // No exchange takes a model its turn did not name.
+        let models: Vec<String> = db
+            .prepare("SELECT model FROM exchanges ORDER BY started")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let expected: &[&str] = match thread {
+            "late" => &["gpt-6.2-sol", "gpt-6.1-sol"],
+            "unseen" => &["gpt-6.2-sol", "unknown"],
+            _ => &["gpt-6.2-sol"],
+        };
+        assert_eq!(models, expected, "{thread}");
+    }
+}
+
+// Defect 2: a worker that hands back through a tool never completed, so the Mission
+// receipt for its parent stayed null.
+
 #[test]
 fn claude_worker_handback_settles_the_worker() {
     let (dir, db) = scratch();
-    let delegate = |id: &str| json!([{"type": "tool_use", "id": id, "name": "Agent", "input": {}}]);
     let parent = dir.write(
         &format!("{SESSION}.jsonl"),
         &[
-            claude("user", 1, json!({"role": "user", "content": "Write the release notes"}), None),
-            claude("assistant", 2, reply("m1", "tool_use", delegate("d1")), None),
-            claude(
-                "user",
-                3,
-                json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "d1", "content": "ok"}]}),
-                None,
-            ),
-            claude("assistant", 4, reply("m2", "tool_use", delegate("d2")), None),
-            claude(
-                "user",
-                5,
-                json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "d2", "content": "ok"}]}),
-                None,
-            ),
-            claude(
-                "assistant",
-                6,
-                reply("m3", "end_turn", json!([{"type": "text", "text": "Done."}])),
-                None,
-            ),
+            prompt(1, "Write the release notes"),
+            claude("assistant", 2, reply("m1", "tool_use", tool("d1", "Agent")), None),
+            claude("user", 3, result("d1", false), None),
+            claude("assistant", 4, reply("m2", "tool_use", tool("d2", "Agent")), None),
+            claude("user", 5, result("d2", false), None),
+            claude("assistant", 6, reply("m3", "end_turn", done()), None),
         ],
         false,
     );
-    let workers = dir.0.join(SESSION).join("subagents");
-    fs::create_dir_all(&workers).unwrap();
-    for (agent, tool) in [("w1", "SubagentHandback"), ("w2", "StructuredOutput")] {
+    fs::create_dir_all(dir.0.join(SESSION).join("subagents")).unwrap();
+    for (agent, name) in [("w1", "SubagentHandback"), ("w2", "StructuredOutput")] {
         let rows = [
             claude("user", 2, json!({"role": "user", "content": "Draft one section"}), Some(agent)),
             claude(
                 "assistant",
                 3,
-                reply(
-                    &format!("{agent}-m"),
-                    "tool_use",
-                    json!([{"type": "tool_use", "id": format!("{agent}-h"), "name": tool, "input": {}}]),
-                ),
+                reply(&format!("{agent}-m"), "tool_use", tool(&format!("{agent}-h"), name)),
                 Some(agent),
             ),
         ];
@@ -173,79 +228,282 @@ fn claude_worker_handback_settles_the_worker() {
     assert_eq!(open, 0);
 }
 
-/// Defect 3: Vapor's continuation and Mission prompts counted as a person's prompt.
 #[test]
-fn vapor_prompts_do_not_count_as_a_persons_prompt() {
-    let continuation = "You are continuing an active coding session in `/w/app` after an automatic rotation.\nRead the handoff bundle.";
-    let pass =
-        "Mission: Keep the docs current\nOwner's instructions:\nFix stale links\n\nPrevious work and Forum answers are context only:\n{}";
-    for injected in [continuation, pass] {
-        assert_eq!(parser::human(Some(&json!(injected))), "", "{injected}");
-    }
+fn handback_reopens_when_the_worker_goes_on() {
+    let worker = |rows: &[Value]| {
+        let (dir, db) = scratch();
+        fs::create_dir_all(dir.0.join(SESSION).join("subagents")).unwrap();
+        let path = dir.write(&format!("{SESSION}/subagents/agent-w1.jsonl"), rows, false);
+        sync_file(&db, "claude", &path, &SyncOptions::default()).unwrap();
+        status(&db)
+    };
+    let start = claude("user", 1, json!({"role": "user", "content": "Draft one section"}), Some("w1"));
+    let handback = claude("assistant", 2, reply("m1", "tool_use", tool("h1", "SubagentHandback")), Some("w1"));
+    assert_eq!(worker(&[start.clone(), handback.clone()]), "completed");
+    // A successful result for the handback keeps the worker complete.
+    assert_eq!(
+        worker(&[start.clone(), handback.clone(), claude("user", 3, result("h1", false), Some("w1"))]),
+        "completed"
+    );
+    // An error result for the handback call reopens it.
+    assert_eq!(
+        worker(&[start.clone(), handback.clone(), claude("user", 3, result("h1", true), Some("w1"))]),
+        "open"
+    );
+    // So does a later assistant message.
+    let later = claude("assistant", 4, reply("m2", "tool_use", tool("t2", "Bash")), Some("w1"));
+    assert_eq!(worker(&[start.clone(), handback.clone(), later]), "open");
+}
+
+#[test]
+fn handback_without_text_keeps_the_earlier_final_text() {
+    let (dir, db) = scratch();
+    let rows = [
+        claude("user", 1, json!({"role": "user", "content": "Draft one section"}), Some("w1")),
+        claude(
+            "assistant",
+            2,
+            reply("m1", "end_turn", json!([{"type": "text", "text": "First draft."}])),
+            Some("w1"),
+        ),
+        claude("assistant", 3, reply("m2", "tool_use", tool("h1", "SubagentHandback")), Some("w1")),
+    ];
+    fs::create_dir_all(dir.0.join(SESSION).join("subagents")).unwrap();
+    let path = dir.write(&format!("{SESSION}/subagents/agent-w1.jsonl"), &rows, false);
+    let keep = SyncOptions {
+        keep_text: true,
+        ..Default::default()
+    };
+    sync_file(&db, "claude", &path, &keep).unwrap();
+    let (status, last): (String, Option<String>) = db
+        .query_row("SELECT status,final FROM exchanges", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    assert_eq!((status.as_str(), last.as_deref()), ("completed", Some("First draft.")));
+}
+
+// Defect 3: Vapor's continuation and Mission prompts counted as a person's prompt.
+
+#[test]
+fn only_the_persons_words_in_vapor_prompts_count() {
+    assert_eq!(parser::own_words(CONTINUATION), "");
+    assert_eq!(parser::own_words(MISSION), "Fix stale links");
+    // A title may span lines, and the prompt may end with the instructions or the heading.
+    assert_eq!(
+        parser::own_words("Mission: Docs\nand links\nOwner's instructions:\nFix them"),
+        "Fix them"
+    );
+    assert_eq!(
+        parser::own_words("Mission: Docs\nOwner's instructions:\nFix them\n\nPrevious work and Forum answers are context only:"),
+        "Fix them"
+    );
+    assert_eq!(parser::own_words("Mission: Docs\nOwner's instructions:"), "");
     // A person's own words stay theirs, even when they mention the same phrases.
     for own in [
         "You are continuing the refactor from yesterday",
         "Mission: ship the docs today",
+        "Mission: docs\nOwner's instructions: inline, not a section",
         "Please check why it says You are continuing an active coding session in the log",
     ] {
-        assert_eq!(parser::human(Some(&json!(own))), own);
+        assert_eq!(parser::own_words(own), own);
     }
 
+    // spec[verify trail.event.vapor-text]
     let (dir, db) = scratch();
-    let path = dir.write(
+    let keep = SyncOptions {
+        keep_text: true,
+        ..Default::default()
+    };
+    let claude_path = dir.write(
         &format!("{SESSION}.jsonl"),
-        &[
-            claude("user", 1, json!({"role": "user", "content": pass}), None),
-            claude(
-                "assistant",
-                2,
-                reply("m1", "end_turn", json!([{"type": "text", "text": "Done."}])),
-                None,
-            ),
-        ],
+        &[prompt(1, MISSION), claude("assistant", 2, reply("m1", "end_turn", done()), None)],
         false,
     );
-    let result = receipt(&db, &path, 0);
-    let words: i64 = db
-        .query_row("SELECT coalesce(sum(words),0) FROM exchanges", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(words, 0);
-    // The pass is still metered and settles under an exchange without a person's prompt.
-    assert!(result["microfuel"].as_i64().is_some_and(|n| n > 0), "{result}");
+    sync_file(&db, "claude", &claude_path, &keep).unwrap();
+    let rows = codex_session("continue", vec![codex_turn("t1", Some("gpt-6.2-sol"), CONTINUATION, 1)]);
+    let codex_path = dir.write("rollout-continue.jsonl", &rows, false);
+    sync_file(&db, "codex", &codex_path, &keep).unwrap();
+    let found = db::maps(&db, "SELECT id,words,chars,prompt FROM exchanges ORDER BY words DESC", []).unwrap();
+    // The exchanges keep the identity a person's prompt gives them.
+    let claude_id = format!("e_{}", key(&[&session_key("claude", SESSION), "u1"]));
+    assert_eq!(found[0]["id"], json!(claude_id));
+    assert_eq!(
+        (&found[0]["words"], &found[0]["chars"], &found[0]["prompt"]),
+        (&json!(3), &json!(15), &json!("Fix stale links"))
+    );
+    assert_eq!(
+        (&found[1]["words"], &found[1]["chars"], &found[1]["prompt"]),
+        (&json!(0), &json!(0), &Value::Null)
+    );
 }
 
-/// Defect 4: a null Mission receipt gave no cause.
-// spec[verify trail.settle.final]
 #[test]
-fn null_receipt_states_its_reason() {
-    // One session per case, each in its own database.
-    let case = |reply: Value, started: i64| {
-        let (dir, db) = scratch();
-        let prompt = claude("user", 1, json!({"role": "user", "content": "Write the release notes"}), None);
-        let path = dir.write(&format!("{SESSION}.jsonl"), &[prompt, claude("assistant", 2, reply, None)], false);
-        receipt(&db, &path, started)
-    };
-    let text = json!([{"type": "text", "text": "Done."}]);
-    assert_eq!(
-        case(reply("m1", "tool_use", text.clone()), 0),
-        json!({"microfuel": null, "reason": "open_exchange"})
-    );
-    assert_eq!(
-        case(reply("m1", "end_turn", text.clone()), 1_900_000_000)["reason"],
-        json!("exchange_before_start")
-    );
-    let mut unknown = reply("m1", "end_turn", text.clone());
-    unknown["model"] = json!("claude-unlisted");
-    assert_eq!(case(unknown, 0)["reason"], json!("unpriced_call"));
-
+fn a_task_keeps_its_vapor_prompt_exchange_through_a_reindex() {
     let (dir, db) = scratch();
-    let path = dir.write(&format!("{SESSION}.jsonl"), &[], false);
+    tasks::schema(&db).unwrap();
+    let path = dir.write(
+        &format!("{SESSION}.jsonl"),
+        &[prompt(1, MISSION), claude("assistant", 2, reply("m1", "end_turn", done()), None)],
+        false,
+    );
+    with_limits(LINE_LIMIT, 4, || {
+        sync_file(&db, "claude", &path, &SyncOptions::default()).unwrap();
+    });
+    let exchange: String = db.query_row("SELECT id FROM trail_exchanges", [], |r| r.get(0)).unwrap();
+    // Trail 0.2.1 gave this exchange the identity of the prompt's message.
+    assert_eq!(exchange, format!("e_{}", key(&[&session_key("claude", SESSION), "u1"])));
+    let assign = tasks::AssignArgs {
+        id: "docs".into(),
+        kind: Some("docs".into()),
+        exchange: vec![exchange.clone()],
+        budget: None,
+        outcome: None,
+        evidence: None,
+    };
+    tasks::assign(&db, &assign).unwrap();
+    assert_eq!(sync_file(&db, "claude", &path, &SyncOptions::default()).unwrap().0, "indexed");
+    let report = tasks::report(
+        &db,
+        &tasks::ReportArgs {
+            account: None,
+            exchange_id: None,
+            task: Some("docs".into()),
+            month: None,
+            fee: None,
+        },
+    )
+    .unwrap();
+    assert_eq!((&report["calls"], &report["priced_calls"]), (&json!(1), &json!(1)), "{report}");
+    let still: String = db.query_row("SELECT id FROM trail_exchanges", [], |r| r.get(0)).unwrap();
+    assert_eq!(still, exchange);
+}
+
+// Defect 4: a null Mission receipt gave no cause. One case per reason.
+
+/// A parent session from `rows`, optional worker files, and the receipt's reason.
+fn reason(rows: &[Value], workers: &[(&str, Vec<Value>)], id: &str, started: i64) -> Value {
+    let (dir, db) = scratch();
+    let path = dir.write(&format!("{SESSION}.jsonl"), rows, false);
+    for (agent, rows) in workers {
+        fs::create_dir_all(dir.0.join(SESSION).join("subagents")).unwrap();
+        dir.write(&format!("{SESSION}/subagents/agent-{agent}.jsonl"), rows, false);
+    }
+    let manifest = json!({"started_at_secs": started, "sources": [{"harness": "claude", "id": id, "path": path_str(&path)}]});
+    let receipt = mission::receipt(&db, &manifest).unwrap();
+    assert_eq!(receipt["microfuel"], Value::Null, "{receipt}");
+    receipt["reason"].clone()
+}
+
+fn finished() -> Vec<Value> {
+    vec![
+        prompt(1, "Write the release notes"),
+        claude("assistant", 2, reply("m1", "end_turn", done()), None),
+    ]
+}
+
+#[test]
+fn reason_unsupported_source() {
+    let (dir, db) = scratch();
+    let path = dir.write(&format!("{SESSION}.jsonl"), &finished(), false);
     let manifest = json!({"started_at_secs": 0, "sources": [{"harness": "cursor", "id": SESSION, "path": path_str(&path)}]});
+    // spec[verify trail.settle.final]
     assert_eq!(
         mission::receipt(&db, &manifest).unwrap(),
         json!({"microfuel": null, "reason": "unsupported_source"})
     );
+}
 
+#[test]
+fn reason_session_mismatch() {
+    assert_eq!(reason(&finished(), &[], OTHER, 0), json!("session_mismatch"));
+}
+
+#[test]
+fn reason_incomplete_source() {
+    let (dir, db) = scratch();
+    let path = dir.write(&format!("{SESSION}.jsonl"), &finished(), false);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"{\"type\":")
+        .unwrap();
+    assert_eq!(receipt(&db, &path, 0)["reason"], json!("incomplete_source"));
+}
+
+#[test]
+fn reason_family_mismatch() {
+    // A transcript beside the session that belongs to another session.
+    let stray = vec![claude_as(OTHER, "user", 2, json!({"role": "user", "content": "Draft"}), Some("w1"))];
+    assert_eq!(reason(&finished(), &[("w1", stray)], SESSION, 0), json!("family_mismatch"));
+}
+
+#[test]
+fn reason_session_without_exchange() {
+    let mut meta = prompt(1, "Write the release notes");
+    meta["isMeta"] = json!(true);
+    assert_eq!(reason(&[meta], &[], SESSION, 0), json!("session_without_exchange"));
+}
+
+#[test]
+fn reason_blocked_exchange() {
+    let rows = [
+        prompt(1, "Subject: invoice\nFrom: a@b.c"),
+        claude("assistant", 2, reply("m1", "end_turn", done()), None),
+    ];
+    assert_eq!(reason(&rows, &[], SESSION, 0), json!("blocked_exchange"));
+}
+
+#[test]
+fn reason_exchange_before_start() {
+    assert_eq!(reason(&finished(), &[], SESSION, 1_900_000_000), json!("exchange_before_start"));
+}
+
+#[test]
+fn reason_open_exchange() {
+    let rows = [
+        prompt(1, "Write the release notes"),
+        claude("assistant", 2, reply("m1", "tool_use", done()), None),
+    ];
+    assert_eq!(reason(&rows, &[], SESSION, 0), json!("open_exchange"));
+}
+
+#[test]
+fn reason_missing_worker() {
+    let rows = [
+        prompt(1, "Write the release notes"),
+        claude("assistant", 2, reply("m1", "tool_use", tool("d1", "Agent")), None),
+        claude("user", 3, result("d1", false), None),
+        claude("assistant", 4, reply("m2", "end_turn", done()), None),
+    ];
+    assert_eq!(reason(&rows, &[], SESSION, 0), json!("missing_worker"));
+}
+
+#[test]
+fn reason_unpriced_call() {
+    let mut unknown = reply("m1", "end_turn", done());
+    unknown["model"] = json!("claude-unlisted");
+    let rows = [prompt(1, "Write the release notes"), claude("assistant", 2, unknown, None)];
+    assert_eq!(reason(&rows, &[], SESSION, 0), json!("unpriced_call"));
+}
+
+#[test]
+fn reason_unmetered_exchange() {
+    let mut silent = reply("m1", "end_turn", done());
+    silent.as_object_mut().unwrap().remove("usage");
+    let rows = [prompt(1, "Write the release notes"), claude("assistant", 2, silent, None)];
+    assert_eq!(reason(&rows, &[], SESSION, 0), json!("unmetered_exchange"));
+}
+
+#[test]
+fn reason_fuel_out_of_range() {
+    let mut free = reply("m1", "end_turn", done());
+    free["usage"] = json!({"input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 0});
+    let rows = [prompt(1, "Write the release notes"), claude("assistant", 2, free, None)];
+    assert_eq!(reason(&rows, &[], SESSION, 0), json!("fuel_out_of_range"));
+}
+
+#[test]
+fn reasons_form_a_closed_set() {
     let names: HashSet<&str> = Unsettled::ALL.iter().map(|r| r.as_str()).collect();
     assert_eq!(names.len(), Unsettled::ALL.len());
     assert!(names.iter().all(|n| n.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')));
@@ -256,7 +514,14 @@ fn null_receipt_states_its_reason() {
 #[test]
 fn upgrade_from_revision_4_reindexes_without_a_schema_change() {
     let (dir, db) = scratch();
-    let path = dir.write("rollout-upgrade.jsonl", &model_less_codex("upgrade", Some("gpt-6.2-sol")), false);
+    let rows = codex_session(
+        "upgrade",
+        vec![
+            codex_turn("t1", Some("gpt-6.2-sol"), "Rename the config loader", 1),
+            vec![codex_receipt("upgrade", Some("t1"), "r1", 3)],
+        ],
+    );
+    let path = dir.write("rollout-upgrade.jsonl", &rows, false);
     let schema = || db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap();
     let revision = || {
         let state: String = db.query_row("SELECT state FROM sources", [], |r| r.get(0)).unwrap();

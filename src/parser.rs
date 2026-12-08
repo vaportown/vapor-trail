@@ -13,13 +13,41 @@ use std::sync::LazyLock;
 
 pub const TOKEN_LIMIT: i64 = (1 << 53) - 1;
 
-// The last two openings are prompts Vapor writes into a session: the continuation
-// prompt that starts a replacement session (`build_continuation_prompt` in vaportown/vapor)
-// and the first lines of a Mission pass prompt (`pass_prompt` in vapord). Each needs
-// its exact opening so a person's own prompt never matches.
 static INJECTED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:# AGENTS\.md instructions|<INSTRUCTIONS>|<user_instructions>|<developer_instructions>|<environment_(?:context|details)>|<turn_aborted>|<local-command-|<command-name>|<system-reminder>|<task-notification>|<subagent_notification>|\[Message\]|PR watch:|This session is being continued|The following is a summary|You are a (?:newly spawned child agent|subagent)|Message Type: (?:NEW_TASK|MESSAGE)|You are continuing an active coding session in |Mission: [^\n]*\nOwner's instructions:\n)").unwrap()
+    Regex::new(r"(?i)^(?:# AGENTS\.md instructions|<INSTRUCTIONS>|<user_instructions>|<developer_instructions>|<environment_(?:context|details)>|<turn_aborted>|<local-command-|<command-name>|<system-reminder>|<task-notification>|<subagent_notification>|\[Message\]|PR watch:|This session is being continued|The following is a summary|You are a (?:newly spawned child agent|subagent)|Message Type: (?:NEW_TASK|MESSAGE))").unwrap()
 });
+
+// Prompts that Vapor writes into a session, from vaportown/vapor: the continuation
+// prompt that starts a replacement session (`build_continuation_prompt`) and a Mission
+// pass prompt (`pass_prompt` in vapord). Both still open an exchange, so its identity
+// and boundaries match any other prompt, but only the person's words count.
+const CONTINUATION: &str = "You are continuing an active coding session in ";
+const MISSION: &str = "Mission: ";
+const OWNER: &str = "\nOwner's instructions:";
+const MISSION_CONTEXT: &str = "\n\nPrevious work and Forum answers are context only:";
+
+/// The person's own words in a prompt.
+///
+/// A continuation prompt has none. In a Mission pass prompt they are the owner's
+/// instructions, between `Owner's instructions:` and the context section that Vapor
+/// appends, or the end of the prompt. The title before them may span lines. Vapor
+/// writes the context as one JSON line, so the last context heading is its own.
+// spec[impl trail.event.vapor-text]
+pub fn own_words(prompt: &str) -> &str {
+    if prompt.starts_with(CONTINUATION) {
+        return "";
+    }
+    if let Some(rest) = prompt.strip_prefix(MISSION) {
+        if let Some(at) = rest.find(OWNER) {
+            let body = &rest[at + OWNER.len()..];
+            if body.is_empty() || body.starts_with('\n') {
+                let end = body.rfind(MISSION_CONTEXT).unwrap_or(body.len());
+                return py::strip(&body[..end]);
+            }
+        }
+    }
+    prompt
+}
 
 /// Tools a Claude Code worker calls to hand its final answer back to its parent.
 pub const HANDBACK_TOOLS: [&str; 2] = ["SubagentHandback", "StructuredOutput"];
@@ -554,6 +582,8 @@ impl<'a> Decoder<'a> {
         }
         self.s.insert("exchange".into(), Value::String(eid.clone()));
         self.s.insert("mail".into(), Value::Bool(blocked));
+        // The mail check above reads the whole prompt; counts and text keep only the person's words.
+        let words = words.map(own_words);
         let words_present = words.filter(|w| !w.is_empty());
         let settings = self.settings();
         let mut values = vec![
@@ -562,7 +592,11 @@ impl<'a> Decoder<'a> {
             bind_opt(self.s.get("turn")),
             real(stamp),
             real(stamp),
-            if keep_prompt && !blocked { opt_text(words) } else { Sql::Null },
+            if keep_prompt && !blocked {
+                opt_text(words_present)
+            } else {
+                Sql::Null
+            },
             Sql::Integer(match words_present {
                 Some(w) if !blocked => py::word_count(w),
                 _ => 0,
@@ -837,51 +871,20 @@ impl<'a> Decoder<'a> {
 
     /// The model a Codex per-response receipt was billed under.
     ///
-    /// Codex often leaves `model` out of `token_usage_record`. The receipt then takes
-    /// the model of its turn: the current turn context, or else the model already
-    /// recorded for that turn's exchange, or else the latest model recorded in the
-    /// session. It stays `unknown`, and unpriced, only when the session names none.
-    fn receipt_model(&self, p: &Map<String, Value>, turn: Option<&str>) -> Result<String> {
+    /// Codex often leaves `model` out of `token_usage_record`. Such a receipt takes the
+    /// model that the current turn context named, but only when the receipt carries that
+    /// turn's `turn_id`. A receipt without a `turn_id`, or for any other turn, stays
+    /// `unknown` and unpriced rather than borrowing a model that may not have served it.
+    fn receipt_model(&self, p: &Map<String, Value>, turn: Option<&str>) -> String {
         let own = name(p.get("model"));
         if own != "unknown" {
-            return Ok(own);
+            return own;
         }
-        let current = self.s.get("turn").filter(|v| truthy(v));
-        if turn.is_none() || current.is_none() || current.and_then(Value::as_str) == turn {
-            if let Some(model) = get_str(&self.s, "model").filter(|m| !m.is_empty() && *m != "unknown") {
-                return Ok(model.to_owned());
-            }
+        let current = self.s.get("turn").filter(|v| truthy(v)).and_then(Value::as_str);
+        match (turn, current, get_str(&self.s, "model")) {
+            (Some(turn), Some(current), Some(model)) if turn == current && !model.is_empty() && model != "unknown" => model.to_owned(),
+            _ => own,
         }
-        let named = |sql: &str, values: Vec<Sql>| -> Result<Option<String>> {
-            let found = self
-                .db
-                .prepare_cached(sql)?
-                .query_row(params_from_iter(values), |r| r.get::<_, String>(0))
-                .map(Some)
-                .or_else(|e| {
-                    if e == rusqlite::Error::QueryReturnedNoRows {
-                        Ok(None)
-                    } else {
-                        Err(e)
-                    }
-                })?;
-            Ok(found)
-        };
-        if let Some(turn) = turn {
-            if let Some(model) = named(
-                "SELECT model FROM exchanges WHERE src=? AND native_turn=? AND typeof(model)='text'
-                 AND model!='unknown' ORDER BY started DESC, rowid DESC LIMIT 1",
-                vec![text(&self.source), text(turn)],
-            )? {
-                return Ok(model);
-            }
-        }
-        Ok(named(
-            "SELECT model FROM exchanges WHERE src=? AND typeof(model)='text' AND model!='unknown'
-             ORDER BY started DESC, rowid DESC LIMIT 1",
-            vec![text(&self.source)],
-        )?
-        .unwrap_or_else(|| "unknown".into()))
     }
 
     pub fn codex(&mut self, row: &Map<String, Value>, offset: u64) -> Result<()> {
@@ -984,7 +987,7 @@ impl<'a> Decoder<'a> {
                 return Ok(());
             }
             let turn = truthy_opt(p.get("turn_id")).then(|| key_of(p.get("turn_id")));
-            let model = Value::String(self.receipt_model(p, turn.as_deref())?);
+            let model = Value::String(self.receipt_model(p, turn.as_deref()));
             let mut eid = self.s.get("exchange").filter(|v| truthy(v)).map(str_of);
             if let (Some(turn), Some(e)) = (&turn, &eid) {
                 if !truthy_opt(self.s.get("turn")) && get_str(&self.s, "kind") == Some("parent") {
@@ -1249,6 +1252,15 @@ impl<'a> Decoder<'a> {
             Some(Value::Array(b)) => b,
             _ => &empty,
         };
+        let message_key = [msg.get("id"), row.get("requestId")]
+            .into_iter()
+            .flatten()
+            .find(|v| truthy(v))
+            .cloned()
+            .unwrap_or(Value::Null);
+        if worker {
+            self.reopen_after_handback(typ, &message_key, blocks)?;
+        }
         if typ == Some("user") {
             let results: Vec<&Map<String, Value>> = blocks
                 .iter()
@@ -1331,16 +1343,53 @@ impl<'a> Decoder<'a> {
         // A worker that returns its answer through a handback tool stops with
         // `tool_use` and never writes an `end_turn`; the handback is its final answer.
         let handback = worker
-            && blocks.iter().filter_map(Value::as_object).any(|part| {
-                part.get("type").and_then(Value::as_str) == Some("tool_use")
-                    && part
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .is_some_and(|n| HANDBACK_TOOLS.contains(&n))
-            });
-        let is_final = handback || matches!(msg.get("stop_reason").and_then(Value::as_str), Some("end_turn" | "stop_sequence"));
-        let final_text = (is_final && self.keep_text).then(|| text_content(parts));
-        self.activity(t, is_final.then_some("completed"), final_text)
+            .then(|| {
+                blocks.iter().filter_map(Value::as_object).find(|part| {
+                    part.get("type").and_then(Value::as_str) == Some("tool_use")
+                        && part
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|n| HANDBACK_TOOLS.contains(&n))
+                })
+            })
+            .flatten();
+        let is_final = handback.is_some() || matches!(msg.get("stop_reason").and_then(Value::as_str), Some("end_turn" | "stop_sequence"));
+        // A handback without text keeps any final text an earlier message gave.
+        let final_text = (is_final && self.keep_text)
+            .then(|| text_content(parts))
+            .filter(|text| handback.is_none() || !text.is_empty());
+        self.activity(t, is_final.then_some("completed"), final_text)?;
+        if let Some(part) = handback {
+            let tool = part.get("id").cloned().unwrap_or(Value::Null);
+            self.s.insert("handback".into(), Value::Array(vec![message_key, tool]));
+        }
+        Ok(())
+    }
+
+    /// Reopen a worker exchange that a handback completed when the worker goes on:
+    /// a later assistant message, or an error result for the handback call.
+    fn reopen_after_handback(&mut self, typ: Option<&str>, message_key: &Value, blocks: &[Value]) -> Result<()> {
+        let Some(Value::Array(handback)) = self.s.get("handback") else {
+            return Ok(());
+        };
+        let (message, tool) = (&handback[0], &handback[1]);
+        let reopen = if typ == Some("assistant") {
+            !py::eq(message_key, message)
+        } else {
+            blocks.iter().filter_map(Value::as_object).any(|part| {
+                part.get("type").and_then(Value::as_str) == Some("tool_result")
+                    && py::eq(part.get("tool_use_id").unwrap_or(&Value::Null), tool)
+                    && truthy_opt(part.get("is_error"))
+            })
+        };
+        if reopen {
+            self.exec(
+                "UPDATE exchanges SET status='open' WHERE src=? AND id=? AND status='completed'",
+                vec![text(&self.source), bind_opt(self.s.get("exchange"))],
+            )?;
+            self.s.shift_remove("handback");
+        }
+        Ok(())
     }
 
     pub fn antigravity(&mut self, row: &Map<String, Value>, _offset: u64) -> Result<()> {

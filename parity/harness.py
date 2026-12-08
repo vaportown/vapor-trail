@@ -36,7 +36,7 @@ import departures  # noqa: E402
 
 # Prove each intended departure on its fixture, then install them all in the reference
 # so the replay compares everything else exactly.
-MODULES = {"index": index, "parser": parser, "mission": mission}
+MODULES = {"index": index, "parser": parser, "mission": mission, "sync_file": index.sync_file}
 DEPARTURES, FAILED_DEPARTURES = departures.verify(MODULES, str(BINARY))
 departures.install(MODULES)
 
@@ -114,10 +114,6 @@ def record(name, args, python, rust, skip=()):
     if skip:
         results["skipped"].append({"call": name, "patched": list(skip)})
         return
-    if name == "receipt" or (name in ("main", "process") and "mission-receipt" in args):
-        for field in ("ok", "out"):
-            if isinstance(rust.get(field), str):
-                rust[field] = departures.normalize_receipt(rust[field])
     if python == rust:
         return
     if python.get("error") is not None and rust.get("error") is not None and \
@@ -165,8 +161,11 @@ def direct(name, original, to_args, normalize=None):
         finally:
             _depth -= 1
         python["db"] = dump_live(db)
+        expected = None
+        if name == "receipt":
+            expected = departures.expected_receipt(MODULES, snap, json.dumps(to_args(*a, **kw)["manifest"]))
         code, out, err = run_rust(["--db", str(snap), "parity-call", name], json.dumps(to_args(*a, **kw)).encode())
-        rust = {"ok": out.rstrip("\n")} if code == 0 else {"error": err}
+        rust = {"ok": departures.normalize_receipt(out.rstrip("\n"), expected)} if code == 0 else {"error": err}
         rust["db"] = dump_file(snap)
         record(name, (a, kw), python, rust, skip)
         if isinstance(value, BaseException):
@@ -323,7 +322,11 @@ def cli_main(original):
         if code == 1:
             python["error"] = message[len("trail: "):] if message.startswith("trail: ") else message
         rust_argv = argv[:at] + [str(snap)] + argv[at + 1:]
+        expected = None
+        if argv[at + 1:at + 2] == ["mission-receipt"]:
+            expected = departures.expected_receipt(MODULES, snap if snap.exists() else None, stdin)
         rust_code, out, err = run_rust(rust_argv, stdin)
+        out = departures.normalize_receipt(out, expected)
         rust = {"code": rust_code, "out": out, "db": dump_file(snap)}
         if rust_code == 1:
             rust["error"] = err
@@ -360,7 +363,11 @@ def subprocess_run(original):
                 "from trail.cli import main; raise SystemExit(main(sys.argv[1:]))"
                 % [str(REFERENCE), str(Path(__file__).resolve().parent)])
         proc = original([argv[0], "-c", boot, *trail_argv], *a, **kw)
+        expected = None
+        if "mission-receipt" in trail_argv:
+            expected = departures.expected_receipt(MODULES, snap if snap.exists() else None, stdin)
         code, out, err = run_rust(trail_argv[:at] + [str(snap)] + trail_argv[at + 1:], stdin)
+        out = departures.normalize_receipt(out, expected)
         py_out = proc.stdout.decode() if isinstance(proc.stdout, bytes) else proc.stdout or ""
         py_err = (proc.stderr.decode() if isinstance(proc.stderr, bytes) else proc.stderr or "").strip()
         python = {"code": proc.returncode, "out": py_out, "db": dump_file(path)}

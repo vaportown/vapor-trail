@@ -37,7 +37,7 @@ jobs:
           target/release/trail --version
           target/release/trail --db "$RUNNER_TEMP/trail.sqlite3" baseline > /dev/null
           target/release/trail --db "$RUNNER_TEMP/trail.sqlite3" badge --markdown | grep -Fq "https://vapor.town/api/trail/badge.svg?"
-          python3 -I tools/build-wheel.py --binary target/release/trail --target x86_64-unknown-linux-gnu --version 0.2.2 --out-dir "$RUNNER_TEMP/wheels"
+          python3 -I tools/build-wheel.py --binary target/release/trail --target x86_64-unknown-linux-gnu --version 0.2.1 --out-dir "$RUNNER_TEMP/wheels"
           digest=$(sha256sum target/release/trail | cut -d ' ' -f 1)
           HOME="$RUNNER_TEMP/home" target/release/trail install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
           cmp target/release/trail "$RUNNER_TEMP/prefix/bin/trail"

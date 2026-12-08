@@ -20,6 +20,14 @@ const MAX_I63: i64 = i64::MAX;
 
 /// Why a Mission receipt has no fuel figure. The receipt prints `{"microfuel": null,
 /// "reason": NAME}`; the names form a closed set that callers can match on.
+///
+/// The reason is the first check that fails, in this order: each source in manifest
+/// order (`UnsupportedSource`, `SessionMismatch`, `IncompleteSource`), then the session
+/// family (`FamilyMismatch`, `IncompleteSource`, `SessionWithoutExchange`), then the
+/// exchanges (`BlockedExchange`, `ExchangeBeforeStart`, `OpenExchange`, each over all
+/// exchanges), then `MissingWorker`, then the calls (`UnpricedCall`,
+/// `UnmeteredExchange`, `FuelOutOfRange`). A manifest that is not a receipt request,
+/// or a source that Trail refuses to index, exits with an error on stderr instead.
 // spec[impl trail.settle.final]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsettled {
@@ -34,8 +42,8 @@ pub enum Unsettled {
     FamilyMismatch,
     /// A session started more workers than Trail found transcripts for.
     MissingWorker,
-    /// A session has no exchange.
-    NoExchanges,
+    /// A session in the family has no exchange.
+    SessionWithoutExchange,
     /// An exchange is withheld because it touched recognized mail.
     BlockedExchange,
     /// An exchange started before the Mission pass.
@@ -57,7 +65,7 @@ impl Unsettled {
         Unsettled::IncompleteSource,
         Unsettled::FamilyMismatch,
         Unsettled::MissingWorker,
-        Unsettled::NoExchanges,
+        Unsettled::SessionWithoutExchange,
         Unsettled::BlockedExchange,
         Unsettled::ExchangeBeforeStart,
         Unsettled::OpenExchange,
@@ -73,7 +81,7 @@ impl Unsettled {
             Unsettled::IncompleteSource => "incomplete_source",
             Unsettled::FamilyMismatch => "family_mismatch",
             Unsettled::MissingWorker => "missing_worker",
-            Unsettled::NoExchanges => "no_exchanges",
+            Unsettled::SessionWithoutExchange => "session_without_exchange",
             Unsettled::BlockedExchange => "blocked_exchange",
             Unsettled::ExchangeBeforeStart => "exchange_before_start",
             Unsettled::OpenExchange => "open_exchange",
@@ -382,13 +390,14 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
     let exchanges = db::maps(
         db,
         "SELECT src,id,started,status,blocked FROM exchanges
-           WHERE src IN (SELECT value FROM json_each(?))",
+           WHERE src IN (SELECT value FROM json_each(?)) ORDER BY src,id",
         [&ledger],
     )?;
     let exchange_srcs: HashSet<String> = exchanges.iter().map(|e| py::str_of(&e["src"])).collect();
     if exchanges.is_empty() || exchange_srcs != family_srcs {
-        return Ok(unsettled(Unsettled::NoExchanges));
+        return Ok(unsettled(Unsettled::SessionWithoutExchange));
     }
+    let mut starts = Vec::with_capacity(exchanges.len());
     for e in &exchanges {
         if py::truthy(&e["blocked"]) {
             return Ok(unsettled(Unsettled::BlockedExchange));
@@ -396,12 +405,13 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
         let Some(at) = e["started"].as_f64() else {
             return Err(Error::Type("'<' not supported between instances of 'NoneType' and 'int'".into()));
         };
-        if at < started as f64 {
-            return Ok(unsettled(Unsettled::ExchangeBeforeStart));
-        }
-        if matches!(e["status"].as_str(), Some("open" | "working")) {
-            return Ok(unsettled(Unsettled::OpenExchange));
-        }
+        starts.push(at);
+    }
+    if starts.iter().any(|at| *at < started as f64) {
+        return Ok(unsettled(Unsettled::ExchangeBeforeStart));
+    }
+    if exchanges.iter().any(|e| matches!(e["status"].as_str(), Some("open" | "working"))) {
+        return Ok(unsettled(Unsettled::OpenExchange));
     }
     let mut known_children: HashMap<String, i64> = HashMap::new();
     for row in &family {

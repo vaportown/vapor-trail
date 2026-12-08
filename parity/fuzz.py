@@ -42,7 +42,7 @@ from trail import cli, index, mission, parser as reference_parser  # noqa: E402
 import departures  # noqa: E402
 
 # The binary departs from 0.1 on purpose where `parity/departures.py` says so.
-MODULES = {"index": index, "parser": reference_parser, "mission": mission}
+MODULES = {"index": index, "parser": reference_parser, "mission": mission, "sync_file": index.sync_file}
 DEPARTURES, FAILED_DEPARTURES = departures.verify(MODULES, BINARY)
 departures.install(MODULES)
 
@@ -127,6 +127,17 @@ def tokens(rng):
     return n, rng
 
 
+# Prompts that Vapor writes, including a title over two lines and a prompt cut after the instructions.
+VAPOR_PROMPTS = [
+    "You are continuing an active coding session in `/w/app` after an automatic rotation.\nRead the handoff bundle.",
+    "Mission: Docs\nOwner's instructions:\nFix stale links\n\nPrevious work and Forum answers are context only:\n"
+    "{\"forum\":\"\"}\n\nComplete one bounded piece of work.",
+    "Mission: Docs\nand links\nOwner's instructions:\nFix them",
+    "Mission: Docs\nOwner's instructions:\n\n\nPrevious work and Forum answers are context only:",
+    "Mission: ship it today",
+]
+
+
 def codex_session(rng, thread, parent=None, models=MODELS["codex"]):
     t = rng.randrange(0, 5000)
     meta = {"id": thread, "cwd": rng.choice(["/w/app", "/w/other", None])}
@@ -142,13 +153,16 @@ def codex_session(rng, thread, parent=None, models=MODELS["codex"]):
         turn = f"turn{turn_no}"
         model = rng.choice(models)
         t += rng.randrange(1, 40)
-        ctx = {"turn_id": turn, "model": model}
+        ctx = {"turn_id": turn}
+        if rng.random() >= 0.15:
+            ctx["model"] = model
         if rng.random() < 0.4:
             ctx.update(effort=rng.choice(["low", "high", None]), service_tier=rng.choice(["priority", "flex", None]))
         rows.append({"timestamp": moment(rng, t), "type": "turn_context", "payload": ctx})
         if rng.random() < 0.3:
             rows.append({"timestamp": moment(rng, t), "type": "event_msg", "payload": {"type": "task_started", "turn_id": turn}})
-        prompt = rng.choice(["Please test this feature", "fix it", "", "<USER_REQUEST>x</USER_REQUEST>", "a " * 50])
+        prompt = rng.choice(["Please test this feature", "fix it", "", "<USER_REQUEST>x</USER_REQUEST>", "a " * 50,
+                             rng.choice(VAPOR_PROMPTS)])
         rows.append({"timestamp": moment(rng, t + 1), "type": "event_msg", "payload": {"type": "user_message", "message": prompt}})
         rows.append({"timestamp": moment(rng, t + 1), "type": "response_item",
                      "payload": {"type": "message", "role": "user", "content": prompt}})
@@ -168,9 +182,16 @@ def codex_session(rng, thread, parent=None, models=MODELS["codex"]):
             usage["cache_write_input_tokens"] = n()
         style = rng.random()
         if style < 0.5:
-            rows.append({"timestamp": moment(rng, t + 3), "type": "token_usage_record", "payload": {
-                "thread_id": thread, "turn_id": turn, "root_turn_id": rng.choice([turn, "turn0"]),
-                "response_id": f"r{thread}{turn_no}{rng.randrange(3)}", "model": model, "usage": usage}})
+            receipt = {"thread_id": thread, "turn_id": turn, "root_turn_id": rng.choice([turn, "turn0"]),
+                       "response_id": f"r{thread}{turn_no}{rng.randrange(3)}", "model": model, "usage": usage}
+            if rng.random() < 0.5:
+                del receipt["model"]  # Codex often leaves the model to the turn context.
+                shape = rng.random()
+                if shape < 0.15:
+                    del receipt["turn_id"]
+                elif shape < 0.3:
+                    receipt["turn_id"] = rng.choice(["turn9", f"turn{max(turn_no - 1, 0)}"])
+            rows.append({"timestamp": moment(rng, t + 3), "type": "token_usage_record", "payload": receipt})
         else:
             for k, key in enumerate(["input_tokens", "cached_input_tokens", "output_tokens"]):
                 total[k] += usage[key] if rng.random() < 0.9 else -usage[key]
@@ -242,7 +263,8 @@ def claude_session(rng, sid, models=MODELS["claude"]):
         return row
 
     for turn in range(rng.randrange(1, 4)):
-        rows.append(item("user", {"role": "user", "content": rng.choice(["fix the bug", "Subject: x\nFrom: a@b.c", [{"type": "text", "text": "hi"}]])}))
+        rows.append(item("user", {"role": "user", "content": rng.choice(
+            ["fix the bug", "Subject: x\nFrom: a@b.c", [{"type": "text", "text": "hi"}], rng.choice(VAPOR_PROMPTS)])}))
         model = rng.choice(models)
         n, _ = tokens(rng)
         usage = {"input_tokens": n(), "cache_creation_input_tokens": n(), "cache_read_input_tokens": n(), "output_tokens": n()}
@@ -258,6 +280,37 @@ def claude_session(rng, sid, models=MODELS["claude"]):
         rows.append(item("assistant", {"id": rid, "model": model, "usage": dict(usage, output_tokens=usage["output_tokens"] + 5),
                                        "stop_reason": rng.choice(["end_turn", "tool_use", None]),
                                        "content": [{"type": "text", "text": "done"}]}))
+    return rows
+
+
+def claude_worker(rng, sid, agent, models=MODELS["claude"]):
+    """A Claude Code worker transcript that often ends by handing back through a tool."""
+    t = rng.randrange(0, 5000)
+    rows = []
+
+    def item(kind, msg, i):
+        return {"type": kind, "timestamp": moment(rng, t + i), "uuid": f"{agent}u{i}", "sessionId": sid,
+                "isSidechain": True, "agentId": agent, "message": msg}
+
+    n, _ = tokens(rng)
+    usage = {"input_tokens": n(), "cache_read_input_tokens": n(), "output_tokens": n()}
+    rows.append(item("user", {"role": "user", "content": "Draft one section"}, 0))
+    if rng.random() < 0.4:
+        rows.append(item("assistant", {"id": f"{agent}m0", "model": rng.choice(models), "usage": usage,
+                                       "stop_reason": "end_turn", "content": [{"type": "text", "text": "First draft."}]}, 1))
+    name = rng.choice(["SubagentHandback", "StructuredOutput", "Bash"])
+    text = [{"type": "text", "text": "Handing back."}] if rng.random() < 0.5 else []
+    rows.append(item("assistant", {"id": f"{agent}m1", "model": rng.choice(models), "usage": usage,
+                                   "stop_reason": rng.choice(["tool_use", "end_turn", None]),
+                                   "content": text + [{"type": "tool_use", "id": f"{agent}h", "name": name, "input": {}}]}, 2))
+    after = rng.random()
+    if after < 0.3:
+        rows.append(item("user", {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"{agent}h",
+                                                               "content": "ok", "is_error": rng.random() < 0.5}]}, 3))
+    elif after < 0.5:
+        rows.append(item("assistant", {"id": rng.choice([f"{agent}m1", f"{agent}m2"]), "model": rng.choice(models),
+                                       "usage": usage, "stop_reason": rng.choice(["tool_use", "end_turn"]),
+                                       "content": [{"type": "text", "text": "More."}]}, 4))
     return rows
 
 
@@ -317,7 +370,7 @@ def dump_file(path):
 
 report = {"cases": 0, "steps": 0, "commands": 0, "mismatches": [], "error_text": 0, "python_crashes": []}
 coverage = {"sync_errors": 0, "command_errors": 0, "usage_errors": 0, "forecast_spans": 0, "forecast_fit_yes_no": 0,
-            "calibrated_models": 0, "priced_calls": 0, "task_cohorts": 0}
+            "calibrated_models": 0, "priced_calls": 0, "task_cohorts": 0, "receipt_reasons": {}}
 report["coverage"] = coverage
 
 
@@ -398,6 +451,10 @@ def run_case(case, root):
         files.append(("codex", root / f"rollout-{thread}.jsonl", encode(rng, codex_session(rng, thread, parent))))
     for i in range(rng.randrange(1, 3)):
         files.append(("claude", root / f"claude-{i}.jsonl", encode(rng, claude_session(rng, f"sid{case}{i}"))))
+        for w in range(rng.randrange(3)):
+            worker = root / f"claude-{i}" / "subagents" / f"agent-w{w}.jsonl"
+            worker.parent.mkdir(parents=True, exist_ok=True)
+            files.append(("claude", worker, encode(rng, claude_worker(rng, f"sid{case}{i}", f"w{w}"))))
     work_meters = []
     if rng.random() < 0.6:
         rows, work_meters = workload(rng, f"work{case}", 6000, rng.randrange(12, 45))
@@ -447,11 +504,17 @@ def run_case(case, root):
         py.close()
 
     def command(argv, stdin=b""):
+        expected = departures.expected_receipt(MODULES, py_db, stdin) if argv[0] == "mission-receipt" else None
         code, out, err = python_cli(["--db", str(py_db), *argv], stdin)
         if code is None:
             report["python_crashes"].append({"case": case, "step": argv, "error": err})
             return
         rcode, rout, rerr = rust(["--db", str(rs_db), *argv], stdin)
+        if argv[0] == "mission-receipt" and rcode == 0:
+            reasons = coverage["receipt_reasons"]
+            reason = json.loads(rout).get("reason", "settled")
+            reasons[reason] = reasons.get(reason, 0) + 1
+        rout = departures.normalize_receipt(rout, expected)
         a = {"code": code, "out": out, "db": dump_file(py_db)}
         b = {"code": rcode, "out": rout, "db": dump_file(rs_db)}
         if code == 1:
@@ -464,6 +527,15 @@ def run_case(case, root):
         observe(argv, code, out)
         compare(case, " ".join(argv), a, b)
 
+    # Mission receipts over the indexed sessions, each with the reason the reference port expects.
+    for harness, path, _ in files:
+        if path.parent == root and rng.random() < 0.7:
+            ident = path.stem[len("rollout-"):] if harness == "codex" else f"sid{case}{path.stem.split('-')[-1]}"
+            if harness == "antigravity":
+                continue
+            started = rng.choice([0, 0, 1790856000 + 2500, 1900000000])
+            manifest = {"started_at_secs": started, "sources": [{"harness": harness, "id": ident, "path": str(path)}]}
+            command(["mission-receipt"], json.dumps(manifest).encode())
     base = 1790856000
     accounts = ["acctA", "acctB"]
     for t in threads:
@@ -531,7 +603,8 @@ def run_case(case, root):
 
 def main():
     for case in range(options.cases):
-        root = Path(tempfile.mkdtemp(prefix="trail-fuzz-"))
+        # Resolved, so Mission receipts accept the transcript paths.
+        root = Path(tempfile.mkdtemp(prefix="trail-fuzz-")).resolve()
         try:
             run_case(case, root)
         finally:
