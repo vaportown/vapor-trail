@@ -8,8 +8,8 @@ authors:
 repository-code: "https://github.com/vaportown/vapor-trail"
 url: "https://vapor.town/blog/measuring-ai-subscription-subsidies"
 license: MIT
-version: "0.2.0"
-date-released: "2026-12-07"
+version: "0.2.2"
+date-released: "2026-12-08"
 keywords:
   - coding-agents
   - claude-code

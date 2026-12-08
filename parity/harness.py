@@ -6,6 +6,8 @@ byte-for-byte snapshot of the same database. The harness compares the printed or
 returned JSON exactly, the exit status, the error message, and every row of every
 table (with SQLite storage classes and rowids) after the call.
 
+Intended departures from 0.1 are listed, justified, and proven in `parity/departures.py`.
+
 Usage: python3 -I parity/harness.py REFERENCE_DIR TRAIL_BINARY
 REFERENCE_DIR holds `trail/` and `tests/` from the reference commit.
 """
@@ -27,8 +29,16 @@ import unittest
 
 REFERENCE, BINARY = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 sys.path.insert(0, str(REFERENCE))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from trail import buildlog, cli, index, mission, quota, status, tasks  # noqa: E402
+from trail import buildlog, cli, index, mission, parser, quota, status, tasks  # noqa: E402
+import departures  # noqa: E402
+
+# Prove each intended departure on its fixture, then install them all in the reference
+# so the replay compares everything else exactly.
+MODULES = {"index": index, "parser": parser, "mission": mission}
+DEPARTURES, FAILED_DEPARTURES = departures.verify(MODULES, str(BINARY))
+departures.install(MODULES)
 
 SCRATCH = Path(tempfile.mkdtemp(prefix="trail-parity-"))
 results = {"calls": 0, "skipped": [], "mismatches": [], "error_text": []}
@@ -104,6 +114,10 @@ def record(name, args, python, rust, skip=()):
     if skip:
         results["skipped"].append({"call": name, "patched": list(skip)})
         return
+    if name == "receipt" or (name in ("main", "process") and "mission-receipt" in args):
+        for field in ("ok", "out"):
+            if isinstance(rust.get(field), str):
+                rust[field] = departures.normalize_receipt(rust[field])
     if python == rust:
         return
     if python.get("error") is not None and rust.get("error") is not None and \
@@ -340,7 +354,12 @@ def subprocess_run(original):
         stdin = kw.get("input") or b""
         stdin = stdin.encode() if isinstance(stdin, str) else stdin
         kw["cwd"] = str(REFERENCE)
-        proc = original(args, *a, **kw)
+        # The child reference process installs the same departures before it runs.
+        boot = ("import sys; sys.path[:0] = %r; from trail import index, mission, parser; import departures; "
+                "departures.install({'index': index, 'parser': parser, 'mission': mission}); "
+                "from trail.cli import main; raise SystemExit(main(sys.argv[1:]))"
+                % [str(REFERENCE), str(Path(__file__).resolve().parent)])
+        proc = original([argv[0], "-c", boot, *trail_argv], *a, **kw)
         code, out, err = run_rust(trail_argv[:at] + [str(snap)] + trail_argv[at + 1:], stdin)
         py_out = proc.stdout.decode() if isinstance(proc.stdout, bytes) else proc.stdout or ""
         py_err = (proc.stderr.decode() if isinstance(proc.stderr, bytes) else proc.stderr or "").strip()
@@ -398,10 +417,12 @@ def main():
         "skipped_patched_calls": results["skipped"],
         "mismatches": results["mismatches"],
         "error_text_differences": results["error_text"],
+        "departures": [dict(d, applied=departures.applied[d["id"]]) for d in DEPARTURES],
     }
     print(json.dumps(report, indent=2, default=repr))
     shutil.rmtree(SCRATCH, ignore_errors=True)
-    return 1 if report["mismatches"] or report["reference_failures"] or not results["calls"] else 0
+    failed = report["mismatches"] or report["reference_failures"] or FAILED_DEPARTURES
+    return 1 if failed or not results["calls"] else 0
 
 
 if __name__ == "__main__":

@@ -13,9 +13,16 @@ use std::sync::LazyLock;
 
 pub const TOKEN_LIMIT: i64 = (1 << 53) - 1;
 
+// The last two openings are prompts Vapor writes into a session: the continuation
+// prompt that starts a replacement session (`build_continuation_prompt` in vaportown/vapor)
+// and the first lines of a Mission pass prompt (`pass_prompt` in vapord). Each needs
+// its exact opening so a person's own prompt never matches.
 static INJECTED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:# AGENTS\.md instructions|<INSTRUCTIONS>|<user_instructions>|<developer_instructions>|<environment_(?:context|details)>|<turn_aborted>|<local-command-|<command-name>|<system-reminder>|<task-notification>|<subagent_notification>|\[Message\]|PR watch:|This session is being continued|The following is a summary|You are a (?:newly spawned child agent|subagent)|Message Type: (?:NEW_TASK|MESSAGE))").unwrap()
+    Regex::new(r"(?i)^(?:# AGENTS\.md instructions|<INSTRUCTIONS>|<user_instructions>|<developer_instructions>|<environment_(?:context|details)>|<turn_aborted>|<local-command-|<command-name>|<system-reminder>|<task-notification>|<subagent_notification>|\[Message\]|PR watch:|This session is being continued|The following is a summary|You are a (?:newly spawned child agent|subagent)|Message Type: (?:NEW_TASK|MESSAGE)|You are continuing an active coding session in |Mission: [^\n]*\nOwner's instructions:\n)").unwrap()
 });
+
+/// Tools a Claude Code worker calls to hand its final answer back to its parent.
+pub const HANDBACK_TOOLS: [&str; 2] = ["SubagentHandback", "StructuredOutput"];
 pub static MAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?im)(?:\bmcp__[^\s]*?(?:gmail|protonmail|outlook|imap|inbox|read_email)|\b(?:mail\.proton\.me|mail\.google\.com|outlook\.live\.com|protonmail|rfc822)\b|^\s*(?:from|subject|message-id|reply-to):\s+|-----\s*(?:original|forwarded) message)").unwrap()
 });
@@ -828,6 +835,55 @@ impl<'a> Decoder<'a> {
         }
     }
 
+    /// The model a Codex per-response receipt was billed under.
+    ///
+    /// Codex often leaves `model` out of `token_usage_record`. The receipt then takes
+    /// the model of its turn: the current turn context, or else the model already
+    /// recorded for that turn's exchange, or else the latest model recorded in the
+    /// session. It stays `unknown`, and unpriced, only when the session names none.
+    fn receipt_model(&self, p: &Map<String, Value>, turn: Option<&str>) -> Result<String> {
+        let own = name(p.get("model"));
+        if own != "unknown" {
+            return Ok(own);
+        }
+        let current = self.s.get("turn").filter(|v| truthy(v));
+        if turn.is_none() || current.is_none() || current.and_then(Value::as_str) == turn {
+            if let Some(model) = get_str(&self.s, "model").filter(|m| !m.is_empty() && *m != "unknown") {
+                return Ok(model.to_owned());
+            }
+        }
+        let named = |sql: &str, values: Vec<Sql>| -> Result<Option<String>> {
+            let found = self
+                .db
+                .prepare_cached(sql)?
+                .query_row(params_from_iter(values), |r| r.get::<_, String>(0))
+                .map(Some)
+                .or_else(|e| {
+                    if e == rusqlite::Error::QueryReturnedNoRows {
+                        Ok(None)
+                    } else {
+                        Err(e)
+                    }
+                })?;
+            Ok(found)
+        };
+        if let Some(turn) = turn {
+            if let Some(model) = named(
+                "SELECT model FROM exchanges WHERE src=? AND native_turn=? AND typeof(model)='text'
+                 AND model!='unknown' ORDER BY started DESC, rowid DESC LIMIT 1",
+                vec![text(&self.source), text(turn)],
+            )? {
+                return Ok(model);
+            }
+        }
+        Ok(named(
+            "SELECT model FROM exchanges WHERE src=? AND typeof(model)='text' AND model!='unknown'
+             ORDER BY started DESC, rowid DESC LIMIT 1",
+            vec![text(&self.source)],
+        )?
+        .unwrap_or_else(|| "unknown".into()))
+    }
+
     pub fn codex(&mut self, row: &Map<String, Value>, offset: u64) -> Result<()> {
         let p = obj(row.get("payload"));
         let event = p.get("type").and_then(Value::as_str);
@@ -928,6 +984,7 @@ impl<'a> Decoder<'a> {
                 return Ok(());
             }
             let turn = truthy_opt(p.get("turn_id")).then(|| key_of(p.get("turn_id")));
+            let model = Value::String(self.receipt_model(p, turn.as_deref())?);
             let mut eid = self.s.get("exchange").filter(|v| truthy(v)).map(str_of);
             if let (Some(turn), Some(e)) = (&turn, &eid) {
                 if !truthy_opt(self.s.get("turn")) && get_str(&self.s, "kind") == Some("parent") {
@@ -968,7 +1025,7 @@ impl<'a> Decoder<'a> {
                                     text(turn),
                                     real(t.unwrap()),
                                     real(t.unwrap()),
-                                    text(name(p.get("model"))),
+                                    text(name(Some(&model))),
                                 ],
                             )?;
                             e
@@ -988,7 +1045,7 @@ impl<'a> Decoder<'a> {
             return self.usage(
                 t,
                 &response,
-                p.get("model"),
+                Some(&model),
                 buckets(usage, true),
                 "receipt",
                 root,
@@ -1271,7 +1328,17 @@ impl<'a> Decoder<'a> {
                 Some(settings),
             )?;
         }
-        let is_final = matches!(msg.get("stop_reason").and_then(Value::as_str), Some("end_turn" | "stop_sequence"));
+        // A worker that returns its answer through a handback tool stops with
+        // `tool_use` and never writes an `end_turn`; the handback is its final answer.
+        let handback = worker
+            && blocks.iter().filter_map(Value::as_object).any(|part| {
+                part.get("type").and_then(Value::as_str) == Some("tool_use")
+                    && part
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|n| HANDBACK_TOOLS.contains(&n))
+            });
+        let is_final = handback || matches!(msg.get("stop_reason").and_then(Value::as_str), Some("end_turn" | "stop_sequence"));
         let final_text = (is_final && self.keep_text).then(|| text_content(parts));
         self.activity(t, is_final.then_some("completed"), final_text)
     }

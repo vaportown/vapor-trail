@@ -6,7 +6,8 @@ oversized lines, partial appends, rewrites, and token counts that cross pricing 
 Both implementations index the same files step by step into their own databases.
 After every step the harness compares the return value or error, then every table.
 Each case ends with random meter, binding, plan, task, and read commands, comparing the
-printed output, exit status, and database again.
+printed output, exit status, and database again. Intended departures from 0.1 are
+listed, justified, and proven in `parity/departures.py`.
 
 Usage: python3 -I parity/fuzz.py REFERENCE_DIR TRAIL_BINARY [--cases N] [--seed S]
 """
@@ -34,9 +35,16 @@ parser.add_argument("--cases", type=int, default=40)
 parser.add_argument("--seed", type=int, default=1)
 options = parser.parse_args()
 sys.path.insert(0, str(options.reference.resolve()))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 BINARY = str(options.binary.resolve())
 
-from trail import cli, index  # noqa: E402
+from trail import cli, index, mission, parser as reference_parser  # noqa: E402
+import departures  # noqa: E402
+
+# The binary departs from 0.1 on purpose where `parity/departures.py` says so.
+MODULES = {"index": index, "parser": reference_parser, "mission": mission}
+DEPARTURES, FAILED_DEPARTURES = departures.verify(MODULES, BINARY)
+departures.install(MODULES)
 
 CAUGHT = (OSError, ValueError, TypeError, KeyError, sqlite3.Error)
 MODELS = {
@@ -528,8 +536,9 @@ def main():
             run_case(case, root)
         finally:
             shutil.rmtree(root, ignore_errors=True)
+    report["departures"] = [dict(d, applied=departures.applied[d["id"]]) for d in DEPARTURES]
     print(json.dumps(report, indent=2, default=repr))
-    return 1 if report["mismatches"] or not report["cases"] else 0
+    return 1 if report["mismatches"] or FAILED_DEPARTURES or not report["cases"] else 0
 
 
 if __name__ == "__main__":

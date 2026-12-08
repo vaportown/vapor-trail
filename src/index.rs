@@ -17,7 +17,11 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 pub const VERSION: i64 = 5;
-pub const PARSER_REVISION: i64 = 4;
+/// Raised whenever decoding changes what Trail stores for a source, so existing
+/// databases re-read their sources on the next sync. 5: Codex receipts without a
+/// model take their turn's model, Claude Code worker handbacks complete the worker,
+/// and Vapor's continuation and Mission prompts no longer count as a person's prompt.
+pub const PARSER_REVISION: i64 = 5;
 const LINE_LIMIT: u64 = 16 * 1024 * 1024;
 
 #[cfg(test)]
@@ -1453,3 +1457,7 @@ pub fn sum_values<'a>(values: impl IntoIterator<Item = &'a Value>) -> Num {
 #[cfg(test)]
 #[path = "index_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "meter_tests.rs"]
+mod meter_tests;
