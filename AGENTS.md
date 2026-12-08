@@ -11,6 +11,13 @@ Vapor Trail (`vaportown/vapor-trail`) is a Rust command-line tool and library (`
 - **Verified account attribution.** Only quota intervals bound to a verified account match train `trail forecast`. Keep unverified native quota observations separated under unassigned historical sessions, and leave stale, conflicting, or under-observed forecasts unknown.
 - **Reproducible distribution.** Two release builds of one commit must produce identical bytes. CI checks this with `cmp`.
 
+## Names and required behaviour (`vapor-spec`)
+
+- [`vaportown/vapor-spec`](https://github.com/vaportown/vapor-spec) defines the name of each Vapor concept and the behaviour each product must show. `.spec/` pins one commit of it. Use the glossary's words in new code, interface text, and documents: a harness is one AI subscription set up on a machine, a session is one conversation with a harness, a trail is the portable record of a session, and fuel is the normalized cost.
+- CI runs the spec check on every pull request. It fails when a change adds a use of a name the glossary retired (the counts in `.spec/ledger.json` may only fall), cites a statement that does not exist, or edits the pinned copy. Run it before pushing, with a clone of vapor-spec beside this repository: `VAPOR_SPEC_DIR=../vapor-spec sh ../vapor-spec/tool/ci-check.sh origin/main`.
+- Cite the statement a change implements or tests with a marker comment. The vapor-spec README shows the form, and `python3 ../vapor-spec/tool/vapor_spec show <id>` prints a statement or a term.
+- Never edit `.spec/index.json` or `.spec/lock.json` by hand, and never raise a count in `.spec/ledger.json`. An exception in `.spec/repo.json` needs a reason a reviewer would accept.
+
 ## Verification commands
 
 Run these before opening or updating a pull request:

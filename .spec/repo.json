@@ -1,0 +1,13 @@
+{
+  "components": ["trail"],
+  "scan": {
+    "exclude": ["STYLE.md", "WRITING.md", "Cargo.lock"]
+  },
+  "exceptions": [
+    {"name": "account", "path": "src/**", "reason": "in Vapor Trail's code an account is the login at a provider that quota and plans belong to, a sense the glossary keeps; the owner has not yet confirmed this reading"},
+    {"name": "account", "path": "tests/**", "reason": "tests of the same code: the login at a provider, a kept sense"},
+    {"name": "account", "path": "parity/**", "reason": "replays the Trail 0.1 interface, whose flags and JSON keys stay as released"},
+    {"name": "task", "path": "src/**", "reason": "Vapor Trail's task groups exchanges under an outcome and a budget; the name of that concept waits on the owner"},
+    {"name": "task", "path": "parity/**", "reason": "replays the Trail 0.1 interface, whose commands and JSON keys stay as released"}
+  ]
+}
