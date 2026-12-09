@@ -80,13 +80,6 @@ pub fn verified_install(sha: &str, prefix: &Path) -> Result<PathBuf> {
     Ok(target)
 }
 
-fn which(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join(name))
-        .find(|p| p.is_file() && fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o111 != 0))
-}
-
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
@@ -124,38 +117,10 @@ fn run(program: &str, args: &[&str]) -> Result<()> {
 const DEFPATH: &str = "/bin:/usr/bin";
 
 pub fn service(target: &Path) -> Result<()> {
-    // First sync can read a large history. host-run is used on workstations where installed.
-    let runner = which("host-run");
-    let mut cmd: Vec<String> = match &runner {
-        Some(r) => [
-            crate::index::path_str(r).as_str(),
-            "--mode=heavy",
-            "--lane=compute",
-            "--local",
-            "--label=trail-history-index",
-            "--",
-        ]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect(),
-        None => Vec::new(),
-    };
-    cmd.push(crate::index::path_str(target));
-    cmd.push("sync".into());
+    let cmd: Vec<String> = vec![crate::index::path_str(target), "sync".into()];
     if cfg!(target_os = "macos") {
         let path = crate::index::home().join("Library/LaunchAgents").join(format!("{LABEL}.plist"));
-        let path_env = match &runner {
-            Some(r) => {
-                let mut parts = vec![crate::index::path_str(r.parent().unwrap_or(Path::new("/")))];
-                for p in DEFPATH.split(':') {
-                    if !parts.iter().any(|x| x == p) {
-                        parts.push(p.to_owned());
-                    }
-                }
-                parts.join(":")
-            }
-            None => DEFPATH.to_owned(),
-        };
+        let path_env = DEFPATH.to_owned();
         let label_line = format!("<key>Label</key>\n\t<string>{LABEL}</string>");
         if path.is_symlink() || (path.exists() && !contains(&fs::read(&path)?, label_line.as_bytes())) {
             return value("unexpected existing launch agent");
