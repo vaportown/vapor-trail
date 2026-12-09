@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Export measurements for an explicit Buildlog publication scope.
 //!
 //! The feed contains only pre-existing public event keys and numeric measurements.

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 XTE Industries LLC
+# SPDX-License-Identifier: MIT
+
 """Time a first `trail sync` over a generated set of Claude Code transcripts.
 
 Given several binaries, it runs them in turn (first, second, first, second, and so on) on

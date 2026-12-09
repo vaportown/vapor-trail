@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Small helpers that read SQLite rows the way Trail's JSON output needs them.
 
 use crate::error::Result;

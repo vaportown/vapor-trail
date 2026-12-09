@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Python value semantics that Trail's public output and identifiers depend on.
 //!
 //! Trail 0.1 was written in Python, and its identifiers, database rows, and JSON

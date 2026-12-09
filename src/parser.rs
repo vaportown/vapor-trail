@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Bounded native transcript decoding. Only approved scalar fields enter the index.
 
 use crate::db::{bind, bind_opt, opt_text, real, text};

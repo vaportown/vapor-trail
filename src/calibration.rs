@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Estimate per-token meter weights only when observed token mixes distinguish them.
 
 use crate::py::{self, median, sum_floats, Num};

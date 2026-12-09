@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! A compact local summary of activity, timing coverage, and cost.
 
 use crate::db;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Local SQLite index for native agent exchange and usage records.
 
 use crate::db::{self, bind, bind_opt, int, opt_text, text};

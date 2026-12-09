@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Generate a zero-prompt-byte GitHub README SVG scorecard snippet from local SQLite totals.
 
 use crate::db;

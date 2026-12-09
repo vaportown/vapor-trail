@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Fuel reports, verified task outcomes, and empirical budget estimates.
 
 use crate::db;

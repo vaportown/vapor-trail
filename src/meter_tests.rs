@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Metering cases where Trail departs from Trail 0.1 on purpose. Each test fails on
 //! 0.2.1 and names the defect it covers. `parity/departures.py` lists the same
 //! departures for the differential harness.

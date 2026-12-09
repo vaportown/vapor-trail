@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Read-only advice from timestamped provider quota meters.
 
 use crate::calibration::{self as mix_model, Call};

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Vapor Trail: local agent transcripts, model fuel, and account forecasts.
 //!
 //! The library backs the `trail` binary. Its modules keep the SQL, JSON, and

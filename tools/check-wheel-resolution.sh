@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (c) 2026 XTE Industries LLC
+# SPDX-License-Identifier: MIT
+
 # Prove pip picks a wheel that starts on each kind of Linux system of this runner's architecture.
 # WHEELS holds the static musl wheel and, for x86-64, the glibc wheel, all of one version.
 # On this runner (glibc 2.39 or later) pip must choose the glibc wheel when there is one and

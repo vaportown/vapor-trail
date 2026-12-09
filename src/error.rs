@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 use std::fmt;
 
 /// Failures that end a command with exit status 1 and a `trail: ` message.

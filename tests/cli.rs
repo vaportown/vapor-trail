@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! The `trail` command-line contract: output, exit status, atomic batches, and installation.
 
 use sha2::{Digest, Sha256};

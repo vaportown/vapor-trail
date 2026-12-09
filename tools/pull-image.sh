@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (c) 2026 XTE Industries LLC
+# SPDX-License-Identifier: MIT
+
 # Pull a Docker Hub image pinned by digest and print the reference that worked.
 # Tries Docker Hub three times, then two public mirrors of the same images. A digest names
 # exact bytes, so an image from a mirror is the same image. Fails if every source fails.
