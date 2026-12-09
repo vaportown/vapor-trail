@@ -28,7 +28,7 @@ python:3.13-alpine3.25@sha256:87f4d9a392eadb3a39dc97fbed5a9cc78656c84b3d9b90661e
 "
 for image in $images; do
   reference=$(sh "$here/pull-image.sh" "$image")
-  docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp/home \
+  docker run --rm --network none --read-only --tmpfs /tmp:exec --env HOME=/tmp/home \
     --env PIP_DISABLE_PIP_VERSION_CHECK=1 --env TRAIL_VERSION="$version" \
     --volume "$wheels:/wheels:ro" "$reference" /bin/sh -eu -c '
       if [ -e /etc/alpine-release ]; then system="Alpine $(cat /etc/alpine-release)"; else system="$(getconf GNU_LIBC_VERSION)"; fi
