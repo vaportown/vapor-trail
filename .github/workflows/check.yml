@@ -136,7 +136,8 @@ jobs:
           echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH: two clean builds are identical"
           # mimalloc's banner holds __DATE__ and __TIME__; they must come from the commit.
           for stamp in "$(date -u -d "@$SOURCE_DATE_EPOCH" '+%b %e %Y')" "$(date -u -d "@$SOURCE_DATE_EPOCH" '+%H:%M:%S')"; do
-            strings -n 8 "$binary" | grep -Fx "$stamp" | sed 's/^/build stamp from the commit: /'
+            strings -n 8 "$binary" | grep -Fxq "$stamp"
+            echo "build stamp from the commit found in the binary: $stamp"
           done
       - name: Run the binary on Ubuntu 22.04, Debian 12, and Alpine
         run: |
