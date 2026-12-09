@@ -4,7 +4,7 @@
 Given several binaries, it runs them in turn (first, second, first, second, and so on) on
 one machine, so a slow moment on the runner hits each build alike. Each run indexes the
 same transcripts into a new database. It prints each binary's size and the median, lowest,
-and highest time. It is a measurement, not a limit: nothing fails on the time.
+and highest time and peak resident memory. It is a measurement, not a limit: nothing fails on the time.
 
 Usage: python3 -I tools/time-sync.py BINARY... [--sessions N] [--turns N] [--runs N]
 """
@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -55,6 +56,7 @@ def main() -> None:
     args = parser.parse_args()
 
     times: list[list[float]] = [[] for _ in args.binaries]
+    peaks: list[list[int]] = [[] for _ in args.binaries]
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         source = root / "claude" / "project"
@@ -67,21 +69,33 @@ def main() -> None:
             for number, binary in enumerate(args.binaries):
                 db = root / f"run-{run}-{number}.sqlite3"
                 start = time.perf_counter()
-                done = subprocess.run([str(binary.resolve()), "--db", str(db), "sync", "--claude", str(root / "claude")],
-                                      env=env, capture_output=True, check=True)
+                child = subprocess.Popen([str(binary.resolve()), "--db", str(db), "sync", "--claude", str(root / "claude")],
+                                         env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                stdout = child.stdout.read()
+                child.stdout.close()
+                _, status, usage = os.wait4(child.pid, 0)
                 times[number].append(time.perf_counter() - start)
+                child.returncode = os.waitstatus_to_exitcode(status)
+                if child.returncode != 0:
+                    raise SystemExit(f"{binary}: sync exited with {child.returncode}")
+                # Linux reports ru_maxrss in KiB, macOS in bytes.
+                peaks[number].append(usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024))
                 db.unlink()
-                indexed = json.loads(done.stdout)["indexed"]
+                indexed = json.loads(stdout)["indexed"]
                 if indexed != args.sessions:
                     raise SystemExit(f"{binary}: indexed {indexed} of {args.sessions} transcripts")
 
     print(f"first sync of {args.sessions} transcripts ({size} bytes), {args.runs} alternating runs per binary")
     baseline = statistics.median(times[0])
-    for binary, runs in zip(args.binaries, times):
+    baseline_peak = statistics.median(peaks[0])
+    for binary, runs, peak in zip(args.binaries, times, peaks):
         median = statistics.median(runs)
         print(f"{binary} ({binary.stat().st_size} bytes): median {median * 1000:.0f} ms, "
               f"lowest {min(runs) * 1000:.0f} ms, highest {max(runs) * 1000:.0f} ms, "
               f"{median / baseline:.2f}x the first binary; runs {', '.join(f'{t * 1000:.0f}' for t in runs)} ms")
+        print(f"{binary}: peak memory median {statistics.median(peak) / 2**20:.1f} MiB, "
+              f"lowest {min(peak) / 2**20:.1f} MiB, highest {max(peak) / 2**20:.1f} MiB, "
+              f"{statistics.median(peak) / baseline_peak:.2f}x the first binary")
 
 
 if __name__ == "__main__":

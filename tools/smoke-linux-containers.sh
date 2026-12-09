@@ -18,11 +18,11 @@ alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f7
 "
 
 for image in $images; do
-  docker pull --quiet "$image" > /dev/null
+  reference=$(sh "$(dirname "$0")/pull-image.sh" "$image")
   echo "== $image"
   docker run --rm --network none --read-only --tmpfs /tmp \
     --env HOME=/tmp/home --env TRAIL_VERSION="$version" \
-    --volume "$directory:/opt/trail:ro" "$image" /bin/sh -eu -c '
+    --volume "$directory:/opt/trail:ro" "$reference" /bin/sh -eu -c '
       trail=/opt/trail/'"$name"'
       if [ -e /etc/alpine-release ]; then
         echo "C library: musl, Alpine $(cat /etc/alpine-release)"

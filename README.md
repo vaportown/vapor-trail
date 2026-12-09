@@ -16,7 +16,7 @@ Vapor Trail normalizes every metered call into four disjoint token classes: fres
 
 ## Install
 
-Trail ships as one self-contained `trail` binary for macOS on Apple silicon (`aarch64-apple-darwin`) and Linux (`x86_64-unknown-linux-gnu`, the static `x86_64-unknown-linux-musl`, and the static `aarch64-unknown-linux-musl`). The `x86_64-unknown-linux-gnu` binary needs glibc 2.39 or later (Ubuntu 24.04 and later). On Debian 12, Ubuntu 22.04, RHEL 9, Alpine, or any other x86-64 Linux, use `x86_64-unknown-linux-musl`, which needs no system C library. In CI it was 269,496 bytes larger and indexed transcripts about 6% slower than the glibc binary on the same CI runner. Download the immutable GitHub release binary for your platform and verify its attestation:
+Trail ships as one self-contained `trail` binary for macOS on Apple silicon (`aarch64-apple-darwin`) and Linux (`x86_64-unknown-linux-gnu`, the static `x86_64-unknown-linux-musl`, and the static `aarch64-unknown-linux-musl`). The `x86_64-unknown-linux-gnu` binary needs glibc 2.39 or later (Ubuntu 24.04 and later). On Debian 12, Ubuntu 22.04, RHEL 9, Alpine, or any other x86-64 Linux, use `x86_64-unknown-linux-musl`, which needs no system C library. On x86-64 in CI, it is about 270 KB larger than the glibc binary and indexes transcripts about 7% slower on the same runner. Download the immutable GitHub release binary for your platform and verify its attestation:
 
 ```sh
 target=aarch64-apple-darwin

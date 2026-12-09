@@ -7,8 +7,25 @@ env:
   # The Python implementation this binary replaced. The parity jobs replay its test suite.
   REFERENCE_COMMIT: 297550991169232bce21b1fbb0f237a54730397e
 jobs:
-  check:
+  # "Check Trail" is the check the main branch requires. It passes only when the glibc
+  # checks and both musl jobs passed, so a musl regression cannot merge.
+  required:
     name: Check Trail
+    needs: [check, musl]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the glibc checks and both musl jobs
+        env:
+          CHECK: ${{ needs.check.result }}
+          MUSL: ${{ needs.musl.result }}
+        run: |
+          echo "glibc checks: $CHECK; musl jobs: $MUSL"
+          test "$CHECK" = success && test "$MUSL" = success
+
+  check:
+    name: Check Trail on glibc
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -79,6 +96,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Date C build stamps from the commit, not the clock
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$HEAD_SHA")" >> "$GITHUB_ENV"
       - name: Install the musl toolchain
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -102,6 +123,17 @@ jobs:
           cmp "$binary" "$RUNNER_TEMP/prefix/bin/trail"
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           python3 -I tools/build-wheel.py --binary "$binary" --target "${{ matrix.target }}" --version "$version" --out-dir "$RUNNER_TEMP/wheels"
+      - name: Build the release binary again from clean and compare
+        run: |
+          set -eu
+          binary="target/${{ matrix.target }}/release/trail"
+          cp "$binary" "$RUNNER_TEMP/trail-first"
+          cargo clean --release --target "${{ matrix.target }}"
+          cargo build --release --locked --target "${{ matrix.target }}"
+          file -b "$RUNNER_TEMP/trail-first" "$binary"
+          sha256sum "$RUNNER_TEMP/trail-first" "$binary"
+          cmp "$RUNNER_TEMP/trail-first" "$binary"
+          echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH: two clean builds are identical"
       - name: Run the binary on Ubuntu 22.04, Debian 12, and Alpine
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
@@ -118,6 +150,13 @@ jobs:
           gnu="${gnu%-musl}-gnu"
           cargo build --release --locked --target "$gnu"
           python3 -I tools/time-sync.py "target/$gnu/release/trail" "target/${{ matrix.target }}/release/trail"
+      - name: Prove pip picks a wheel that starts on new glibc, old glibc, and Alpine
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          python3 -I tools/build-wheel.py --binary target/x86_64-unknown-linux-gnu/release/trail --target x86_64-unknown-linux-gnu --version "$version" --out-dir "$RUNNER_TEMP/wheels"
+          sh tools/check-wheel-resolution.sh "$RUNNER_TEMP/wheels" "$version"
 
   macos:
     name: Test on macOS
