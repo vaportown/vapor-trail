@@ -2,7 +2,7 @@
 
 # Vapor Trail
 
-See what your Claude Code, Codex, and Antigravity sessions cost in cents (`fuel`) and forecast how much work fits before quotas reset (one local binary, SQLite, MIT).
+Keep a priced record of your Claude Code, Codex, and Antigravity sessions in cents (`fuel`), and forecast how much work fits before quotas reset (one local binary, SQLite, MIT).
 
 ## Why raw token counts mislead
 
