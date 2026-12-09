@@ -16,12 +16,12 @@ Vapor Trail normalizes every metered call into four disjoint token classes: fres
 
 ## Install
 
-Trail ships as one self-contained `trail` binary for macOS on Apple silicon (`aarch64-apple-darwin`) and Linux (`x86_64-unknown-linux-gnu` and the static `aarch64-unknown-linux-musl`). Download the immutable GitHub release binary for your platform and verify its attestation:
+Trail ships as one self-contained `trail` binary for macOS on Apple silicon (`aarch64-apple-darwin`) and Linux (`x86_64-unknown-linux-gnu`, the static `x86_64-unknown-linux-musl`, and the static `aarch64-unknown-linux-musl`). The `x86_64-unknown-linux-gnu` binary needs glibc 2.39 or later (Ubuntu 24.04 and later). On Debian 12, Ubuntu 22.04, RHEL 9, Alpine, or any other x86-64 Linux, use `x86_64-unknown-linux-musl`, which needs no system C library. Releases from 0.3.1 include it; 0.3.0 and earlier ship only the glibc build for x86-64 Linux. In x86-64 CI runs, it is about 270 KB larger than the glibc binary, indexes transcripts 4% to 16% slower, and peaks about 12% higher in memory on the same runner. Download the immutable GitHub release binary for your platform and verify its attestation:
 
 ```sh
 target=aarch64-apple-darwin
-gh release download v0.3.0 --repo vaportown/vapor-trail --pattern "trail-$target" --pattern SHA256SUMS
-gh release verify-asset v0.3.0 "trail-$target" --repo vaportown/vapor-trail
+gh release download v0.3.1 --repo vaportown/vapor-trail --pattern "trail-$target" --pattern SHA256SUMS
+gh release verify-asset v0.3.1 "trail-$target" --repo vaportown/vapor-trail
 chmod 755 "trail-$target"
 "./trail-$target" --version
 ```
