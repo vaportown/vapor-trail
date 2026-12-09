@@ -36,3 +36,6 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = "symbols"
+
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "0.1.52"

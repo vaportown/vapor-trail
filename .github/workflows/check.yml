@@ -113,10 +113,11 @@ jobs:
           python3 -I parity/harness.py "$RUNNER_TEMP/reference" "target/${{ matrix.target }}/release/trail"
           python3 -I parity/fuzz.py "$RUNNER_TEMP/reference" "target/${{ matrix.target }}/release/trail" --cases 80 --seed "$GITHUB_RUN_NUMBER"
       - name: Time a first sync, glibc and musl alternating on this runner (report only)
-        if: matrix.target == 'x86_64-unknown-linux-musl'
         run: |
-          cargo build --release --locked --target x86_64-unknown-linux-gnu
-          python3 -I tools/time-sync.py target/x86_64-unknown-linux-gnu/release/trail target/x86_64-unknown-linux-musl/release/trail
+          gnu="${{ matrix.target }}"
+          gnu="${gnu%-musl}-gnu"
+          cargo build --release --locked --target "$gnu"
+          python3 -I tools/time-sync.py "target/$gnu/release/trail" "target/${{ matrix.target }}/release/trail"
 
   macos:
     name: Test on macOS
