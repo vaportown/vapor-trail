@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Time a first `trail sync` over a generated set of Claude Code transcripts.
 
-CI runs this against the glibc and the musl release binaries, so the logs show how the two
-builds compare on the same work. It prints the binary size and the median of several runs,
-each into a new database. It is a measurement, not a limit: nothing fails on the time.
+Given several binaries, it runs them in turn (first, second, first, second, and so on) on
+one machine, so a slow moment on the runner hits each build alike. Each run indexes the
+same transcripts into a new database. It prints each binary's size and the median, lowest,
+and highest time. It is a measurement, not a limit: nothing fails on the time.
 
-Usage: python3 -I tools/time-sync.py BINARY [--sessions N] [--turns N] [--runs N]
+Usage: python3 -I tools/time-sync.py BINARY... [--sessions N] [--turns N] [--runs N]
 """
 
 from __future__ import annotations
@@ -47,13 +48,13 @@ def session(index: int, turns: int) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path)
+    parser.add_argument("binaries", type=Path, nargs="+")
     parser.add_argument("--sessions", type=int, default=200)
     parser.add_argument("--turns", type=int, default=40)
-    parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--runs", type=int, default=7, help="runs per binary")
     args = parser.parse_args()
-    binary = str(args.binary.resolve())
 
+    times: list[list[float]] = [[] for _ in args.binaries]
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         source = root / "claude" / "project"
@@ -62,20 +63,25 @@ def main() -> None:
             (source / f"session-{index}.jsonl").write_text(session(index, args.turns), encoding="utf-8")
         size = sum(path.stat().st_size for path in source.iterdir())
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(root / "home")}
-        times = []
         for run in range(args.runs):
-            db = root / f"run-{run}.sqlite3"
-            start = time.perf_counter()
-            done = subprocess.run([binary, "--db", str(db), "sync", "--claude", str(root / "claude")],
-                                  env=env, capture_output=True, check=True)
-            times.append(time.perf_counter() - start)
-            indexed = json.loads(done.stdout)["indexed"]
-            if indexed != args.sessions:
-                raise SystemExit(f"indexed {indexed} of {args.sessions} transcripts")
+            for number, binary in enumerate(args.binaries):
+                db = root / f"run-{run}-{number}.sqlite3"
+                start = time.perf_counter()
+                done = subprocess.run([str(binary.resolve()), "--db", str(db), "sync", "--claude", str(root / "claude")],
+                                      env=env, capture_output=True, check=True)
+                times[number].append(time.perf_counter() - start)
+                db.unlink()
+                indexed = json.loads(done.stdout)["indexed"]
+                if indexed != args.sessions:
+                    raise SystemExit(f"{binary}: indexed {indexed} of {args.sessions} transcripts")
 
-    print(f"binary: {args.binary} ({args.binary.stat().st_size} bytes)")
-    print(f"first sync of {args.sessions} transcripts ({size} bytes): "
-          f"median {statistics.median(times) * 1000:.0f} ms, runs {', '.join(f'{t * 1000:.0f}' for t in times)} ms")
+    print(f"first sync of {args.sessions} transcripts ({size} bytes), {args.runs} alternating runs per binary")
+    baseline = statistics.median(times[0])
+    for binary, runs in zip(args.binaries, times):
+        median = statistics.median(runs)
+        print(f"{binary} ({binary.stat().st_size} bytes): median {median * 1000:.0f} ms, "
+              f"lowest {min(runs) * 1000:.0f} ms, highest {max(runs) * 1000:.0f} ms, "
+              f"{median / baseline:.2f}x the first binary; runs {', '.join(f'{t * 1000:.0f}' for t in runs)} ms")
 
 
 if __name__ == "__main__":

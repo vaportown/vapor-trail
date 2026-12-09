@@ -48,8 +48,6 @@ jobs:
             echo "check-static-binary.sh accepted a dynamically linked binary" >&2
             exit 1
           fi
-      - name: Time a first sync with the glibc build
-        run: python3 -I tools/time-sync.py target/release/trail
       - name: Test the release guard for the parser revision
         run: python3 -I tools/parser-revision-guard.py --self-test
       - name: Reproduce the bundled reference rates
@@ -114,8 +112,11 @@ jobs:
           git archive "$REFERENCE_COMMIT" trail tests | tar -x -C "$RUNNER_TEMP/reference"
           python3 -I parity/harness.py "$RUNNER_TEMP/reference" "target/${{ matrix.target }}/release/trail"
           python3 -I parity/fuzz.py "$RUNNER_TEMP/reference" "target/${{ matrix.target }}/release/trail" --cases 80 --seed "$GITHUB_RUN_NUMBER"
-      - name: Time a first sync with the musl build
-        run: python3 -I tools/time-sync.py "target/${{ matrix.target }}/release/trail"
+      - name: Time a first sync, glibc and musl alternating on this runner (report only)
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          cargo build --release --locked --target x86_64-unknown-linux-gnu
+          python3 -I tools/time-sync.py target/x86_64-unknown-linux-gnu/release/trail target/x86_64-unknown-linux-musl/release/trail
 
   macos:
     name: Test on macOS
