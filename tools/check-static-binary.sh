@@ -1,0 +1,28 @@
+#!/bin/sh
+# Fail unless each file is a statically linked ELF executable.
+# A static binary has no program interpreter and needs no shared library, so it starts
+# on any Linux of its architecture, whatever C library the system has.
+# Usage: check-static-binary.sh BINARY...
+set -eu
+[ "$#" -gt 0 ] || { echo "usage: check-static-binary.sh BINARY..." >&2; exit 2; }
+for binary in "$@"; do
+  description=$(file -b "$binary")
+  echo "$binary: $description"
+  case $description in
+    ELF*", static-pie linked"* | ELF*", statically linked"*) ;;
+    *) echo "$binary: file does not report a statically linked ELF executable" >&2; exit 1 ;;
+  esac
+  interpreter=$(readelf --program-headers --wide "$binary" | grep -F 'INTERP' || true)
+  if [ -n "$interpreter" ]; then
+    echo "$interpreter" >&2
+    echo "$binary: requests a program interpreter" >&2
+    exit 1
+  fi
+  needed=$(readelf --dynamic --wide "$binary" | grep -F '(NEEDED)' || true)
+  if [ -n "$needed" ]; then
+    echo "$needed" >&2
+    echo "$binary: needs shared libraries" >&2
+    exit 1
+  fi
+  echo "$binary: no program interpreter and no needed shared libraries"
+done

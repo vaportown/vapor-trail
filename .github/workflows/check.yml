@@ -42,6 +42,14 @@ jobs:
           HOME="$RUNNER_TEMP/home" target/release/trail install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
           cmp target/release/trail "$RUNNER_TEMP/prefix/bin/trail"
           HOME="$RUNNER_TEMP/home" "$RUNNER_TEMP/prefix/bin/trail" install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
+      - name: Prove the static check rejects this glibc binary
+        run: |
+          if sh tools/check-static-binary.sh target/release/trail; then
+            echo "check-static-binary.sh accepted a dynamically linked binary" >&2
+            exit 1
+          fi
+      - name: Time a first sync with the glibc build
+        run: python3 -I tools/time-sync.py target/release/trail
       - name: Test the release guard for the parser revision
         run: python3 -I tools/parser-revision-guard.py --self-test
       - name: Reproduce the bundled reference rates
@@ -55,6 +63,59 @@ jobs:
           python3 -I parity/harness.py "$RUNNER_TEMP/reference" target/release/trail
       - name: Differential fuzzing against Trail 0.1
         run: python3 -I parity/fuzz.py "$RUNNER_TEMP/reference" target/release/trail --cases 80 --seed "$GITHUB_RUN_NUMBER"
+
+  musl:
+    name: Test the static musl build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the musl toolchain
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Test against the musl C library
+        run: cargo test --locked --target "${{ matrix.target }}"
+      - name: Build the release binary and check it is static
+        run: |
+          set -eu
+          cargo build --release --locked --target "${{ matrix.target }}"
+          binary="target/${{ matrix.target }}/release/trail"
+          sh tools/check-static-binary.sh "$binary"
+          "$binary" --version
+          "$binary" --db "$RUNNER_TEMP/trail.sqlite3" baseline > /dev/null
+          digest=$(sha256sum "$binary" | cut -d ' ' -f 1)
+          HOME="$RUNNER_TEMP/home" "$binary" install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
+          cmp "$binary" "$RUNNER_TEMP/prefix/bin/trail"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          python3 -I tools/build-wheel.py --binary "$binary" --target "${{ matrix.target }}" --version "$version" --out-dir "$RUNNER_TEMP/wheels"
+      - name: Run the binary on Ubuntu 22.04, Debian 12, and Alpine
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          sh tools/smoke-linux-containers.sh "target/${{ matrix.target }}/release/trail" "$version"
+      - name: Replay the Trail 0.1 test suite against the binary
+        run: |
+          mkdir -p "$RUNNER_TEMP/reference"
+          git archive "$REFERENCE_COMMIT" trail tests | tar -x -C "$RUNNER_TEMP/reference"
+          python3 -I parity/harness.py "$RUNNER_TEMP/reference" "target/${{ matrix.target }}/release/trail"
+          python3 -I parity/fuzz.py "$RUNNER_TEMP/reference" "target/${{ matrix.target }}/release/trail" --cases 80 --seed "$GITHUB_RUN_NUMBER"
+      - name: Time a first sync with the musl build
+        run: python3 -I tools/time-sync.py "target/${{ matrix.target }}/release/trail"
 
   macos:
     name: Test on macOS

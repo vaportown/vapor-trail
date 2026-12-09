@@ -20,6 +20,7 @@ TARGET_TO_WHEEL_TAG = {
     "aarch64-apple-darwin": "macosx_11_0_arm64",
     "x86_64-unknown-linux-gnu": "manylinux_2_17_x86_64.manylinux2014_x86_64",
     "aarch64-unknown-linux-musl": "musllinux_1_2_aarch64.manylinux_2_17_aarch64",
+    "x86_64-unknown-linux-musl": "musllinux_1_2_x86_64",
 }
 
 
