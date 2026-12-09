@@ -22,7 +22,7 @@ TARGET_TO_WHEEL_TAG = {
     # carry a musllinux tag and an old manylinux tag. On glibc 2.39 or later pip ranks the
     # manylinux_2_39 wheel first; on older glibc only the static wheel matches.
     "x86_64-unknown-linux-gnu": "manylinux_2_39_x86_64",
-    "aarch64-unknown-linux-musl": "musllinux_1_2_aarch64.manylinux_2_17_aarch64",
+    "aarch64-unknown-linux-musl": "musllinux_1_2_aarch64.manylinux_2_17_aarch64.manylinux2014_aarch64",
     "x86_64-unknown-linux-musl": "musllinux_1_2_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64",
 }
 

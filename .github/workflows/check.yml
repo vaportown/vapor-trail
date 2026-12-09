@@ -8,21 +8,22 @@ env:
   REFERENCE_COMMIT: 297550991169232bce21b1fbb0f237a54730397e
 jobs:
   # "Check Trail" is the check the main branch requires. It passes only when the glibc
-  # checks and both musl jobs passed, so a musl regression cannot merge.
+  # checks, both musl jobs, and the macOS tests passed, so none of them can break unnoticed.
   required:
     name: Check Trail
-    needs: [check, musl]
+    needs: [check, musl, macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require the glibc checks and both musl jobs
+      - name: Require the glibc checks, both musl jobs, and macOS
         env:
           CHECK: ${{ needs.check.result }}
           MUSL: ${{ needs.musl.result }}
+          MACOS: ${{ needs.macos.result }}
         run: |
-          echo "glibc checks: $CHECK; musl jobs: $MUSL"
-          test "$CHECK" = success && test "$MUSL" = success
+          echo "glibc checks: $CHECK; musl jobs: $MUSL; macOS: $MACOS"
+          test "$CHECK" = success && test "$MUSL" = success && test "$MACOS" = success
 
   check:
     name: Check Trail on glibc
@@ -156,11 +157,12 @@ jobs:
           cargo build --release --locked --target "$gnu"
           python3 -I tools/time-sync.py "target/$gnu/release/trail" "target/${{ matrix.target }}/release/trail"
       - name: Prove pip picks a wheel that starts on new glibc, old glibc, and Alpine
-        if: matrix.target == 'x86_64-unknown-linux-musl'
         run: |
           set -eu
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
-          python3 -I tools/build-wheel.py --binary target/x86_64-unknown-linux-gnu/release/trail --target x86_64-unknown-linux-gnu --version "$version" --out-dir "$RUNNER_TEMP/wheels"
+          if [ "${{ matrix.target }}" = x86_64-unknown-linux-musl ]; then
+            python3 -I tools/build-wheel.py --binary target/x86_64-unknown-linux-gnu/release/trail --target x86_64-unknown-linux-gnu --version "$version" --out-dir "$RUNNER_TEMP/wheels"
+          fi
           sh tools/check-wheel-resolution.sh "$RUNNER_TEMP/wheels" "$version"
 
   macos:
