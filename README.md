@@ -140,6 +140,24 @@ Codex transcripts also include native quota readings, which Trail preserves duri
 
 Within each active quota window, Trail fits quota drawdown against observed fuel. It reports measured intervals, unattributed bar movement, held-out error, remaining fuel range, active and wall-clock runway, and whether reset arrives first. Pass `trail forecast --account ACCOUNT --model MODEL --mix INPUT READ WRITE OUTPUT` to evaluate a four-class token mix. Confirming `'ChatGPT Pro 200'`, `'Claude Ultra'`, or `'Google AI Ultra 20x'` via `trail plan` adds dated ceiling comparisons (365.25-day year, linear weekly drawdown). Other confirmed tier names are recorded on the account without a published reference ceiling.
 
+## Read human prompts for local search
+
+A local search host can request selected human prompts from a session you authorized for indexing. Use `session_id` and the exchange IDs from `trail list` to build a request.
+
+```json
+{"session_id":"codex:0123456789abcdef01234567","exchange_ids":["e_0123456789abcdef01234567"]}
+```
+
+```sh
+trail history-documents < request.json
+```
+
+Trail locates the registered source in the standard roots. You can supply its path in the optional `source` field for custom locations. The command replays one source in memory and returns the requested human prompts on standard output. The search host must scrub text and apply its retention choices before writing search documents. Read the response locally through a pipe when prompts contain personal information.
+
+The reply identifies the session, harness, source kind, and project alias when available. Each document includes a stable exchange ID. `upsert` includes its UTC Unix start time and current human prompt. `suppress` removes this session's corresponding document when the prompt is excluded or its verified source confirms its absence. `unavailable` preserves the previous document when the source is missing, inaccessible, changed since indexing, or ambiguous.
+
+Recheck both previously indexed IDs and current ones to reconcile removals. Revoking a session's search access removes all its search documents at the host. Counts in every response report how many requested documents to update, suppress, or preserve. Each request accepts up to 64 exchange IDs, 128 MiB per source, and 64 KiB per returned prompt. Trail stores no turn or chapter summaries. Supply scrubbed derived summaries separately when available.
+
 ## Read a session by chapter
 
 `trail chapters` reads already summarized turns from standard input. Use it when your helper supplies both a short turn summary and the running chapter summary. It prints JSON and keeps the input in memory.

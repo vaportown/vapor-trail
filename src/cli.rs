@@ -144,6 +144,10 @@ pub fn command() -> Command {
                 .arg(flag("include-text").help("read private prompt and final locally, without saving new text"))
                 .arg(opt("source").help("native indexed transcript file, located automatically in standard roots otherwise")),
         )
+        .subcommand(sub(
+            "history-documents",
+            "Read selected local human prompts for search from a JSON request on stdin",
+        ))
         .subcommand(
             filters(sub("list", "Page through indexed exchanges"))
                 .arg(opt("limit").value_parser(parse_int).default_value("25"))
@@ -391,6 +395,7 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
             out,
         ),
         "list" => index::cmd_list(db, &filters(), *m.get_one::<i64>("limit").unwrap(), s(m, "after").as_deref(), out),
+        "history-documents" => crate::history::read(db, std::io::stdin().lock(), out),
         "export" => index::cmd_export(
             db,
             &ExportArgs {

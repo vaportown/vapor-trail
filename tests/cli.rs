@@ -216,6 +216,124 @@ fn approval_records_round_trip_through_the_command_line() {
     assert!(text(&out.stderr).starts_with("trail: "));
 }
 
+// spec[test trail.event.vapor-text]
+#[test]
+fn history_replays_only_requested_human_words_and_distinguishes_suppression_from_an_outage() {
+    use serde_json::{json, Value};
+    let home = Scratch::new();
+    let sessions = home.0.join(".codex/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let file = sessions.join("rollout-history.jsonl");
+    let source = |prompt: &str| {
+        let rows = [
+            ("session_meta", json!({"id":"sample-history"})),
+            ("turn_context", json!({"turn_id":"turn","model":"sample-model"})),
+            ("event_msg", json!({"type":"user_message","message":prompt})),
+            (
+                "response_item",
+                json!({"type":"message","role":"assistant","phase":"final_answer","content":"Assistant content fixture"}),
+            ),
+            (
+                "response_item",
+                json!({"type":"function_call_output","call_id":"tool","output":"Tool content fixture"}),
+            ),
+        ];
+        rows.iter()
+            .enumerate()
+            .map(|(i, (kind, payload))| {
+                json!({"timestamp":format!("2026-10-01T12:00:0{i}.000Z"),"type":kind,"payload":payload}).to_string() + "\n"
+            })
+            .collect::<String>()
+    };
+    let first = source("Compare the nightly forecasts.");
+    fs::write(&file, &first).unwrap();
+    let sync = || {
+        let out = trail(
+            &home.0,
+            &["--db", &home.db(), "sync", "--codex", file.to_str().unwrap(), "--project", "sample"],
+            b"",
+        );
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    };
+    sync();
+    let list = trail(&home.0, &["--db", &home.db(), "list"], b"");
+    let visible: Value = serde_json::from_slice(&list.stdout).unwrap();
+    let exchange = &visible["exchanges"][0];
+    let sid = exchange["session_id"].as_str().unwrap();
+    let id = exchange["id"].as_str().unwrap();
+    let absent = "e_000000000000000000000000";
+    let run = |request: Value| {
+        let out = trail(&home.0, &["--db", &home.db(), "history-documents"], request.to_string().as_bytes());
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let body = text(&out.stdout);
+        for blocked in ["Assistant content fixture", "Tool content fixture", ".jsonl", "example.test"] {
+            assert!(!body.contains(blocked));
+        }
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let request = json!({"session_id":sid,"exchange_ids":[id,absent]});
+    let docs = run(request.clone());
+    assert_eq!(docs["session_id"], sid);
+    assert_eq!(docs["harness"], "codex");
+    assert_eq!(docs["project"], "sample");
+    assert_eq!(docs["counts"], json!({"requested":2,"upsert":1,"suppress":1,"unavailable":0}));
+    assert_eq!(docs["documents"][0]["action"], "upsert");
+    assert_eq!(docs["documents"][0]["human_prompt"], "Compare the nightly forecasts.");
+    assert!(docs["documents"][0]["started"].as_f64().is_some());
+    assert_eq!(docs["documents"][1]["reason"], "absent_from_verified_source");
+    let db = rusqlite::Connection::open(home.db()).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM exchanges WHERE prompt IS NOT NULL OR final IS NOT NULL",
+            [],
+            |r| r.get::<_, usize>(0)
+        )
+        .unwrap(),
+        0
+    );
+    db.execute("INSERT INTO sources(src,harness,sid,active) VALUES('other','codex','other',1)", [])
+        .unwrap();
+    db.execute(
+        "INSERT INTO exchanges(src,id,started,ended,status) VALUES('other',?,1,1,'completed')",
+        [absent],
+    )
+    .unwrap();
+    assert_eq!(run(request.clone())["documents"][1]["reason"], "ambiguous_exchange");
+    db.execute("UPDATE sources SET active=0 WHERE src='other'", []).unwrap();
+    let wrong_path = run(json!({"session_id":sid,"source":sessions.join("wrong.jsonl"),"exchange_ids":[id]}));
+    assert_eq!(wrong_path["documents"][0]["action"], "unavailable");
+
+    let parked = home.0.join("temporarily-offline");
+    fs::rename(&file, &parked).unwrap();
+    assert_eq!(run(request.clone())["counts"]["unavailable"], 2);
+    std::os::unix::fs::symlink(&parked, &file).unwrap();
+    assert_eq!(run(request.clone())["counts"]["unavailable"], 2);
+    fs::remove_file(&file).unwrap();
+    fs::rename(&parked, &file).unwrap();
+
+    fs::write(&file, first.clone() + "{").unwrap();
+    assert_eq!(run(request.clone())["counts"]["unavailable"], 2);
+    fs::write(&file, first.replace("Assistant content fixture", "Subject: private example.test")).unwrap();
+    assert_eq!(run(request.clone())["documents"][0]["reason"], "privacy_filter");
+    // This change maintains the exchange's position and ID but makes the prompt private.
+    fs::write(&file, source("Subject: private fixture from example.test")).unwrap();
+    let blocked = run(request.clone());
+    assert_eq!(blocked["documents"][0]["reason"], "privacy_filter");
+    assert_eq!(blocked["documents"][1]["action"], "unavailable");
+    sync();
+    fs::rename(&file, &parked).unwrap();
+    let indexed = run(request.clone());
+    assert_eq!(indexed["documents"][0]["action"], "suppress");
+    assert_eq!(indexed["documents"][1]["action"], "unavailable");
+
+    let rejected = trail(
+        &home.0,
+        &["--db", &home.db(), "history-documents"],
+        json!({"session_id":sid,"exchange_ids":[id,id]}).to_string().as_bytes(),
+    );
+    assert!(!rejected.status.success() && rejected.stdout.is_empty());
+}
+
 #[test]
 fn show_finds_text_in_the_standard_roots() {
     let s = Scratch::new();
