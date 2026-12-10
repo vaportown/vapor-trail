@@ -52,6 +52,84 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
+// spec[test session.timeline.not-stored]
+#[test]
+fn chapters_read_revised_turns_without_an_index() {
+    use serde_json::{json, Value};
+    let home = Scratch::new();
+    let digest = |turn, revision, previous_revision, starts_chapter, text: &str| {
+        json!({"turn":turn, "revision":revision, "previous_revision":previous_revision,
+               "starts_chapter":starts_chapter, "turn_summary":text, "chapter_summary":format!("Chapter: {text}")})
+    };
+    let first = digest(1, 1, 0, true, "Found the missing attachment");
+    let second = digest(2, 1, 1, false, "Restored the file");
+    let third = digest(3, 1, 1, true, "Drafted the release announcement");
+    let run = |rows: Vec<Value>, args: &[&str]| {
+        let input = json!({"finished_turns":3,"digests":rows});
+        let out = trail(&home.0, args, input.to_string().as_bytes());
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let chapters = ["chapters"];
+    let ordered = run(vec![first.clone(), second.clone(), third.clone()], &chapters);
+    assert_eq!(ordered["chapters"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        ordered["chapters"][0],
+        json!({"first_turn":1,"last_turn":2,"summary":"Chapter: Restored the file"})
+    );
+    assert_eq!(ordered["latest_turn"]["turn"], 3);
+    assert!(ordered["pending_from"].is_null());
+    assert_eq!(
+        ordered,
+        run(vec![third.clone(), first.clone(), first.clone(), second.clone()], &chapters)
+    );
+    let expanded = run(vec![first.clone(), second.clone(), third.clone()], &["chapters", "--expand", "3"]);
+    assert!(expanded["latest_turn"].is_null());
+    assert_eq!(
+        expanded["chapters"][1]["turns"],
+        json!([{"turn":3,"summary":"Drafted the release announcement"}])
+    );
+
+    let revised = digest(1, 2, 0, true, "Located the missing attachment");
+    let stale = run(vec![third.clone(), first.clone(), revised.clone(), second.clone()], &chapters);
+    assert_eq!(stale["pending_from"], 2);
+    assert_eq!(stale["latest_turn"]["turn"], 1);
+    let repaired = run(vec![third, revised, digest(2, 2, 2, false, "Restored the file")], &chapters);
+    assert_eq!(repaired["pending_from"], 3);
+    assert_eq!(repaired["chapters"][0]["last_turn"], 2);
+    let gap = run(vec![first, digest(3, 1, 1, true, "Out of order")], &chapters);
+    assert_eq!(gap["pending_from"], 2);
+    assert_eq!(fs::read_dir(&home.0).unwrap().count(), 0);
+}
+
+#[test]
+fn invalid_chapter_input_cannot_emit_partial_text() {
+    use serde_json::json;
+    let home = Scratch::new();
+    let row = json!({"turn":1,"revision":1,"previous_revision":0,"starts_chapter":true,
+                     "turn_summary":"Private example","chapter_summary":"First"});
+    let mut other = row.clone();
+    other["turn_summary"] = json!("Different content");
+    for input in [
+        json!({"finished_turns":1,"digests":[&row,other]}),
+        json!({"finished_turns":0,"digests":[&row]}),
+        json!({"finished_turns":1,"digests":[{"Private example":true}]}),
+    ] {
+        let out = trail(&home.0, &["chapters"], input.to_string().as_bytes());
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        assert!(!text(&out.stderr).contains("Private example"));
+    }
+    let empty = br#"{"finished_turns":0,"digests":[]}"#;
+    let out = trail(&home.0, &["chapters", "--expand", "8"], empty);
+    assert_eq!(out.status.code(), Some(1));
+    let out = trail(&home.0, &["chapters"], empty);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        json!({"chapters":[],"latest_turn":null,"pending_from":null})
+    );
+}
+
 #[test]
 fn version_and_default_status() {
     let s = Scratch::new();

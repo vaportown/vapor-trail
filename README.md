@@ -121,6 +121,31 @@ Codex transcripts also include native quota readings, which Trail preserves duri
 
 Within each active quota window, Trail fits quota drawdown against observed fuel. It reports measured intervals, unattributed bar movement, held-out error, remaining fuel range, active and wall-clock runway, and whether reset arrives first. Pass `trail forecast --account ACCOUNT --model MODEL --mix INPUT READ WRITE OUTPUT` to evaluate a four-class token mix. Confirming `'ChatGPT Pro 200'`, `'Claude Ultra'`, or `'Google AI Ultra 20x'` via `trail plan` adds dated ceiling comparisons (365.25-day year, linear weekly drawdown). Other confirmed tier names are recorded on the account without a published reference ceiling.
 
+## Read a session by chapter
+
+`trail chapters` reads already summarized turns from standard input. Use it when your helper supplies both a short turn summary and the running chapter summary. It prints JSON and keeps the input in memory.
+
+```sh
+trail chapters < digests.json
+trail chapters --expand 1 < digests.json
+```
+
+The document describes one trail lane. Number its finished turns from 1 across harness changes. For example, two finished turns can advance the same objective.
+
+```json
+{
+  "finished_turns": 2,
+  "digests": [
+    {"turn":1,"revision":1,"previous_revision":0,"starts_chapter":true,"turn_summary":"Found the missing file.","chapter_summary":"Located the file that the release needs."},
+    {"turn":2,"revision":1,"previous_revision":1,"starts_chapter":false,"turn_summary":"Restored the file.","chapter_summary":"Found and restored the file that the release needs."}
+  ]
+}
+```
+
+The reader shows each chapter's latest summary and inclusive turn range. The latest turn appears separately unless you expanded its chapter. `--expand` takes the chapter's opening turn number.
+
+Increase a turn's revision whenever its result or its input changes. Each digest names the revision of the previous turn the helper used. Delivery order and repeated identical digests leave the result unchanged. `pending_from` identifies the first missing turn or stale result. Rebuild from that turn to show the rest. Each document may hold up to 4 MiB. Summary fields accept nonblank, single-line text up to 512 characters per turn and 2,048 per chapter.
+
 ## Approvals Vapor answered
 
 When a client stops to ask before it runs a command or edits a file, Vapor can approve the request for you through a judge model. Vapor appends each request and its outcome to Trail, so a session's record shows what Vapor approved, which model judged it, and why. `vapor` pipes a JSON array of its `approval_updated` records to `trail record-approvals`, and each approval and state is stored once. Read them back as `vapor.approval` trail events:

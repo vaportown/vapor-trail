@@ -239,6 +239,14 @@ pub fn command() -> Command {
             "licenses",
             "print the licenses for Vapor Trail and its bundled models.dev prices",
         ))
+        .subcommand(
+            sub("chapters", "Read one lane's finished turn summaries from JSON on stdin").arg(
+                opt("expand")
+                    .value_name("FIRST_TURN")
+                    .value_parser(clap::value_parser!(u32))
+                    .help("include the turn summaries in this chapter"),
+            ),
+        )
         .subcommand(sub("meter-batch", "record a JSON array of account observations from stdin"))
         .subcommand(
             sub("record-approvals", "record a JSON array of Vapor approval records from stdin")
@@ -538,6 +546,8 @@ where
     }
     let result = if name == "licenses" {
         write!(out, "{}\n{}", LICENSE, LICENSE_MODELS_DEV).map_err(Error::from)
+    } else if name == "chapters" {
+        crate::chapters::read(std::io::stdin().lock(), &mut out, sub.get_one::<u32>("expand").copied())
     } else if name == "parity-call" {
         let path = s(&matches, "db").unwrap_or_else(database_path);
         parity_call(&path, sub.get_one::<String>("function").unwrap(), &mut out)
