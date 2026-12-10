@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Install a verified release binary and optionally enable incremental indexing.
 
 use crate::error::{value, Result};

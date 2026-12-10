@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 XTE Industries LLC
+# SPDX-License-Identifier: MIT
+
 # Publish validated release assets from the working directory, then verify each digest.
 # Usage: publish-release.sh TAG ASSET...
 set -euo pipefail

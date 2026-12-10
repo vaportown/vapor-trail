@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 XTE Industries LLC
+# SPDX-License-Identifier: MIT
+
 """Package a precompiled `trail` Rust binary into a PEP 427 Python binary wheel (.whl).
 
 Zero external build dependencies: uses only Python's standard library (zipfile, hashlib, base64).

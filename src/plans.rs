@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Dated plan confirmations and published full-utilization reference scenarios.
 
 use crate::db;

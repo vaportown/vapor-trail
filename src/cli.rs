@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! The `trail` command line: the same verbs, flags, output, and exit codes as Trail 0.1.
 
 use crate::error::{value, Error, Result};

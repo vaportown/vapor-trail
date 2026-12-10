@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Immutable standard-service text-token reference prices. One fuel = USD 0.01.
 
 use crate::py;

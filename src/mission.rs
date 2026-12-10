@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Price complete, wrapper-identified session families after a Mission pass exits.
 
 use crate::db;

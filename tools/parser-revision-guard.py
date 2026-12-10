@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 XTE Industries LLC
+# SPDX-License-Identifier: MIT
+
 """Stop a release whose parser revision rose until someone names the Vapor release that reads it.
 
 Trail stores `PARSER_REVISION` (in `src/index.rs`) with every source it indexes, and an

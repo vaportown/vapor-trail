@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (c) 2026 XTE Industries LLC
+# SPDX-License-Identifier: MIT
+
 # Fail unless each file is a statically linked ELF executable.
 # A static binary has no program interpreter and needs no shared library, so it starts
 # on any Linux of its architecture, whatever C library the system has.

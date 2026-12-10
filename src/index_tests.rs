@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Cases from the Trail 0.1 suite that patched module constants, which the
 //! differential harness cannot replay in a separate process.
 

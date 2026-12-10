@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Extract reproducible text-model reference rates from a models.dev API snapshot.
 //!
 //! cargo run --example refresh_prices -- reference/models.dev-YYYY-MM-DD.json.gz --date YYYY-MM-DD --out data/rates.json

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 XTE Industries LLC
+# SPDX-License-Identifier: MIT
+
 """Differential check: run the Trail 0.1 Python test suite and replay each call in Rust.
 
 Every call that the reference tests make into Trail's public functions or its command

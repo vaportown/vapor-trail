@@ -1,3 +1,6 @@
+# Copyright (c) 2026 XTE Industries LLC
+# SPDX-License-Identifier: MIT
+
 """Seeded differential fuzzing of the Rust `trail` binary against the Trail 0.1 reference.
 
 Each case writes synthetic Codex, Claude, and Antigravity transcripts built from the

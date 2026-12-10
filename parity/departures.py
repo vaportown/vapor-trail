@@ -1,3 +1,6 @@
+# Copyright (c) 2026 XTE Industries LLC
+# SPDX-License-Identifier: MIT
+
 """Intended departures of the Rust binary from the Trail 0.1 reference.
 
 Each departure below fixes a metering defect that the port copied from 0.1. The parity

@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (c) 2026 XTE Industries LLC
+# SPDX-License-Identifier: MIT
+
 # Run a static Linux `trail` binary inside containers of an old glibc distribution and of Alpine.
 # Each image is pinned by the digest of its multi-architecture index, so the runner pulls the
 # image for its own architecture. Containers run without a network and with a read-only binary.

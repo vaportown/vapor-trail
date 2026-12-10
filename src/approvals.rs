@@ -1,3 +1,6 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
 //! Approval requests that Vapor writes into the trail: `trail record-approvals` and
 //! `trail approvals`.
 //!
