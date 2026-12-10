@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you cite Vapor Trail's four-bucket prompt-cache token metering, subagent fork deduplication, or subscription subsidy measurements, please use this metadata."
 title: "Vapor Trail: Local Four-Bucket Prompt-Cache Token Ledger and Quota Runway Forecaster for Coding Agents"
 type: software
-version: "0.5.0"
+version: "0.6.0"
 authors:
   - name: "Vapor"
     website: "https://vapor.town"

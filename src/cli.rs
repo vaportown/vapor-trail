@@ -145,6 +145,10 @@ pub fn command() -> Command {
                 .arg(opt("source").help("native indexed transcript file, located automatically in standard roots otherwise")),
         )
         .subcommand(sub(
+            "summary-input",
+            "Read one verified finished parent turn for a local summary producer",
+        ))
+        .subcommand(sub(
             "history-documents",
             "Read selected local human prompts for search from a JSON request on stdin",
         ))
@@ -227,6 +231,10 @@ pub fn command() -> Command {
         )
         .subcommand(sub("turn-fuel", "compare a turn with earlier measured turns").arg(Arg::new("exchange").required(true)))
         .subcommand(sub("baseline", "show dated public plan/model measurements"))
+        .subcommand(sub(
+            "helper-receipt",
+            "Price one model worker result from standard input without saving it",
+        ))
         .subcommand(sub("mission-receipt", "price the native sessions from one Mission pass"))
         .subcommand(
             sub("status", "show local activity, modeled fuel and measurement coverage")
@@ -395,6 +403,7 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
             out,
         ),
         "list" => index::cmd_list(db, &filters(), *m.get_one::<i64>("limit").unwrap(), s(m, "after").as_deref(), out),
+        "summary-input" => crate::chapters::input::read(db, std::io::stdin().lock(), out),
         "history-documents" => crate::history::read(db, std::io::stdin().lock(), out),
         "export" => index::cmd_export(
             db,
@@ -580,6 +589,8 @@ where
     }
     let result = if name == "licenses" {
         write!(out, "{}\n{}", LICENSE, LICENSE_MODELS_DEV).map_err(Error::from)
+    } else if name == "helper-receipt" {
+        crate::pricing::helper_receipt(std::io::stdin().lock(), &mut out)
     } else if name == "chapters" && sub.get_one::<String>("from-session").is_none() {
         crate::chapters::read(std::io::stdin().lock(), &mut out, sub.get_one::<u32>("expand").copied())
     } else if name == "parity-call" {

@@ -13,10 +13,12 @@ use std::io::{Read, Write};
 const MAX_SEGMENTS: usize = 8192;
 const UNAVAILABLE: &str = "Activity for that session is unavailable";
 
-struct Group {
-    id: String,
-    outcome: Option<&'static str>,
-    unfinished: bool,
+pub(super) struct Group {
+    pub(super) id: String,
+    pub(super) members: Vec<String>,
+    pub(super) blocked: bool,
+    pub(super) outcome: Option<&'static str>,
+    pub(super) unfinished: bool,
     calls: u64,
     tools: u64,
 }
@@ -25,7 +27,7 @@ fn count(n: u64, singular: &str, plural: &str) -> String {
     format!("{n} {}", if n == 1 { singular } else { plural })
 }
 
-fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {
+pub(super) fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {
     let mut source = db.prepare(
         "SELECT src,harness,kind='parent' AND skipped=0 AND size IS NOT NULL AND size=cursor
          FROM sources WHERE active=1 AND sid=? LIMIT 2",
@@ -39,7 +41,7 @@ fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {
     }
     let mut query = db.prepare(
         "SELECT e.id,CASE WHEN ?1='codex' THEN nullif(e.native_turn,'') END,e.status,
-         e.blocked!=0 OR EXISTS(SELECT 1 FROM exchanges x JOIN sources s ON s.src=x.src
+         e.blocked!=0,EXISTS(SELECT 1 FROM exchanges x JOIN sources s ON s.src=x.src
            WHERE x.id=e.id AND x.src!=e.src AND s.active=1),
          (SELECT count(*) FROM trail_usage u WHERE u.exchange_id=e.id),
          (SELECT count(*) FROM trail_tools t WHERE t.exchange_id=e.id)
@@ -54,7 +56,7 @@ fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {
             return value("This session exceeds the chapter reader's limit of 8192 exchange segments");
         }
         let id: String = row.get(0)?;
-        if row.get::<_, bool>(3)?
+        if row.get::<_, bool>(4)?
             || !id
                 .strip_prefix("e_")
                 .is_some_and(|hash| hash.len() == 24 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
@@ -63,13 +65,17 @@ fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {
         }
         let native: Option<String> = row.get(1)?;
         let key = (native.is_some(), native.unwrap_or_else(|| id.clone()));
-        let group = groups.entry(key).or_insert(Group {
-            id,
+        let group = groups.entry(key).or_insert_with(|| Group {
+            id: id.clone(),
+            members: Vec::new(),
+            blocked: false,
             outcome: None,
             unfinished: false,
             calls: 0,
             tools: 0,
         });
+        group.members.push(id);
+        group.blocked |= row.get::<_, bool>(3)?;
         let status: String = row.get(2)?;
         group.outcome = match status.as_str() {
             "completed" => Some("Completed"),
@@ -81,8 +87,8 @@ fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {
                 None
             }
         };
-        group.calls += row.get::<_, u64>(4)?;
-        group.tools += row.get::<_, u64>(5)?;
+        group.calls += row.get::<_, u64>(5)?;
+        group.tools += row.get::<_, u64>(6)?;
     }
     Ok(groups.into_values().collect())
 }
@@ -100,6 +106,9 @@ pub fn read(db: &Connection, session: &str, input: Option<impl Read>, expand: Op
     } else {
         groups(db, session)?
     };
+    if groups.iter().any(|g| g.blocked) {
+        return value(UNAVAILABLE);
+    }
     let finished = groups
         .iter()
         .take_while(|group| !group.unfinished && group.outcome.is_some())
