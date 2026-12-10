@@ -3,6 +3,8 @@
 
 //! Local SQLite index for native agent exchange and usage records.
 
+pub use crate::checked_write::TextCheck;
+use crate::checked_write::Writes;
 use crate::db::{self, bind, bind_opt, int, opt_text, text};
 use crate::error::{value, Error, Result};
 use crate::parser::{self, key, session_key, Decoder, Retained, State, MAIL_PATH};
@@ -529,6 +531,34 @@ fn state_number(state: &State, k: &str) -> Option<f64> {
 
 /// Atomically advance a source cursor through full newline-terminated records.
 pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions) -> Result<(&'static str, u64)> {
+    sync_source(db, harness, path, opts, None)
+}
+
+/// Check batches of storage-bound text before writing decoded records and their cursor.
+/// The caller supplies the local redaction service. A failed check leaves the
+/// previous source and cursor in place for a later retry. The first check replays
+/// that source, retaining only text previously requested or requested now.
+/// This library refuses unchecked ingestion for its checked cursors. Activating
+/// a whole index also requires every writer to use a compatible version.
+/// Older copies of the database or its journal can still contain earlier text.
+// spec[impl connection.redact.known-value]
+pub fn sync_file_checked(
+    db: &Connection,
+    harness: &str,
+    path: &Path,
+    opts: &SyncOptions,
+    check: &TextCheck<'_>,
+) -> Result<(&'static str, u64)> {
+    sync_source(db, harness, path, opts, Some(check))
+}
+
+fn sync_source(
+    db: &Connection,
+    harness: &str,
+    path: &Path,
+    opts: &SyncOptions,
+    check: Option<&TextCheck<'_>>,
+) -> Result<(&'static str, u64)> {
     let path = normalize(path);
     let src = key(&[harness, &path_str(&absolute(&path))]);
     let followed = fs::metadata(&path)?;
@@ -551,6 +581,7 @@ pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions
     let signature = (info.dev().to_string(), info.ino().to_string(), size as i64, mtime_ns.to_string());
     let keep_text = opts.keep_text;
     transaction(db, "BEGIN IMMEDIATE", || {
+        let writes = Writes::new(db, check);
         let previous = db::first(db, "SELECT * FROM sources WHERE src=?", [&src])?;
         let prev_s = |k: &str| previous.as_ref().and_then(|p| db::s(p, k)).map(str::to_owned);
         let prev_i = |k: &str| previous.as_ref().and_then(|p| db::i(p, k)).unwrap_or(0);
@@ -568,13 +599,21 @@ pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions
             Some(p) => serde_json::from_str(db::s(p, "state").unwrap_or("{}"))?,
             None => State::new(),
         };
+        let was_checked = match prior_state.get("checked_ingest") {
+            None => false,
+            Some(version) if version.as_u64() == Some(1) => true,
+            Some(_) => return value("Update Trail to read this checked source cursor"),
+        };
+        if was_checked && check.is_none() {
+            return value("This source requires a text check before Trail can sync it");
+        }
         let stored_revision = state_number(&prior_state, "parser_revision").unwrap_or(0.0);
         let (_, parser_revision) = limits();
         if stored_revision > parser_revision as f64 {
             return value("A newer Trail parser created this source cursor; update Trail before syncing");
         }
         let enrich = previous.is_some() && keep_text && !py::truthy_opt(prior_state.get("text_complete"));
-        let replay = opts.rebuild || stored_revision != parser_revision as f64 || enrich;
+        let replay = opts.rebuild || stored_revision != parser_revision as f64 || enrich || (check.is_some() && !was_checked);
         let same_signature = previous.as_ref().is_some_and(|p| {
             db::s(p, "dev") == Some(signature.0.as_str())
                 && db::s(p, "inode") == Some(signature.1.as_str())
@@ -586,10 +625,12 @@ pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions
         if same_signature && !replay {
             if account_arg.is_some() || project_arg.is_some() {
                 verify_static_binding(db, prev_s("sid").as_deref(), account_arg.as_deref())?;
-                db.execute(
+                writes.execute(
                     "UPDATE sources SET account=coalesce(account,?), project=coalesce(project,?) WHERE src=?",
-                    params![account_arg, project_arg, src],
+                    vec![opt_text(account_arg), opt_text(project_arg), text(&src)],
+                    None,
                 )?;
+                writes.flush()?;
             }
             return Ok(("unchanged", 0));
         }
@@ -633,7 +674,12 @@ pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions
                 }
             }
             db.execute("DELETE FROM sources WHERE src=?", [&src])?;
-            db.execute("INSERT INTO sources(src,harness) VALUES(?,?)", params![src, harness])?;
+            writes.execute(
+                "INSERT INTO sources(src,harness) VALUES(?,?)",
+                vec![text(&src), text(harness)],
+                None,
+            )?;
+            writes.flush()?;
             cursor = 0;
             skipped = 0;
             rows = 0;
@@ -655,6 +701,7 @@ pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions
         }
         let retained_nonempty = !retained.is_empty();
         let mut dec = Decoder::new(db, src.clone(), state, keep_text, retained);
+        dec.writes = writes;
         if harness == "antigravity" && !py::truthy_opt(dec.s.get("sid")) {
             let native = native_agy(&path);
             let public: String = native.chars().take(6).collect();
@@ -695,7 +742,11 @@ pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions
                 Err(_) => skipped += 1,
             }
         }
+        dec.writes.flush()?;
         let mut state = dec.s;
+        if check.is_some() {
+            state.insert("checked_ingest".into(), Value::from(1));
+        }
         state.insert("parser_revision".into(), Value::from(limits().1));
         let text_complete = keep_text || (resume && cursor == start_cursor && py::truthy_opt(prior_state.get("text_complete")));
         state.insert("text_complete".into(), Value::Bool(text_complete));
@@ -705,11 +756,11 @@ pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions
         let anchor = digest_at(&mut f, cursor.saturating_sub(ANCHOR), ANCHOR.min(cursor))?;
         let head = digest_at(&mut f, 0, ANCHOR.min(cursor))?;
         let keep_column = keep_text || retained_nonempty || (resume && prev_i("keep_text") != 0);
-        db.execute(
+        dec.writes.execute(
             "UPDATE sources SET sid=?,session_key=?,parent=?,kind=?,account=?,project=?,state=?,
                 cursor=?,dev=?,inode=?,size=?,mtime=?,anchor=?,head=?,keep_text=?,skipped=?,complete_rows=?
                 WHERE src=?",
-            params_from_iter([
+            vec![
                 bind_opt(state.get("sid")),
                 bind_opt(state.get("session_key")),
                 bind_opt(state.get("parent")),
@@ -728,8 +779,10 @@ pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions
                 int(skipped),
                 int(rows),
                 text(&src),
-            ]),
+            ],
+            None,
         )?;
+        dec.writes.flush()?;
         let sids: BTreeSet<String> = [old_sid, sid].into_iter().flatten().collect();
         for sid in sids {
             db.execute("UPDATE sources SET active=0 WHERE sid=? AND active!=0", [&sid])?;

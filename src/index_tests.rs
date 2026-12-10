@@ -198,3 +198,203 @@ fn on_demand_text_located_in_standard_roots() {
         .to_string();
     assert!(err.contains("selected source"), "{err}");
 }
+
+// spec[verify connection.redact.known-value]
+#[test]
+fn checked_source_keeps_its_watermark_and_retries_from_the_native_file() {
+    let dir = Scratch::new();
+    let db = open_db(&path_str(&dir.0.join("checked.sqlite3"))).unwrap();
+    let opts = SyncOptions {
+        keep_text: true,
+        ..Default::default()
+    };
+    let mut rows = native("local-fixture");
+    let path = dir.write("source.jsonl", &rows[..2], false);
+    sync_file_checked(&db, "codex", &path, &opts, &|texts| {
+        Ok(texts.iter().map(|s| s.to_string()).collect())
+    })
+    .unwrap();
+    let before = sources(&db);
+    rows[2]["payload"]["message"] = json!("Prepare fixture-orchid-912");
+    rows[3]["payload"]["content"] = json!("Prepare fixture-orchid-912");
+    rows[9]["payload"]["content"] = json!("Result fixture-orchid-912");
+    dir.write("source.jsonl", &rows[2..], true);
+    let batches = std::cell::RefCell::new(Vec::new());
+    let check = |input: &[&str]| -> Result<Vec<String>> {
+        batches.borrow_mut().extend(input.iter().map(|s| (*s).to_owned()));
+        Ok(input.iter().map(|s| s.replace("fixture-orchid-912", "[redacted]")).collect())
+    };
+    let interrupted = |input: &[&str]| -> Result<Vec<String>> {
+        if input.iter().any(|s| s.starts_with("Result ")) {
+            return value("Synthetic checker unavailable");
+        }
+        check(input)
+    };
+    assert!(sync_file_checked(&db, "codex", &path, &opts, &interrupted).is_err());
+    assert_eq!(sources(&db), before);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM exchanges", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    sync_file_checked(&db, "codex", &path, &opts, &check).unwrap();
+    let row = db::first(&db, "SELECT prompt, final, words, chars FROM exchanges", [])
+        .unwrap()
+        .unwrap();
+    assert_eq!(row["prompt"], "Prepare [redacted]");
+    assert_eq!(row["final"], "Result [redacted]");
+    assert_eq!(row["words"], 2);
+    assert_eq!(row["chars"], 26);
+    assert_eq!(sources(&db)["cursor"], fs::metadata(&path).unwrap().len());
+    let checked = batches.into_inner().join("\n");
+    for excluded in ["TOOL-ARG-SECRET", "TOOL-OUTPUT-SECRET", "intermediate"] {
+        assert!(!checked.contains(excluded));
+    }
+    for entry in fs::read_dir(&dir.0).unwrap().flatten().filter(|e| e.path() != path) {
+        assert!(!fs::read(entry.path()).unwrap().windows(18).any(|v| v == b"fixture-orchid-912"));
+    }
+}
+
+#[test]
+fn checked_metadata_rebuild_and_same_source_binding_fail_closed() {
+    let dir = Scratch::new();
+    let db = open_db(":memory:").unwrap();
+    let path = dir.write("fixture.jsonl", &native("fixture-thread"), false);
+    let pass = |texts: &[&str]| Ok(texts.iter().map(|s| s.to_string()).collect());
+    let check = |texts: &[&str]| Ok(texts.iter().map(|s| s.replace("fixture-identity-860", "[redacted]")).collect());
+    let seen = std::cell::RefCell::new(String::new());
+    let metadata = |texts: &[&str]| {
+        seen.borrow_mut().push_str(&texts.join("\n"));
+        pass(texts)
+    };
+    sync_file_checked(&db, "codex", &path, &SyncOptions::default(), &metadata).unwrap();
+    let before = sources(&db);
+    let rows = db::maps(&db, "SELECT * FROM exchanges", []).unwrap();
+    assert!(rows[0]["prompt"].is_null() && rows[0]["final"].is_null());
+    for excluded in ["Please test this feature", "Verified result.", "TOOL-ARG-SECRET", "intermediate"] {
+        assert!(!seen.borrow().contains(excluded));
+    }
+    let project = SyncOptions {
+        project: Some("fixture-identity-860".into()),
+        ..Default::default()
+    };
+    assert!(sync_file_checked(&db, "codex", &path, &project, &check).is_err());
+    assert_eq!(sources(&db), before);
+    let mut changed = native("fixture-thread");
+    changed[1]["payload"]["model"] = json!("fixture-identity-860");
+    let path = dir.write("fixture.jsonl", &changed, false);
+    let rebuild = SyncOptions {
+        rebuild: true,
+        ..Default::default()
+    };
+    assert!(sync_file_checked(&db, "codex", &path, &rebuild, &check).is_err());
+    assert!(sync_file_checked(&db, "codex", &path, &rebuild, &|_| Ok(Vec::new())).is_err());
+    assert_eq!(sources(&db), before);
+    assert_eq!(db::maps(&db, "SELECT * FROM exchanges", []).unwrap(), rows);
+}
+
+#[test]
+fn checked_source_bounds_batches_and_verifies_the_serialized_checkpoint() {
+    let dir = Scratch::new();
+    let db = open_db(":memory:").unwrap();
+    let mut rows = native("fixture-batch");
+    for counter in 10..60 {
+        rows.push(codex(
+            "event_msg",
+            json!({"type":"user_message", "message":format!("prompt {counter}")}),
+            counter,
+        ));
+    }
+    let path = dir.write("fixture.jsonl", &rows, false);
+    let opts = SyncOptions {
+        keep_text: true,
+        ..Default::default()
+    };
+    let sizes = std::cell::RefCell::new(Vec::new());
+    let verify = |texts: &[&str]| -> Result<Vec<String>> {
+        sizes.borrow_mut().push(texts.len());
+        assert!((1..=64).contains(&texts.len()));
+        assert!(serde_json::to_vec(&json!({"texts":texts}))?.len() <= 64 * 1024);
+        Ok(texts.iter().map(|s| s.to_string()).collect())
+    };
+    let altered_state = |texts: &[&str]| -> Result<Vec<String>> {
+        let mut out = verify(texts)?;
+        for s in &mut out {
+            if s.contains("\"parser_revision\"") {
+                *s = "[redacted]".into();
+            }
+        }
+        Ok(out)
+    };
+    assert!(sync_file_checked(&db, "codex", &path, &opts, &altered_state).is_err());
+    assert_eq!(db.query_row("SELECT count(*) FROM sources", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    sync_file_checked(&db, "codex", &path, &opts, &verify).unwrap();
+    assert!(sizes.into_inner().iter().any(|count| *count > 40));
+    let before = sources(&db);
+    // Escaping makes this field exceed the JSON route limit even though its UTF-8 fits.
+    let oversized = "\\".repeat(40_000);
+    dir.write(
+        "fixture.jsonl",
+        &[codex("event_msg", json!({"type":"user_message", "message":oversized}), 59)],
+        true,
+    );
+    let err = sync_file_checked(&db, "codex", &path, &opts, &|s| Ok(s.iter().map(|s| s.to_string()).collect())).unwrap_err();
+    assert!(err.to_string().contains("maximum size"));
+    assert_eq!(sources(&db), before);
+}
+
+#[test]
+fn checked_ingest_replays_older_cursors_and_preserves_text_choices() {
+    let pass = |texts: &[&str]| Ok(texts.iter().map(|s| s.to_string()).collect());
+    let redact = |texts: &[&str]| {
+        Ok(texts
+            .iter()
+            .map(|s| {
+                s.replace("Verified result.", "Checked answer")
+                    .replace("Please test this feature", "Checked prompt")
+            })
+            .collect())
+    };
+    let dir = Scratch::new();
+    for append in [false, true] {
+        let db = open_db(":memory:").unwrap();
+        let path = dir.write("prior.jsonl", &native("prior"), false);
+        let keep = SyncOptions {
+            keep_text: true,
+            ..Default::default()
+        };
+        sync_file(&db, "codex", &path, &keep).unwrap();
+        let before = sources(&db);
+        if append {
+            dir.write(
+                "prior.jsonl",
+                &[codex("event_msg", json!({"type":"user_message","message":"metadata only"}), 20)],
+                true,
+            );
+        }
+        assert!(sync_file_checked(&db, "codex", &path, &SyncOptions::default(), &|_| value("offline")).is_err());
+        assert_eq!(sources(&db), before);
+        assert_eq!(
+            sync_file_checked(&db, "codex", &path, &SyncOptions::default(), &redact).unwrap().0,
+            "indexed"
+        );
+        let kept = db::maps(&db, "SELECT prompt,final FROM exchanges ORDER BY started", []).unwrap();
+        assert_eq!(kept[0]["prompt"], "Checked prompt");
+        assert_eq!(kept[0]["final"], "Checked answer");
+        if append {
+            assert!(kept[1]["prompt"].is_null());
+        }
+        assert_eq!(
+            sync_file_checked(&db, "codex", &path, &SyncOptions::default(), &pass).unwrap().0,
+            "unchanged"
+        );
+        dir.write(
+            "prior.jsonl",
+            &[codex("event_msg", json!({"type":"user_message","message":"new person prompt"}), 30)],
+            true,
+        );
+        let checked = sources(&db);
+        assert!(sync_file(&db, "codex", &path, &keep).is_err());
+        assert_eq!(sources(&db), checked);
+    }
+}

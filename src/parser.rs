@@ -3,12 +3,13 @@
 
 //! Bounded native transcript decoding. Only approved scalar fields enter the index.
 
+use crate::checked_write::Writes;
 use crate::db::{bind, bind_opt, opt_text, real, text};
 use crate::error::{Error, Result};
 use crate::py::{self, str_of, truthy, truthy_opt};
 use regex::Regex;
 use rusqlite::types::Value as Sql;
-use rusqlite::{params_from_iter, Connection};
+use rusqlite::Connection;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -589,6 +590,7 @@ pub type Retained = HashMap<String, (bool, bool)>;
 
 pub struct Decoder<'a> {
     db: &'a Connection,
+    pub(crate) writes: Writes<'a>,
     source: String,
     pub s: State,
     capture_all: bool,
@@ -604,6 +606,7 @@ impl<'a> Decoder<'a> {
         let keep = keep_text || current.and_then(|e| retained_text.get(e)).is_some_and(|r| r.1);
         Decoder {
             db,
+            writes: Writes::new(db, None),
             source,
             s: state,
             capture_all: keep_text,
@@ -612,9 +615,8 @@ impl<'a> Decoder<'a> {
         }
     }
 
-    fn exec(&self, sql: &str, values: Vec<Sql>) -> Result<()> {
-        self.db.prepare_cached(sql)?.execute(params_from_iter(values))?;
-        Ok(())
+    fn exec(&self, sql: &'static str, values: Vec<Sql>) -> Result<()> {
+        self.writes.execute(sql, values, None)
     }
 
     fn settings(&self) -> Map<String, Value> {
@@ -703,11 +705,12 @@ impl<'a> Decoder<'a> {
             },
         ];
         values.extend(SETTING_KEYS.iter().map(|k| bind_opt(settings.get(*k))));
-        self.exec(
+        self.writes.execute(
             "INSERT OR IGNORE INTO exchanges
             (src,id,native_turn,started,ended,status,prompt,words,chars,blocked,model,effort,service_tier,speed)
             VALUES(?,?,?,?,?,'open',?,?,?,?,?,?,?,?)",
             values,
+            Some(5), // prompt
         )?;
         if blocked {
             self.block()?;
@@ -740,7 +743,7 @@ impl<'a> Decoder<'a> {
             self.block()?;
         }
         let keep = self.keep_text && !truthy_opt(self.s.get("mail"));
-        self.exec(
+        self.writes.execute(
             "UPDATE exchanges SET ended=max(ended,?),status=coalesce(?,status),
             final=CASE WHEN blocked=0 THEN coalesce(?,final) END WHERE src=? AND id=?",
             vec![
@@ -750,6 +753,7 @@ impl<'a> Decoder<'a> {
                 text(&self.source),
                 bind(&self.s["exchange"]),
             ],
+            Some(2), // final answer
         )
     }
 
@@ -851,7 +855,7 @@ impl<'a> Decoder<'a> {
             if MAIL.is_match(&label) || MAIL_PATH.is_match(&label) {
                 self.block()?;
             }
-            self.exec(
+            self.writes.execute(
                 "INSERT OR IGNORE INTO tools(src,exchange_id,tool_id,name,started,status)
                                VALUES(?,?,?,?,?,'open')",
                 vec![
@@ -861,6 +865,7 @@ impl<'a> Decoder<'a> {
                     text(name(tool_name)),
                     real(stamp),
                 ],
+                Some(3), // tool name
             )?;
         } else if let Some(status) = status.filter(|s| !s.is_empty()) {
             self.exec(
@@ -1105,6 +1110,7 @@ impl<'a> Decoder<'a> {
             let current_turn = self.s.get("turn").cloned().unwrap_or(Value::Null);
             if let Some(turn) = &turn {
                 if current_turn.as_str() != Some(turn.as_str()) {
+                    self.writes.flush()?;
                     let hit: Option<String> = self
                         .db
                         .prepare_cached(
