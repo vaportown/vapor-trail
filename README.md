@@ -86,6 +86,15 @@ trail export --format exchanges --output exchanges.jsonl
 
 One fuel equals one US cent (`$0.01`) of API-equivalent usage (`1,000,000 microfuel`). Trail prices fresh input, cache hits, cache writes, and output at standard text rates, applying reported long cache-write lifetimes where logged and short write rates when omitted. Individual requests above a long-context threshold use the long-context rate. A Codex usage record without a model takes the model its turn context named when the record carries that turn's ID. Otherwise the call is unpriced. If a cumulative transcript delta crosses a pricing boundary and per-call size is ambiguous, that call stays unpriced in coverage counts.
 
+Run `trail turn-fuel EXCHANGE_ID` to compare a finished turn with earlier turns in your local index.
+Use an exchange ID from `trail list`. The JSON includes the price basis, measured microfuel, comparison count, and percentile.
+A percentile of 80 means the turn cost more than roughly four fifths of the comparison group.
+Equal costs share the middle rank.
+
+Trail considers the preceding 256 visible parent exchanges and joins segments of the same native Codex turn.
+Only fully priced, finished turns ending before the selected turn began enter the comparison.
+Trail withholds the percentile below five examples and explains missing measurements, including worker usage it cannot attribute.
+
 Group exchanges (including subagent worker runs, retries, and abandoned attempts) into tasks to estimate how much similar work costs and compare monthly output against subscription fees:
 
 ```sh
@@ -198,6 +207,7 @@ Trail 0.3.0 departs from 0.1 on purpose in four places, each a metering defect t
 - **Codex usage without a model.** A per-response usage record that names no model takes the model of the current turn context when it carries that turn's ID. Any other record without a model is unpriced, and so is one for a turn whose contexts named different models.
 - **Worker handback.** A Claude Code worker that calls `SubagentHandback` or `StructuredOutput` completes its exchange. A later message from that worker, or an error result for that call, reopens it. A message with neither a message ID nor a request ID always counts as a later message.
 - **Prompts that Vapor writes.** Vapor's continuation prompt after a rotation or a harness switch, its handoff prompt with recent screen output, the sentence it types to retry an interrupted turn, and a Mission pass prompt each open an exchange, as any prompt does. The owner's instructions in a Mission pass prompt count as your words, and the rest of these prompts counts as none. Trail recognizes a prompt only in the whole shape Vapor writes, so your own prompt that begins with the same words counts in full.
+- **Price basis for settled Mission work.** A successful `trail mission-receipt` includes `basis`, the price table used to compute its `microfuel`.
 - **Reasons beside a null Mission receipt.** `trail mission-receipt` prints `{"microfuel": null, "reason": NAME}` when it cannot settle. The reason is the first check that fails, in this order: each source in manifest order (its path, including a Claude Code session's `subagents` folder, before Trail reads the file), the session family, the exchanges, the workers the sessions started, and the calls.
 
 Trail 0.2.1 and earlier have none of these departures. Trail 0.3.0 raised the parser revision from 4 to 5, so a database indexed at revision 4 re-reads its sources on the next `sync`. The schema version is 5.

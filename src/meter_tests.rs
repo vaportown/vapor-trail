@@ -258,7 +258,8 @@ fn claude_worker_handback_settles_the_worker() {
     }
     let result = receipt(&db, &parent, 0);
     assert!(result["microfuel"].as_i64().is_some_and(|n| n > 0), "{result}");
-    assert_eq!(result.as_object().unwrap().len(), 1, "a settled receipt has no reason: {result}");
+    assert!(result.get("reason").is_none(), "a settled receipt has no reason: {result}");
+    assert_eq!(result["basis"], crate::pricing::BASIS);
     let open: i64 = db
         .query_row(
             "SELECT count(*) FROM trail_exchanges WHERE kind='worker' AND status!='completed'",
@@ -486,6 +487,16 @@ fn finished() -> Vec<Value> {
         prompt(1, "Write the release notes"),
         claude("assistant", 2, reply("m1", "end_turn", done()), None),
     ]
+}
+
+#[test]
+fn successful_receipt_carries_its_price_basis() {
+    // spec[verify fuel.price.basis]
+    let (dir, db) = scratch();
+    let path = dir.write(&format!("{SESSION}.jsonl"), &finished(), false);
+    let result = receipt(&db, &path, 0);
+    assert!(result["microfuel"].as_i64().unwrap() > 0);
+    assert_eq!(result["basis"], crate::pricing::BASIS);
 }
 
 #[test]

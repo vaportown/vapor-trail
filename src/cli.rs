@@ -221,6 +221,7 @@ pub fn command() -> Command {
             .arg(opt("budget").value_parser(finite_number))
             .arg(flag("validate-fuel").help("check earlier fuel estimates against later tasks of this kind")),
         )
+        .subcommand(sub("turn-fuel", "compare a turn with earlier measured turns").arg(Arg::new("exchange").required(true)))
         .subcommand(sub("baseline", "show dated public plan/model measurements"))
         .subcommand(sub("mission-receipt", "price the native sessions from one Mission pass"))
         .subcommand(
@@ -485,6 +486,7 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
                 )?,
             )
         }
+        "turn-fuel" => print(out, &crate::turn_fuel::compare(db, m.get_one::<String>("exchange").unwrap())?),
         "baseline" => print(out, &crate::pricing::benchmarks()),
         "mission-receipt" => mission::command(db, out),
         "status" => status::display(db, s(m, "since").as_deref(), m.get_flag("json"), out),
