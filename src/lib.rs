@@ -25,5 +25,6 @@ pub mod plans;
 pub mod pricing;
 pub mod py;
 pub mod quota;
+pub mod redaction_client;
 pub mod status;
 pub mod tasks;
