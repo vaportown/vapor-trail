@@ -9,8 +9,8 @@ use std::cell::RefCell;
 
 pub type TextCheck<'a> = dyn Fn(&[&str]) -> Result<Vec<String>> + 'a;
 
-const MAX_TEXTS: usize = 64;
-const MAX_BODY: usize = 64 * 1024;
+pub(crate) const MAX_TEXTS: usize = 64;
+pub(crate) const MAX_BODY: usize = 64 * 1024;
 const EMPTY_BODY: usize = b"{\"texts\":[]}".len();
 
 fn check_texts(check: &TextCheck<'_>, texts: &[&str]) -> Result<Vec<String>> {

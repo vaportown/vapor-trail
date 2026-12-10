@@ -1512,7 +1512,7 @@ pub fn sum_values<'a>(values: impl IntoIterator<Item = &'a Value>) -> Num {
 
 #[cfg(test)]
 #[path = "index_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "meter_tests.rs"]
