@@ -144,6 +144,7 @@ pub fn command() -> Command {
                 .arg(flag("include-text").help("read private prompt and final locally, without saving new text"))
                 .arg(opt("source").help("native indexed transcript file, located automatically in standard roots otherwise")),
         )
+        .subcommand(sub("summary-verify", "Verify an ordered prefix of protected native turn revisions"))
         .subcommand(sub(
             "summary-input",
             "Read one verified finished parent turn for a local summary producer",
@@ -403,6 +404,7 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
             out,
         ),
         "list" => index::cmd_list(db, &filters(), *m.get_one::<i64>("limit").unwrap(), s(m, "after").as_deref(), out),
+        "summary-verify" => crate::chapters::input::verify(db, std::io::stdin().lock(), out),
         "summary-input" => crate::chapters::input::read(db, std::io::stdin().lock(), out),
         "history-documents" => crate::history::read(db, std::io::stdin().lock(), out),
         "export" => index::cmd_export(

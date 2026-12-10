@@ -174,6 +174,15 @@ A `ready` result identifies the ordinal, previous canonical exchange, member exc
 
 Set `metadata_only` to `true` to obtain the source revision without printing either text field. A request with `expected_revision` rechecks the current source without returning its text. Publish a derived result only on `verified`. On `suppress`, withdraw derived text that used this turn. On `unavailable`, defer the job and keep the input out of the model. Trail withholds open, failed, interrupted, ambiguous, partial, or oversized turns. Indexed chapters continue to show the native failure or interruption status. Each request accepts at most 32 segments and 32 KiB of combined text from a source of at most 128 MiB.
 
+Use `trail summary-verify` before displaying previously saved summaries. Supply a session and its ordered turn revisions on standard input. The first entry must identify the session’s first turn.
+
+```json
+{"session_id":"codex:0123456789abcdef01234567","revisions":[{"exchange_id":"e_0123456789abcdef01234567","expected_revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]}
+```
+
+Trail checks the entire sequence against one reading of the original file. A successful check returns `{"action":"verified","count":1}` for this example. A changed turn, grouped member, or unavailable file prevents verification. The response contains no transcript text.
+
+
 Price a worker's observed input, output, cache-read, and cache-write counts with `trail helper-receipt`. It reads one normalized JSON object from standard input. Supply the optional `cache_write_1h` count when known. The result has the same price basis as turn Fuel. A missing rate or an ambiguous long-context tier leaves the amount unknown. The command calculates a price without opening an index or charging a Mission.
 
 ```json

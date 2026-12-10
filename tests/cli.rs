@@ -626,10 +626,20 @@ fn summary_source_orders_a_native_turn_and_rechecks_its_revision() {
     assert_eq!(second_result["previous_exchange_id"], *first);
     assert_eq!(second_result["turn"], 2);
     let old = second_result["source_revision"].as_str().unwrap();
+    let refs = json!([{"exchange_id":first,"expected_revision":first_result["source_revision"]},
+        {"exchange_id":second,"expected_revision":old}]);
+    let prefix = |versions: &Value| read(&["summary-verify"], json!({"session_id":sid,"source":path,"revisions":versions}));
+    assert_eq!(prefix(&refs), json!({"action":"verified","count":2}));
+    let mut swapped = refs.clone();
+    swapped.as_array_mut().unwrap().reverse();
+    assert_eq!(prefix(&swapped)["action"], "unavailable");
     fs::write(&path, build("Another result.")).unwrap();
+    assert_eq!(prefix(&refs)["action"], "unavailable");
     assert_eq!(input(second, Some(old))["action"], "unavailable");
     sync();
     assert_eq!(input(second, Some(old))["reason"], "revision_changed");
+    assert_eq!(prefix(&refs), json!({"action":"unavailable","reason":"revision_changed"}));
+    assert_eq!(prefix(&json!([refs[0]])), json!({"action":"verified","count":1}));
     assert_eq!(input(first, first_result["source_revision"].as_str())["action"], "verified");
     for event in [
         json!({"type":"turn_aborted","last_agent_message":"Interrupted after partial work."}),
