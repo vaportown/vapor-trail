@@ -99,6 +99,16 @@ trail fuel --account PAYER_ALIAS --month 2026-12 --fee 200
 
 `trail estimate` reports sample size, observed fuel, token-class and elapsed-time percentiles, priced fuel per accepted task, and incomplete task counts. `trail fuel --month YYYY-MM --fee USD` divides priced API-equivalent output by the subscription fee you paid.
 
+Run `trail estimate --kind docs --validate-fuel` to see how earlier costs predicted later work of the same kind.
+Trail pools model choices and includes failed and abandoned attempts.
+Each example needs priced usage and terminal times for every linked exchange.
+
+Trail reserves the latest third of examples by start time and learns two budgets from earlier work.
+Examples still running at the cutoff stay out of training. Examples starting together stay together.
+With five training examples and three later examples, the report shows the median budget’s mean absolute error in fuel.
+It also counts how often the earlier 90th-percentile budget covered later work.
+Smaller samples return counts and null metrics. The comparison uses the kinds and receipts currently in your index.
+
 To generate a ready-to-paste GitHub profile `README.md` SVG scorecard showing your 30-day API-equivalent spend, subscription subsidy multiple, and prompt-cache hit rate (with zero prompt bytes uploaded):
 
 ```sh

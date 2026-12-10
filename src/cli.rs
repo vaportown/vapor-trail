@@ -218,7 +218,8 @@ pub fn command() -> Command {
                 "estimate task tokens, fuel, elapsed time, and acceptance from recorded outcomes",
             )
             .arg(opt("kind").required(true))
-            .arg(opt("budget").value_parser(finite_number)),
+            .arg(opt("budget").value_parser(finite_number))
+            .arg(flag("validate-fuel").help("check earlier fuel estimates against later tasks of this kind")),
         )
         .subcommand(sub("baseline", "show dated public plan/model measurements"))
         .subcommand(sub("mission-receipt", "price the native sessions from one Mission pass"))
@@ -468,7 +469,12 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
             db.execute_batch("BEGIN")?;
             print(
                 out,
-                &tasks::task_estimate(db, m.get_one::<String>("kind").unwrap(), m.get_one::<f64>("budget").copied())?,
+                &tasks::estimate_with_validation(
+                    db,
+                    m.get_one::<String>("kind").unwrap(),
+                    m.get_one::<f64>("budget").copied(),
+                    m.get_flag("validate-fuel"),
+                )?,
             )
         }
         "baseline" => print(out, &crate::pricing::benchmarks()),
