@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 use crate::py::{self, str_of, truthy, truthy_opt};
 use regex::Regex;
 use rusqlite::types::Value as Sql;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -595,6 +595,7 @@ pub struct Decoder<'a> {
     pub s: State,
     capture_all: bool,
     retained_text: Retained,
+    retained_source: Option<String>,
     keep_text: bool,
 }
 
@@ -611,8 +612,31 @@ impl<'a> Decoder<'a> {
             s: state,
             capture_all: keep_text,
             retained_text,
+            retained_source: None,
             keep_text: keep,
         }
+    }
+
+    // A checked rebuild leaves the old source visible until publication. Look up
+    // only the exchange being replayed, including a final answer across a chunk.
+    pub(crate) fn retain_from(&mut self, source: &str) -> Result<()> {
+        self.retained_source = Some(source.to_owned());
+        if let Some(id) = self.s.get("exchange").and_then(Value::as_str) {
+            self.keep_text = self.capture_all || self.retention(id)?.1;
+        }
+        Ok(())
+    }
+
+    fn retention(&self, id: &str) -> Result<(bool, bool)> {
+        if let Some(source) = &self.retained_source {
+            let flags = self
+                .db
+                .prepare_cached("SELECT prompt IS NOT NULL,final IS NOT NULL FROM exchanges WHERE src=? AND id=? AND blocked=0")?
+                .query_row([source.as_str(), id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            return Ok(flags.unwrap_or_default());
+        }
+        Ok(self.retained_text.get(id).copied().unwrap_or_default())
     }
 
     fn exec(&self, sql: &'static str, values: Vec<Sql>) -> Result<()> {
@@ -659,7 +683,7 @@ impl<'a> Decoder<'a> {
             return Ok(());
         }
         let eid = format!("e_{}", key(&[&self.sid()?, identity]));
-        let (retained_prompt, retained_final) = self.retained_text.get(&eid).copied().unwrap_or((false, false));
+        let (retained_prompt, retained_final) = self.retention(&eid)?;
         self.keep_text = self.capture_all || retained_final;
         let keep_prompt = self.capture_all || retained_prompt;
         let turn = self.s.get("turn");
