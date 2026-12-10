@@ -6,7 +6,7 @@
 Each departure below fixes a metering defect that the port copied from 0.1. The parity
 tools install the decoder departures into the Python reference before replaying its
 tests or fuzzing, so every other call still compares byte for byte. The Mission receipt
-departure adds a `reason`; `expected_receipt` computes the reason the binary must print
+departures add a `reason` or price basis; `expected_receipt` computes the required fields
 with a port of the reference `mission.receipt`, so a wrong reason fails as a mismatch.
 
 `verify` proves each entry with its own fixture: the binary must differ from the plain
@@ -365,7 +365,8 @@ def receipt(modules, db, manifest):
         return unsettled("unmetered_exchange")
     if not 0 < total <= (1 << 63) - 1:
         return unsettled("fuel_out_of_range")
-    return {"microfuel": total}
+    from trail.pricing import BASIS
+    return {"microfuel": total, "basis": BASIS}
 
 
 def expected_receipt(modules, db_path, stdin):
@@ -394,10 +395,13 @@ def normalize_receipt(rust_text, expected):
     if expected is None or rust_text.rstrip("\n") != expected:
         return rust_text
     value = json.loads(expected)
-    if value.get("reason") not in REASONS:
+    if value.get("reason") in REASONS:
+        applied["receipt-reason"] += 1
+    elif "basis" in value and isinstance(value.get("microfuel"), int):
+        applied["receipt-basis"] += 1
+    else:
         return rust_text
-    applied["receipt-reason"] += 1
-    return json.dumps({"microfuel": None}) + ("\n" if rust_text.endswith("\n") else "")
+    return json.dumps({"microfuel": value["microfuel"]}) + ("\n" if rust_text.endswith("\n") else "")
 
 
 def _moment(i):
@@ -463,6 +467,12 @@ DEPARTURES = [
           _codex("event_msg", {"type": "user_message", "message":
                                f"{ROTATION_OPEN}/w/app{ROTATION_REASONS[0]}{ROTATION_BUNDLE}/w/h.json"
                                f"{ROTATION_READ}{ROTATION_ENDINGS[0]}"}, 1)])]),
+    ("receipt-basis",
+     "A settled Mission receipt names the price basis used to compute its microfuel.",
+     None,
+     [("claude", "s-fixture.jsonl", [
+         _claude("user", 1, {"role": "user", "content": "Write the release notes"}),
+         _claude("assistant", 2, _reply("m1", "end_turn", DONE))])]),
     ("receipt-reason",
      "A null Mission receipt names the first failing check in a new `reason` field; Vapor reads only "
      "`microfuel`.",

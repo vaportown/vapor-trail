@@ -28,3 +28,4 @@ pub mod quota;
 pub mod redaction_client;
 pub mod status;
 pub mod tasks;
+pub mod turn_fuel;

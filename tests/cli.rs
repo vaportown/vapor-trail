@@ -91,6 +91,9 @@ fn usage_errors_exit_2_and_failures_exit_1() {
         .code(),
         Some(2)
     );
+    let absent = trail(&s.0, &["--db", &s.db(), "turn-fuel", "absent"], b"");
+    assert_eq!(absent.status.code(), Some(1));
+    assert_eq!(text(&absent.stderr), "trail: unknown exchange\n");
     let out = trail(&s.0, &["--db", &s.db(), "fuel", "--month", "2026-13"], b"");
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(text(&out.stderr), "trail: unconverted data remains: 3\n");

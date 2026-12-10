@@ -7,7 +7,7 @@ use crate::db;
 use crate::error::{value, Error, Result};
 use crate::index::{self, SyncOptions};
 use crate::parser::{key, session_key};
-use crate::pricing::price_call;
+use crate::pricing::{price_call, BASIS};
 use crate::py::{self, object};
 use regex::Regex;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -461,7 +461,8 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
     if !(0 < total && total <= i128::from(MAX_I63)) {
         return Ok(unsettled(Unsettled::FuelOutOfRange));
     }
-    Ok(object([("microfuel", Value::from(total as i64))]))
+    // spec[impl fuel.price.basis]
+    Ok(object([("microfuel", Value::from(total as i64)), ("basis", Value::from(BASIS))]))
 }
 
 pub fn command(db: &Connection, out: &mut dyn Write) -> Result<()> {
