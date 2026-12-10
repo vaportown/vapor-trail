@@ -90,6 +90,28 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
         return Ok(unavailable("index_changed"));
     }
 
+    render_turn(
+        &replay,
+        &source,
+        sid,
+        &groups,
+        ordinal,
+        request.expected_revision.as_deref(),
+        request.metadata_only,
+    )
+}
+
+fn render_turn(
+    replay: &Connection,
+    source: &history::Source,
+    sid: &str,
+    groups: &[indexed::Group],
+    ordinal: usize,
+    expected: Option<&str>,
+    metadata_only: bool,
+) -> Result<Value> {
+    let group = &groups[ordinal];
+    let id = &group.id;
     let mut select = replay.prepare(
         "SELECT started,coalesce(length(cast(prompt AS BLOB)),0)+coalesce(length(cast(final AS BLOB)),0),
          prompt,final FROM exchanges WHERE src=? AND id=?",
@@ -133,7 +155,7 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
         &segments,
     ))?;
     let revision = format!("{:x}", Sha256::digest(bytes));
-    if let Some(expected) = request.expected_revision {
+    if let Some(expected) = expected {
         return Ok(if expected == revision {
             json!({"action":"verified","revision":revision})
         } else {
@@ -141,8 +163,8 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
         });
     }
     let mut report = json!({"action":"ready","session_id":sid,"exchange_id":id,"source_revision":revision,
-        "turn":ordinal+1,"member_exchange_ids":group.members,"previous_exchange_id":previous,"started_at_secs":first,"status":live.outcome});
-    if !request.metadata_only {
+        "turn":ordinal+1,"member_exchange_ids":group.members,"previous_exchange_id":previous,"started_at_secs":first,"status":group.outcome});
+    if !metadata_only {
         report["segments"] = serde_json::to_value(segments)?;
     }
     Ok(report)
@@ -165,6 +187,106 @@ pub fn read(db: &Connection, input: impl Read, mut out: impl Write) -> Result<()
         project(db, request)?
     };
     serde_json::to_writer(&mut out, &report)?;
+    writeln!(out)?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Prefix {
+    session_id: String,
+    source: Option<PathBuf>,
+    revisions: Vec<Revision>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Revision {
+    exchange_id: String,
+    expected_revision: String,
+}
+
+fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {
+    let sid = &prefix.session_id;
+    let (harness, native) = sid.split_once(':').unwrap_or_default();
+    if !matches!(harness, "claude" | "codex" | "antigravity")
+        || !history::is_hash(native)
+        || prefix.revisions.is_empty()
+        || prefix.revisions.len() > 8192
+        || prefix.revisions.iter().any(|r| {
+            !r.exchange_id.strip_prefix("e_").is_some_and(history::is_hash)
+                || r.expected_revision.len() != 64
+                || !r
+                    .expected_revision
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    {
+        return value("Invalid summary source prefix");
+    }
+    let Some(source) = history::source(db, sid)?.filter(|s| s.harness == harness) else {
+        return Ok(unavailable("session_unavailable"));
+    };
+    let groups = match indexed::groups(db, sid) {
+        Ok(groups) => groups,
+        Err(Error::Value(_)) => return Ok(unavailable("ambiguous_or_incomplete_source")),
+        Err(e) => return Err(e),
+    };
+    let Some(selected) = groups.get(..prefix.revisions.len()) else {
+        return Ok(unavailable("index_changed"));
+    };
+    let mut ids = Vec::new();
+    for (group, expected) in selected.iter().zip(&prefix.revisions) {
+        if group.id != expected.exchange_id
+            || group.blocked
+            || group.unfinished
+            || group.outcome != Some("Completed")
+            || group.members.len() > MAX_SEGMENTS
+        {
+            return Ok(unavailable("source_changed_or_withheld"));
+        }
+        ids.extend(group.members.iter().cloned());
+    }
+    // File descriptor identity and native membership must agree for the entire
+    // prefix in one replay. An exchange ID can survive an in-place text rewrite.
+    let Some((replay, true)) = history::reread(&source, sid, prefix.source, &ids, index::TextRead::Turn) else {
+        return Ok(unavailable("source_unavailable"));
+    };
+    let live = indexed::groups(&replay, sid)?;
+    for (n, (group, expected)) in selected.iter().zip(&prefix.revisions).enumerate() {
+        let Some(now) = live.get(n) else {
+            return Ok(unavailable("index_changed"));
+        };
+        if now.id != group.id || now.members != group.members || now.outcome != group.outcome || now.blocked || now.unfinished {
+            return Ok(unavailable("source_changed_or_withheld"));
+        }
+        let row = render_turn(&replay, &source, sid, &groups, n, Some(&expected.expected_revision), true)?;
+        if row["action"] != "verified" {
+            return Ok(row);
+        }
+    }
+    Ok(json!({"action":"verified","count":selected.len()}))
+}
+
+/// Verify every published turn revision in a chapter prefix in one protected
+/// native transcript replay and return only the verdict and length.
+// spec[impl session.timeline.not-stored]
+pub fn verify(db: &Connection, input: impl Read, mut out: impl Write) -> Result<()> {
+    const MAX: u64 = 2 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    input.take(MAX + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX {
+        return value("Summary revision prefix exceeds 2 MiB");
+    }
+    let request = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid summary revision request".into()))?;
+    let answer = if db.is_autocommit() {
+        let tx = db.unchecked_transaction()?;
+        let answer = verify_prefix(&tx, request)?;
+        tx.commit()?;
+        answer
+    } else {
+        verify_prefix(db, request)?
+    };
+    serde_json::to_writer(&mut out, &answer)?;
     writeln!(out)?;
     Ok(())
 }
