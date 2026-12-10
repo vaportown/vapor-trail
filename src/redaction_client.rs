@@ -10,8 +10,9 @@ use crate::checked_write::{MAX_BODY, MAX_TEXTS};
 use crate::error::{value, Error, Result};
 use serde::Deserialize;
 use socket2::{Domain, SockAddr, Socket, Type};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::SocketAddr;
+use std::os::fd::AsRawFd;
 use std::path::{Component, Path};
 use std::time::{Duration, Instant};
 
@@ -79,12 +80,15 @@ impl LocalRedactor {
         let until = Instant::now() + DEADLINE;
         let mut socket = Socket::new(self.domain, Type::STREAM, None).map_err(|_| unavailable())?;
         socket.connect_timeout(&self.addr, remaining(until)?).map_err(|_| unavailable())?;
+        // A Unix peer can close after writing its response. On macOS, changing
+        // SO_RCVTIMEO on the disconnected socket can fail even with unread bytes.
+        // Nonblocking reads drain those bytes. Poll only when a read/write would block.
+        socket.set_nonblocking(true).map_err(|_| unavailable())?;
         let head = format!("POST /v2/redact HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {bearer}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", self.host, body.len());
         for data in [head.as_bytes(), &body] {
             let mut rest = data;
             while !rest.is_empty() {
-                socket.set_write_timeout(Some(remaining(until)?)).map_err(|_| unavailable())?;
-                let n = socket.write(rest).map_err(|_| unavailable())?;
+                let n = io_before(&mut socket, until, libc::POLLOUT, |s| s.write(rest))?;
                 if n == 0 {
                     return Err(unavailable());
                 }
@@ -95,8 +99,7 @@ impl LocalRedactor {
         let mut chunk = [0; 4096];
         let mut body_at = None;
         loop {
-            socket.set_read_timeout(Some(remaining(until)?)).map_err(|_| unavailable())?;
-            let n = socket.read(&mut chunk).map_err(|_| unavailable())?;
+            let n = io_before(&mut socket, until, libc::POLLIN, |s| s.read(&mut chunk))?;
             if n == 0 {
                 return Err(unavailable());
             }
@@ -141,6 +144,34 @@ fn remaining(until: Instant) -> Result<Duration> {
         .checked_duration_since(Instant::now())
         .filter(|d| !d.is_zero())
         .ok_or_else(unavailable)
+}
+
+fn io_before(
+    socket: &mut Socket,
+    until: Instant,
+    events: libc::c_short,
+    mut io: impl FnMut(&mut Socket) -> io::Result<usize>,
+) -> Result<usize> {
+    loop {
+        remaining(until)?;
+        match io(socket) {
+            Ok(n) => return Ok(n),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(_) => return Err(unavailable()),
+        }
+        let mut fd = libc::pollfd {
+            fd: socket.as_raw_fd(),
+            events,
+            revents: 0,
+        };
+        let millis = remaining(until)?.as_millis().max(1) as libc::c_int;
+        // SAFETY: fd is one initialized pollfd, and socket owns its descriptor throughout this call.
+        let ready = unsafe { libc::poll(&mut fd, 1, millis) };
+        if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return Err(unavailable());
+        }
+    }
 }
 
 fn response_length(bytes: &[u8]) -> Result<usize> {
@@ -259,6 +290,24 @@ mod tests {
             ["checked socket output"]
         );
         peer.join().unwrap();
+    }
+
+    #[test]
+    fn queued_response_bytes_remain_readable_after_a_unix_peer_closes() {
+        let (client, mut peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let fd: std::os::fd::OwnedFd = client.into();
+        let mut client = Socket::from(fd);
+        client.set_nonblocking(true).unwrap();
+        peer.write_all(b"two chunks").unwrap();
+        drop(peer);
+        let mut buf = [0; 5];
+        let until = Instant::now() + DEADLINE;
+        assert_eq!(io_before(&mut client, until, libc::POLLIN, |s| s.read(&mut buf)).unwrap(), 5);
+        assert_eq!(&buf, b"two c");
+        assert_eq!(io_before(&mut client, until, libc::POLLIN, |s| s.read(&mut buf)).unwrap(), 5);
+        assert_eq!(&buf, b"hunks");
+        assert_eq!(io_before(&mut client, until, libc::POLLIN, |s| s.read(&mut buf)).unwrap(), 0);
+        assert!(io_before(&mut client, Instant::now(), libc::POLLIN, |_| panic!("attempt beyond deadline")).is_err());
     }
 
     #[test]
