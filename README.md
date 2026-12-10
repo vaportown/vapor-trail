@@ -202,7 +202,7 @@ Version 0.2 replaced the Python 0.1 package with this port while keeping its com
 - **Reference suite replay.** `parity/harness.py` runs the Python test suite and repeats every call it makes in the Rust binary against a snapshot of the same database. It compares the JSON byte for byte, the exit status, and every table row with its SQLite storage class, and reports any change in error text.
 - **Differential fuzzing.** `parity/fuzz.py` writes seeded Claude Code, Codex, and Antigravity transcripts with mutated fields, garbage lines, and partial appends. Both implementations index them step by step, then answer the same meter, forecast, task, and export commands.
 
-Trail 0.3.0 departs from 0.1 on purpose in four places, each a metering defect that the port had copied. `parity/departures.py` lists each departure with its reason and a fixture, and both checks prove every fixture before they compare anything else:
+The compatibility suite checks these differences against the original Python implementation. Both checks first replay a fixture for each expected difference in `parity/departures.py`.
 
 - **Codex usage without a model.** A per-response usage record that names no model takes the model of the current turn context when it carries that turn's ID. Any other record without a model is unpriced, and so is one for a turn whose contexts named different models.
 - **Worker handback.** A Claude Code worker that calls `SubagentHandback` or `StructuredOutput` completes its exchange. A later message from that worker, or an error result for that call, reopens it. A message with neither a message ID nor a request ID always counts as a later message.
