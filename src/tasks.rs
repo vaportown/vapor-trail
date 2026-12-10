@@ -268,6 +268,10 @@ fn percentiles(values: &[f64]) -> Value {
 }
 
 pub fn task_estimate(db: &Connection, kind: &str, limit: Option<f64>) -> Result<Value> {
+    estimate_with_validation(db, kind, limit, false)
+}
+
+pub(crate) fn estimate_with_validation(db: &Connection, kind: &str, limit: Option<f64>, validate: bool) -> Result<Value> {
     // Joining the full ledger views through a LEFT JOIN makes SQLite materialize the
     // entire private corpus, even for a kind with no tasks. Scope both reads by ID.
     let mut tasks: IndexMap<String, TaskSample> = IndexMap::new();
@@ -401,7 +405,7 @@ pub fn task_estimate(db: &Connection, kind: &str, limit: Option<f64>) -> Result<
         ]));
     }
     let accepted_outcomes = tasks.values().filter(|t| t.outcome == "accepted").count();
-    Ok(object([
+    let mut result = object([
         ("kind", Value::String(kind.into())),
         ("basis", Value::String(BASIS.into())),
         ("cohorts", Value::Array(cohorts)),
@@ -409,5 +413,143 @@ pub fn task_estimate(db: &Connection, kind: &str, limit: Option<f64>) -> Result<
         ("accepted_outcomes", Value::from(accepted_outcomes)),
         ("tasks_missing_usage", Value::from(missing_usage)),
         ("incomplete_tasks", Value::from(missing_usage + unpriced_tasks)),
-    ]))
+    ]);
+    if validate {
+        result["fuel_validation"] = validate_fuel(&tasks, &measured);
+    }
+    Ok(result)
+}
+
+// Replay a budget available from the requested task kind alone, across all model choices.
+// spec[impl fuel.cli.machine-readable]
+fn validate_fuel(tasks: &IndexMap<String, TaskSample>, measured: &HashSet<String>) -> Value {
+    const MIN_TRAIN: usize = 5;
+    const MIN_TEST: usize = 3;
+    let mut samples = tasks
+        .values()
+        .filter_map(|task| {
+            let (start, end) = (task.first?, task.last?);
+            (start.is_finite()
+                && end.is_finite()
+                && !task.unpriced
+                && task.timed_exchanges == task.exchanges.len()
+                && task.exchanges.is_subset(measured))
+            .then(|| (start, end, fuel(task.microfuel)))
+        })
+        .collect::<Vec<_>>();
+    samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let cutoff = samples.get(samples.len() * 2 / 3).map(|row| row.0);
+    let mut train = Vec::new();
+    let mut held_out = Vec::new();
+    if let Some(cutoff) = cutoff {
+        for &(start, end, cost) in &samples {
+            if end < cutoff {
+                train.push(cost);
+            } else if start >= cutoff {
+                held_out.push(cost);
+            }
+        }
+    }
+    let mut result = serde_json::json!({
+        "eligible_tasks": samples.len(),
+        "excluded_tasks": tasks.len() - samples.len(),
+        "training_tasks": train.len(),
+        "held_out_tasks": held_out.len(),
+        "overlapping_tasks": samples.len() - train.len() - held_out.len(),
+        "holdout_started_at": cutoff,
+        "minimum_training_tasks": MIN_TRAIN,
+        "minimum_held_out_tasks": MIN_TEST,
+        "metrics": null,
+    });
+    if train.len() >= MIN_TRAIN && held_out.len() >= MIN_TEST {
+        let p50 = quantile(&train, 0.5);
+        let p90 = quantile(&train, 0.9);
+        let n = held_out.len() as f64;
+        let mae = sum_floats(held_out.iter().map(|cost| (cost - p50).abs())).as_f64() / n;
+        let within = held_out.iter().filter(|&&cost| cost <= p90).count();
+        result["metrics"] = serde_json::json!({
+            "training_p50_fuel": round_to(p50, 6),
+            "training_p90_fuel": round_to(p90, 6),
+            "p50_mean_absolute_error_fuel": round_to(mae, 6),
+            "within_p90_tasks": within,
+            "within_p90_share": within as f64 / n,
+        });
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fuel_validation_replays_earlier_tasks_across_model_choices() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::index::SCHEMA).unwrap();
+        schema(&db).unwrap();
+        let estimate = |validate| estimate_with_validation(&db, "docs", None, validate).unwrap();
+        let empty = estimate(false);
+        assert!(empty.get("fuel_validation").is_none());
+        assert!(estimate(true)["fuel_validation"]["metrics"].is_null());
+
+        db.execute("INSERT INTO sources(src,harness,active) VALUES ('s','claude',1)", [])
+            .unwrap();
+        for (index, cost) in [1, 200, 3, 4, 5, 6, 1, 5, 9, 50, 50, 50, 50].iter().enumerate() {
+            let number = index + 1;
+            let id = number.to_string();
+            let start = number as f64;
+            let end = if number == 2 { 7.0 } else { start + 0.5 };
+            let status = if number == 10 { "running" } else { "completed" };
+            let outcome = match number {
+                7 => "failed",
+                8 => "abandoned",
+                13 => "open",
+                _ => "accepted",
+            };
+            db.execute("INSERT INTO tasks(id,kind,outcome) VALUES (?,'docs',?)", (&id, outcome))
+                .unwrap();
+            db.execute("INSERT INTO task_exchanges VALUES (?,?)", (&id, &id)).unwrap();
+            db.execute(
+                "INSERT INTO exchanges(src,id,started,ended,status) VALUES ('s',?,?,?,?)",
+                (&id, start, end, status),
+            )
+            .unwrap();
+            if number != 12 {
+                let (model, input_per_fuel) = match number {
+                    11 => ("unpriced", 1),
+                    7..=9 => ("claude-opus-5-5", 2500),
+                    _ => ("claude-fable-5-2", 1250),
+                };
+                db.execute(
+                    "INSERT INTO calls(src,exchange_id,call_id,model,timestamp,input,cache_read,cache_write,output,method)
+                 VALUES ('s',?,?,?,?,?,0,0,0,'message')",
+                    (&id, &id, model, start, cost * input_per_fuel),
+                )
+                .unwrap();
+            }
+        }
+        db.execute("INSERT INTO tasks(id,kind,outcome) VALUES ('empty','docs','accepted')", [])
+            .unwrap();
+        let mut result = estimate(true);
+        let report = result.as_object_mut().unwrap().remove("fuel_validation").unwrap();
+        assert_eq!(result, estimate(false));
+        assert_eq!(report["eligible_tasks"], 9);
+        assert_eq!(report["excluded_tasks"], 4);
+        assert_eq!(report["training_tasks"], 5);
+        assert_eq!(report["overlapping_tasks"], 1);
+        assert_eq!(report["held_out_tasks"], 3);
+        assert_eq!(report["holdout_started_at"], 7.0);
+        let metrics = &report["metrics"];
+        assert_eq!(metrics["training_p50_fuel"], 4.0);
+        assert_eq!(metrics["training_p90_fuel"], 5.6);
+        assert_eq!(metrics["p50_mean_absolute_error_fuel"], 3.0);
+        assert_eq!(metrics["within_p90_tasks"], 2);
+        assert_eq!(metrics["within_p90_share"], 2.0 / 3.0);
+
+        db.execute("UPDATE exchanges SET started=1, ended=2", []).unwrap();
+        let tied = &estimate(true)["fuel_validation"];
+        assert_eq!(tied["training_tasks"], 0);
+        assert_eq!(tied["held_out_tasks"], 9);
+        assert!(tied["metrics"].is_null());
+    }
 }

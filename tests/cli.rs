@@ -200,3 +200,19 @@ fn foreign_systemd_unit_is_preserved() {
     assert_eq!(text(&out.stderr), "trail: existing user unit belongs to another application\n");
     assert_eq!(fs::read(units.join("town.vapor.trail.index.timer")).unwrap(), b"[Timer]\nforeign\n");
 }
+
+#[test]
+fn estimate_reports_validation_only_when_requested() {
+    let scratch = Scratch::new();
+    let path = scratch.db();
+    for validate in [false, true] {
+        let mut args = vec!["--db", &path, "estimate", "--kind", "docs"];
+        if validate {
+            args.push("--validate-fuel");
+        }
+        let out = trail(&scratch.0, &args, b"");
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(result.get("fuel_validation").is_some(), validate);
+    }
+}
