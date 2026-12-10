@@ -5,6 +5,8 @@
 //! turn number is stable across harness switches. A revision changes whenever
 //! its input, including the previous turn's running chapter summary, changes.
 
+pub mod indexed;
+
 use crate::error::{value, Error, Result};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -22,6 +24,7 @@ struct Lane {
 #[serde(deny_unknown_fields)]
 struct Digest {
     turn: u32,
+    exchange_id: Option<String>,
     revision: u32,
     // Zero on the first turn. Each subsequent digest must name the revision
     // of the immediately preceding turn used to produce its chapter summary.
@@ -42,12 +45,16 @@ struct Chapter<'a> {
 
 #[derive(Serialize)]
 struct Turn<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exchange_id: Option<&'a str>,
     turn: u32,
     summary: &'a str,
 }
 
 #[derive(Serialize)]
 struct Reader<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<&'static str>,
     chapters: Vec<Chapter<'a>>,
     // The latest summarized turn appears either here or inside its expanded chapter.
     latest_turn: Option<Turn<'a>>,
@@ -99,6 +106,7 @@ impl Lane {
             chapter.last_turn = current.turn;
             chapter.summary = &current.chapter_summary;
             let turn = Turn {
+                exchange_id: current.exchange_id.as_deref(),
                 turn: current.turn,
                 summary: &current.turn_summary,
             };
@@ -117,6 +125,7 @@ impl Lane {
         }
         let pending_from = (through < self.finished_turns).then(|| through + 1);
         Ok(Reader {
+            source: None,
             chapters,
             latest_turn,
             pending_from,
@@ -124,17 +133,24 @@ impl Lane {
     }
 }
 
-/// Read a JSON document describing one lane and write its chapter reader.
-/// Input and output stay in memory. The caller supplies derived text it is
-/// allowed to present. Error messages never include text from the document.
-// spec[impl session.timeline.not-stored]
-pub fn read(input: impl Read, mut out: impl Write, expand: Option<u32>) -> Result<()> {
+fn parse(input: impl Read) -> Result<Lane> {
     let mut bytes = Vec::new();
     input.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_BYTES {
         return value("Chapter input exceeds 4 MiB");
     }
-    let mut lane: Lane = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid chapter digest document".into()))?;
+    serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid chapter digest document".into()))
+}
+
+/// Read a JSON document describing one lane and write its chapter reader.
+/// Input and output stay in memory. The caller supplies derived text it is
+/// allowed to present. Error messages never include text from the document.
+// spec[impl session.timeline.not-stored]
+pub fn read(input: impl Read, mut out: impl Write, expand: Option<u32>) -> Result<()> {
+    let mut lane = parse(input)?;
+    if lane.digests.iter().any(|digest| digest.exchange_id.is_some()) {
+        return value("Checking exchange IDs requires --from-session and --verify-digests");
+    }
     let reader = lane.project(expand)?;
     serde_json::to_writer(&mut out, &reader)?;
     writeln!(out)?;

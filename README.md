@@ -165,6 +165,22 @@ The reader shows each chapter's latest summary and inclusive turn range. The lat
 
 Increase a turn's revision whenever its result or its input changes. Each digest names the revision of the previous turn the helper used. Delivery order and repeated identical digests leave the result unchanged. `pending_from` identifies the first missing turn or stale result. Rebuild from that turn to show the rest. Each document may hold up to 4 MiB. Summary fields accept nonblank, single-line text up to 512 characters per turn and 2,048 per chapter.
 
+For a session already in your index, take its `session_id` from `trail list` and run:
+
+```sh
+trail chapters --from-session SESSION_ID --expand 1
+```
+
+This produces one activity chapter from the parent session's recorded outcomes, usage records, and tool counts. It reads indexed metadata without loading transcript text or calling a model. Each turn links to its first exchange, which you can pass to `trail show` or `trail turn-fuel`. The `source` field reads `indexed_activity`. The chapter stops at the first unresolved turn, identified by `pending_from`. It groups segments of the same Codex turn and covers one native session at a time.
+
+To display topic summaries for that session, add the corresponding `exchange_id` to each digest in the earlier example. Supply only summaries you have already scrubbed for display.
+
+```sh
+trail chapters --from-session SESSION_ID --verify-digests < digests.json
+```
+
+Trail checks each digest's turn number and exchange ID together before displaying any text. The `source` field reads `supplied_digests`. A newly indexed turn can appear as pending while its summary is being prepared. Either indexed mode needs one unambiguous parent source with a complete index and up to 8,192 exchange segments. A withheld exchange makes the session unavailable.
+
 ## Approvals Vapor answered
 
 When a client stops to ask before it runs a command or edits a file, Vapor can approve the request for you through a judge model. Vapor appends each request and its outcome to Trail, so a session's record shows what Vapor approved, which model judged it, and why. `vapor` pipes a JSON array of its `approval_updated` records to `trail record-approvals`, and each approval and state is stored once. Read them back as `vapor.approval` trail events:
