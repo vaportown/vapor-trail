@@ -13,6 +13,7 @@ pub mod approvals;
 pub mod badge;
 pub mod buildlog;
 pub mod calibration;
+mod checked_write;
 pub mod cli;
 pub mod db;
 pub mod error;
