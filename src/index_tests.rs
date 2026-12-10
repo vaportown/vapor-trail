@@ -398,3 +398,176 @@ fn checked_ingest_replays_older_cursors_and_preserves_text_choices() {
         assert_eq!(sources(&db), checked);
     }
 }
+
+#[test]
+fn a_long_checked_rebuild_progresses_across_broker_windows_without_replacing_live_rows_early() {
+    use std::cell::Cell;
+    let dir = Scratch::new();
+    let database = path_str(&dir.0.join("store.sqlite3"));
+    let db = open_db(&database).unwrap();
+    let keep = SyncOptions {
+        keep_text: true,
+        ..Default::default()
+    };
+    let path = dir.write("long.jsonl", &native("long"), false);
+    sync_file(&db, "codex", &path, &keep).unwrap();
+    let original = sources(&db);
+    let mut rows = Vec::new();
+    for i in 0..1024 {
+        rows.push(codex("turn_context", json!({"turn_id":format!("turn-{i}"),"model":"fixture"}), 1));
+        rows.push(codex(
+            "event_msg",
+            json!({"type":"user_message","message":format!("Retained fixture text {i}")}),
+            2,
+        ));
+        rows.push(codex(
+            "response_item",
+            json!({"type":"message","phase":"final_answer","role":"assistant","content":format!("Retained answer {i}")}),
+            3,
+        ));
+    }
+    dir.write("long.jsonl", &rows, true);
+    let mut finished = false;
+    drop(db);
+    for window in 0..10 {
+        let db = open_db(&database).unwrap();
+        let batches = Cell::new(0);
+        let result = sync_file_checked(&db, "codex", &path, &keep, &|texts| {
+            batches.set(batches.get() + 1);
+            if batches.get() > 60 {
+                return value("Synthetic 429");
+            }
+            Ok(texts.iter().map(|s| s.replace("Retained fixture text", "Checked text")).collect())
+        });
+        let visible = db
+            .query_row("SELECT count(*) FROM trail_exchanges", [], |r| r.get::<_, usize>(0))
+            .unwrap();
+        if result.is_ok() {
+            assert!(window > 0);
+            assert_eq!(visible, 1025);
+            finished = true;
+            break;
+        }
+        assert_eq!(batches.get(), 61);
+        assert_eq!(visible, 1);
+        assert_eq!(
+            db::first(&db, "SELECT * FROM sources WHERE src=?", [original["src"].as_str().unwrap()])
+                .unwrap()
+                .unwrap(),
+            original
+        );
+    }
+    assert!(finished, "The same source exhausted every synthetic rate window");
+    let db = open_db(&database).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM sources", [], |r| r.get::<_, usize>(0)).unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM exchanges WHERE prompt LIKE 'Checked text %'", [], |r| r
+            .get::<_, usize>(0))
+            .unwrap(),
+        1024
+    );
+}
+
+#[test]
+fn checked_ingestion_targets_one_snapshot_and_resumes_incomplete_oversized_records() {
+    use std::cell::Cell;
+    let dir = Scratch::new();
+    let db = open_db(&path_str(&dir.0.join("store.sqlite3"))).unwrap();
+    let path = dir.write("active.jsonl", &native("active"), false);
+    let initial_size = fs::metadata(&path).unwrap().len();
+    let once = Cell::new(false);
+    sync_file_checked(&db, "codex", &path, &SyncOptions::default(), &|texts| {
+        if !once.replace(true) {
+            let mut f = fs::OpenOptions::new().append(true).open(&path)?;
+            f.write_all(&vec![b'x'; 900_000])?;
+        }
+        Ok(texts.iter().map(|text| (*text).to_owned()).collect())
+    })
+    .unwrap();
+    assert_eq!(db::i(&sources(&db), "size"), Some(initial_size as i64));
+    with_limits(1024, PARSER_REVISION, || {
+        let check = |texts: &[&str]| Ok(texts.iter().map(|text| (*text).to_owned()).collect());
+        sync_file_checked(&db, "codex", &path, &SyncOptions::default(), &check).unwrap();
+        let row = sources(&db);
+        let saved: State = serde_json::from_str(db::s(&row, "state").unwrap()).unwrap();
+        assert_eq!(db::i(&row, "cursor"), Some(initial_size as i64));
+        assert_eq!(db::i(&row, "skipped"), Some(0));
+        assert_eq!(saved["checked_skip"], initial_size + 900_000);
+        assert_eq!(saved["checked_ingest"], 2);
+        fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"\n").unwrap();
+        dir.write("active.jsonl", &[codex("turn_context", json!({"turn_id":"after"}), 4)], true);
+        sync_file_checked(&db, "codex", &path, &SyncOptions::default(), &check).unwrap();
+        let row = sources(&db);
+        let saved: State = serde_json::from_str(db::s(&row, "state").unwrap()).unwrap();
+        assert_eq!(db::i(&row, "cursor"), Some(fs::metadata(&path).unwrap().len() as i64));
+        assert_eq!(db::i(&row, "skipped"), Some(1));
+        assert!(!saved.contains_key("checked_skip"));
+        assert_eq!(saved["checked_ingest"], 1);
+    });
+}
+
+#[test]
+fn checked_rebuild_keeps_a_future_stage_and_restarts_after_a_source_replacement() {
+    use std::cell::Cell;
+    let dir = Scratch::new();
+    let db = open_db(&path_str(&dir.0.join("store.sqlite3"))).unwrap();
+    let path = dir.write("replace.jsonl", &native("original"), false);
+    let keep = SyncOptions {
+        keep_text: true,
+        ..Default::default()
+    };
+    sync_file(&db, "codex", &path, &keep).unwrap();
+    let original = sources(&db);
+    let mut many = Vec::new();
+    for i in 0..600 {
+        many.push(codex("turn_context", json!({"turn_id":format!("t{i}")}), 3));
+        many.push(codex(
+            "event_msg",
+            json!({"type":"user_message","message":"additional private text"}),
+            3,
+        ));
+    }
+    dir.write("replace.jsonl", &many, true);
+    let calls = Cell::new(0);
+    let check = |texts: &[&str]| Ok(texts.iter().map(|text| (*text).to_owned()).collect());
+    assert!(sync_file_checked(&db, "codex", &path, &SyncOptions::default(), &|texts| {
+        calls.set(calls.get() + 1);
+        if calls.get() > 25 {
+            return value("Synthetic busy");
+        }
+        check(texts)
+    })
+    .is_err());
+    let stage = db::first(&db, "SELECT * FROM sources WHERE active=0", []).unwrap().unwrap();
+    let stage_key = db::s(&stage, "src").unwrap();
+    let stage_state = db::s(&stage, "state").unwrap();
+    let mut future: State = serde_json::from_str(stage_state).unwrap();
+    future.insert("checked_ingest".into(), Value::from(99));
+    let unknown = serde_json::to_string(&future).unwrap();
+    db.execute("UPDATE sources SET state=? WHERE src=?", params![unknown, stage_key])
+        .unwrap();
+    assert!(sync_file_checked(&db, "codex", &path, &keep, &check)
+        .unwrap_err()
+        .to_string()
+        .contains("Update Trail"));
+    let saved: String = db
+        .query_row("SELECT state FROM sources WHERE src=?", [stage_key], |r| r.get(0))
+        .unwrap();
+    assert_eq!(saved, unknown);
+    db.execute("UPDATE sources SET state=? WHERE src=?", params![stage_state, stage_key])
+        .unwrap();
+    let replaced = dir.write("new.jsonl", &native("replacement"), false);
+    fs::rename(replaced, &path).unwrap();
+    sync_file_checked(&db, "codex", &path, &SyncOptions::default(), &check).unwrap();
+    assert_ne!(sources(&db)["sid"], original["sid"]);
+    assert_eq!(db.query_row("SELECT count(*) FROM sources", [], |r| r.get::<_, u64>(0)).unwrap(), 1);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM exchanges WHERE prompt IS NOT NULL", [], |r| r
+            .get::<_, u64>(0))
+            .unwrap(),
+        0
+    );
+}

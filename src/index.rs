@@ -529,15 +529,30 @@ fn state_number(state: &State, k: &str) -> Option<f64> {
     state.get(k).and_then(py::number_f64)
 }
 
+// Partial cursors require a reader that can continue between broker windows.
+// Older checked readers reject v2; complete cursors retain their original format.
+fn checked_cursor(state: &State) -> Result<bool> {
+    if state_number(state, "parser_revision").unwrap_or(0.0) > limits().1 as f64 {
+        return value("A newer Trail parser created this source cursor; update Trail before syncing");
+    }
+    match state.get("checked_ingest") {
+        None => Ok(false),
+        Some(version) if matches!(version.as_u64(), Some(1 | 2)) => Ok(true),
+        Some(_) => value("Update Trail to read this checked source cursor"),
+    }
+}
+
 /// Atomically advance a source cursor through full newline-terminated records.
 pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions) -> Result<(&'static str, u64)> {
     sync_source(db, harness, path, opts, None)
 }
 
 /// Check batches of storage-bound text before writing decoded records and their cursor.
-/// The caller supplies the local redaction service. A failed check leaves the
-/// previous source and cursor in place for a later retry. The first check replays
-/// that source, retaining only text previously requested or requested now.
+/// The caller supplies the local redaction service. Checked records commit in
+/// bounded batches up to the size at open. After an error a later call resumes
+/// from the last verified batch. A rebuild keeps the previous source visible,
+/// preserving its individual text choices, until a final transaction moves the
+/// replacement rows. That publication transaction scales with the source size.
 /// This library refuses unchecked ingestion for its checked cursors. Activating
 /// a whole index also requires every writer to use a compatible version.
 /// Older copies of the database or its journal can still contain earlier text.
@@ -560,7 +575,8 @@ fn sync_source(
     check: Option<&TextCheck<'_>>,
 ) -> Result<(&'static str, u64)> {
     let path = normalize(path);
-    let src = key(&[harness, &path_str(&absolute(&path))]);
+    let live_key = key(&[harness, &path_str(&absolute(&path))]);
+    let staging_key = format!("checked:{live_key}");
     let followed = fs::metadata(&path)?;
     if followed.is_dir() {
         return Err(Error::Io(io::Error::new(
@@ -580,92 +596,109 @@ fn sync_source(
     let mtime_ns = i128::from(info.mtime()) * 1_000_000_000 + i128::from(info.mtime_nsec());
     let signature = (info.dev().to_string(), info.ino().to_string(), size as i64, mtime_ns.to_string());
     let keep_text = opts.keep_text;
-    transaction(db, "BEGIN IMMEDIATE", || {
-        let writes = Writes::new(db, check);
-        let previous = db::first(db, "SELECT * FROM sources WHERE src=?", [&src])?;
-        let prev_s = |k: &str| previous.as_ref().and_then(|p| db::s(p, k)).map(str::to_owned);
-        let prev_i = |k: &str| previous.as_ref().and_then(|p| db::i(p, k)).unwrap_or(0);
-        if let (Some(_), Some(account), Some(stored)) = (&previous, &opts.account, prev_s("account")) {
-            if !account.is_empty() && !stored.is_empty() && account != &stored {
-                return value("Conflicting account binding for an indexed source");
+    let mut chunk = || {
+        transaction(db, "BEGIN IMMEDIATE", || {
+            let writes = Writes::new(db, check);
+            let live = db::first(db, "SELECT * FROM sources WHERE src=?", [&live_key])?;
+            let live_s = |k: &str| live.as_ref().and_then(|p| db::s(p, k)).map(str::to_owned);
+            let mut stage = db::first(db, "SELECT * FROM sources WHERE src=?", [&staging_key])?;
+            if stage.is_some() && check.is_none() {
+                return value("This source requires a text check before Trail can sync it");
             }
-        }
-        if let (Some(_), Some(project), Some(stored)) = (&previous, &opts.project, prev_s("project")) {
-            if !project.is_empty() && !stored.is_empty() && project != &stored {
-                return value("Conflicting project binding for an indexed source");
+            // A stage is valid only for the same live cursor and retention/binding request.
+            // Only their digest enters the checked rows. A changed active copy stays intact.
+            let baseline = || {
+                let snapshot = serde_json::json!([live, opts.keep_text, opts.rebuild, opts.account, opts.project, opts.read_exchange]);
+                key(&[&snapshot.to_string()])
+            };
+            if let Some(row) = &stage {
+                let saved: State = serde_json::from_str(db::s(row, "state").unwrap_or("{}"))?;
+                checked_cursor(&saved)?;
+                if saved.get("checked_base").and_then(Value::as_str) != Some(baseline().as_str()) {
+                    db.execute("DELETE FROM sources WHERE src=?", [&staging_key])?;
+                    stage = None;
+                }
             }
-        }
-        let prior_state: State = match &previous {
-            Some(p) => serde_json::from_str(db::s(p, "state").unwrap_or("{}"))?,
-            None => State::new(),
-        };
-        let was_checked = match prior_state.get("checked_ingest") {
-            None => false,
-            Some(version) if version.as_u64() == Some(1) => true,
-            Some(_) => return value("Update Trail to read this checked source cursor"),
-        };
-        if was_checked && check.is_none() {
-            return value("This source requires a text check before Trail can sync it");
-        }
-        let stored_revision = state_number(&prior_state, "parser_revision").unwrap_or(0.0);
-        let (_, parser_revision) = limits();
-        if stored_revision > parser_revision as f64 {
-            return value("A newer Trail parser created this source cursor; update Trail before syncing");
-        }
-        let enrich = previous.is_some() && keep_text && !py::truthy_opt(prior_state.get("text_complete"));
-        let replay = opts.rebuild || stored_revision != parser_revision as f64 || enrich || (check.is_some() && !was_checked);
-        let same_signature = previous.as_ref().is_some_and(|p| {
-            db::s(p, "dev") == Some(signature.0.as_str())
-                && db::s(p, "inode") == Some(signature.1.as_str())
-                && db::i(p, "size") == Some(signature.2)
-                && db::s(p, "mtime") == Some(signature.3.as_str())
-        });
-        let account_arg = opts.account.clone().filter(|a| !a.is_empty());
-        let project_arg = opts.project.clone().filter(|p| !p.is_empty());
-        if same_signature && !replay {
-            if account_arg.is_some() || project_arg.is_some() {
-                verify_static_binding(db, prev_s("sid").as_deref(), account_arg.as_deref())?;
-                writes.execute(
-                    "UPDATE sources SET account=coalesce(account,?), project=coalesce(project,?) WHERE src=?",
-                    vec![opt_text(account_arg), opt_text(project_arg), text(&src)],
-                    None,
-                )?;
-                writes.flush()?;
+            let previous = stage.as_ref().or(live.as_ref());
+            let src = &live_key;
+            let prev_s = |k: &str| previous.as_ref().and_then(|p| db::s(p, k)).map(str::to_owned);
+            let prev_i = |k: &str| previous.as_ref().and_then(|p| db::i(p, k)).unwrap_or(0);
+            if let (Some(_), Some(account), Some(stored)) = (&live, &opts.account, live_s("account")) {
+                if !account.is_empty() && !stored.is_empty() && account != &stored {
+                    return value("Conflicting account binding for an indexed source");
+                }
             }
-            return Ok(("unchanged", 0));
-        }
-        let mut cursor = previous.as_ref().map(|_| prev_i("cursor")).unwrap_or(0) as u64;
-        let resume = match &previous {
-            Some(p) if !replay => {
+            if let (Some(_), Some(project), Some(stored)) = (&live, &opts.project, live_s("project")) {
+                if !project.is_empty() && !stored.is_empty() && project != &stored {
+                    return value("Conflicting project binding for an indexed source");
+                }
+            }
+            let prior_state: State = match &previous {
+                Some(p) => serde_json::from_str(db::s(p, "state").unwrap_or("{}"))?,
+                None => State::new(),
+            };
+            let was_checked = checked_cursor(&prior_state)?;
+            if was_checked && check.is_none() {
+                return value("This source requires a text check before Trail can sync it");
+            }
+            let stored_revision = state_number(&prior_state, "parser_revision").unwrap_or(0.0);
+            let (_, parser_revision) = limits();
+            let enrich = previous.is_some() && keep_text && !py::truthy_opt(prior_state.get("text_complete"));
+            let replay = (opts.rebuild && stage.is_none())
+                || stored_revision != parser_revision as f64
+                || enrich
+                || (check.is_some() && !was_checked);
+            let same_signature = previous.as_ref().is_some_and(|p| {
                 db::s(p, "dev") == Some(signature.0.as_str())
                     && db::s(p, "inode") == Some(signature.1.as_str())
-                    && cursor <= size
-                    && size as i64 >= prev_i("size")
-                    && (prev_i("size") != size as i64 || cursor < size)
-                    && db::s(p, "head").map(str::to_owned) == Some(digest_at(&mut f, 0, ANCHOR.min(cursor))?)
-                    && db::s(p, "anchor").map(str::to_owned) == Some(digest_at(&mut f, cursor.saturating_sub(ANCHOR), cursor.min(ANCHOR))?)
+                    && db::i(p, "size") == Some(signature.2)
+                    && db::s(p, "mtime") == Some(signature.3.as_str())
+            });
+            let account_arg = opts.account.clone().filter(|a| !a.is_empty());
+            let project_arg = opts.project.clone().filter(|p| !p.is_empty());
+            if same_signature && !replay && !py::truthy_opt(prior_state.get("checked_more")) {
+                if account_arg.is_some() || project_arg.is_some() {
+                    verify_static_binding(db, prev_s("sid").as_deref(), account_arg.as_deref())?;
+                    writes.execute(
+                        "UPDATE sources SET account=coalesce(account,?), project=coalesce(project,?) WHERE src=?",
+                        vec![opt_text(account_arg), opt_text(project_arg), text(src)],
+                        None,
+                    )?;
+                    writes.flush()?;
+                }
+                return Ok(("unchanged", 0, false));
             }
-            _ => false,
-        };
-        let old_sid = prev_s("sid");
-        let account = account_arg.or_else(|| prev_s("account").filter(|a| !a.is_empty()));
-        let account = account.or_else(|| prev_s("account"));
-        let project = project_arg.or_else(|| prev_s("project"));
-        let mut retained: Retained = HashMap::new();
-        let (mut state, mut skipped, mut rows): (State, i64, i64);
-        if resume {
-            state = prior_state.clone();
-            skipped = prev_i("skipped");
-            rows = prev_i("complete_rows");
-        } else {
-            if previous.is_some() && prev_i("keep_text") != 0 && !keep_text {
+            let mut cursor = previous.as_ref().map(|_| prev_i("cursor")).unwrap_or(0) as u64;
+            let resume = match &previous {
+                Some(p) if !replay => {
+                    db::s(p, "dev") == Some(signature.0.as_str())
+                        && db::s(p, "inode") == Some(signature.1.as_str())
+                        && cursor <= size
+                        && size as i64 >= prev_i("size")
+                        && (prev_i("size") != size as i64 || (cursor < size && (check.is_none() || same_signature)))
+                        && db::s(p, "head").map(str::to_owned) == Some(digest_at(&mut f, 0, ANCHOR.min(cursor))?)
+                        && db::s(p, "anchor").map(str::to_owned)
+                            == Some(digest_at(&mut f, cursor.saturating_sub(ANCHOR), cursor.min(ANCHOR))?)
+                }
+                _ => false,
+            };
+            let staging = check.is_some() && (stage.is_some() || !resume);
+            let src = if staging { &staging_key } else { &live_key };
+            let old_sid = live_s("sid");
+            let account = account_arg.or_else(|| live_s("account"));
+            let project = project_arg.or_else(|| live_s("project"));
+            let mut retained: Retained = HashMap::new();
+            let (mut state, mut skipped, mut rows): (State, i64, i64);
+            let retain_prior =
+                !keep_text && opts.read_exchange.is_none() && live.as_ref().and_then(|r| db::i(r, "keep_text")).unwrap_or(0) != 0;
+            if !staging && !resume && retain_prior {
                 // Re-run the current privacy filters only for text individually
                 // retained before the upgrade. Later private prompts stay absent.
                 let mut statement = db.prepare(
                     "SELECT id,prompt IS NOT NULL,final IS NOT NULL FROM exchanges WHERE src=? AND blocked=0 \
-                     AND (prompt IS NOT NULL OR final IS NOT NULL)",
+                 AND (prompt IS NOT NULL OR final IS NOT NULL)",
                 )?;
-                let found = statement.query_map([&src], |r| {
+                let found = statement.query_map([&live_key], |r| {
                     Ok((r.get::<_, String>(0)?, (r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)))
                 })?;
                 for item in found {
@@ -673,127 +706,241 @@ fn sync_source(
                     retained.insert(id, flags);
                 }
             }
-            db.execute("DELETE FROM sources WHERE src=?", [&src])?;
-            writes.execute(
-                "INSERT INTO sources(src,harness) VALUES(?,?)",
-                vec![text(&src), text(harness)],
-                None,
-            )?;
-            writes.flush()?;
-            cursor = 0;
-            skipped = 0;
-            rows = 0;
-            state = State::new();
-            state.insert("harness".into(), Value::String(harness.into()));
-            state.insert("kind".into(), Value::String("parent".into()));
-            let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let in_subagents = path.components().any(|c| c.as_os_str() == "subagents");
-            state.insert("worker_file".into(), Value::Bool(file_name.starts_with("agent-") || in_subagents));
-            let parent = path.parent().map(path_str).unwrap_or_else(|| ".".into());
-            state.insert("mail_path".into(), Value::Bool(MAIL_PATH.is_match(&parent)));
-        }
-        if let Some(ids) = &opts.read_exchange {
-            let file: String = db.query_row("PRAGMA database_list", [], |r| r.get(2))?;
-            if !file.is_empty() {
-                return value("On-demand transcript text requires a memory-only database");
+            if resume {
+                state = prior_state.clone();
+                skipped = prior_state
+                    .get("checked_skipped")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_else(|| prev_i("skipped"));
+                rows = prev_i("complete_rows");
+            } else {
+                db.execute("DELETE FROM sources WHERE src=?", [src])?;
+                writes.execute("INSERT INTO sources(src,harness) VALUES(?,?)", vec![text(src), text(harness)], None)?;
+                writes.flush()?;
+                cursor = 0;
+                skipped = 0;
+                rows = 0;
+                state = State::new();
+                state.insert("harness".into(), Value::String(harness.into()));
+                state.insert("kind".into(), Value::String("parent".into()));
+                let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let in_subagents = path.components().any(|c| c.as_os_str() == "subagents");
+                state.insert("worker_file".into(), Value::Bool(file_name.starts_with("agent-") || in_subagents));
+                let parent = path.parent().map(path_str).unwrap_or_else(|| ".".into());
+                state.insert("mail_path".into(), Value::Bool(MAIL_PATH.is_match(&parent)));
             }
-            retained = ids.iter().map(|id| (id.clone(), (true, true))).collect();
-        }
-        let retained_nonempty = !retained.is_empty();
-        let mut dec = Decoder::new(db, src.clone(), state, keep_text, retained);
-        dec.writes = writes;
-        if harness == "antigravity" && !py::truthy_opt(dec.s.get("sid")) {
-            let native = native_agy(&path);
-            let public: String = native.chars().take(6).collect();
-            dec.meta(harness, Some(&Value::String(native.clone())), "parent", None, Some(&public));
-        }
-        let start_cursor = cursor;
-        f.seek(SeekFrom::Start(cursor))?;
-        let mut reader = BufReader::with_capacity(1 << 20, f.try_clone()?);
-        while cursor < size {
-            let pos = cursor;
-            let mut tell = cursor;
-            let (line_limit, _) = limits();
-            let mut raw = readline(&mut reader, (size - pos).min(line_limit + 1), &mut tell)?;
-            let oversized = raw.len() as u64 > line_limit;
-            if oversized {
-                while !raw.is_empty() && raw.last() != Some(&b'\n') && tell < size {
-                    raw = readline(&mut reader, (size - tell).min(1024 * 1024), &mut tell)?;
+            if let Some(ids) = &opts.read_exchange {
+                let file: String = db.query_row("PRAGMA database_list", [], |r| r.get(2))?;
+                if !file.is_empty() {
+                    return value("On-demand transcript text requires a memory-only database");
                 }
+                retained = ids.iter().map(|id| (id.clone(), (true, true))).collect();
             }
-            if raw.last() != Some(&b'\n') {
-                break;
+            let retained_nonempty = !retained.is_empty() || (staging && retain_prior);
+            let mut dec = Decoder::new(db, src.clone(), state, keep_text, retained);
+            dec.writes = writes;
+            if staging && retain_prior {
+                dec.retain_from(&live_key)?;
             }
-            cursor = tell;
-            if oversized {
-                skipped += 1;
-                continue;
+            if harness == "antigravity" && !py::truthy_opt(dec.s.get("sid")) {
+                let native = native_agy(&path);
+                let public: String = native.chars().take(6).collect();
+                dec.meta(harness, Some(&Value::String(native.clone())), "parent", None, Some(&public));
             }
-            match serde_json::from_slice::<Value>(&raw) {
-                Ok(Value::Object(row)) => {
-                    match harness {
-                        "codex" => dec.codex(&row, pos)?,
-                        "claude" => dec.claude(&row, pos)?,
-                        _ => dec.antigravity(&row, pos)?,
+            let start_cursor = cursor;
+            // An overlong native line can span many transactions. Its private scan
+            // offset is independent of the public complete-record cursor. Reuse it
+            // only when both the previous record and the scanned tail still match.
+            let mut skip_offset = None;
+            if check.is_some() && resume {
+                if let Some(pos) = prior_state
+                    .get("checked_skip")
+                    .and_then(Value::as_u64)
+                    .filter(|pos| *pos > cursor && *pos <= size)
+                {
+                    let anchor = digest_at(&mut f, pos.saturating_sub(ANCHOR), pos.min(ANCHOR))?;
+                    if prior_state.get("checked_skip_anchor").and_then(Value::as_str) == Some(&anchor) {
+                        skip_offset = Some(pos);
                     }
-                    rows += 1;
                 }
-                Ok(_) => {}
-                Err(_) => skipped += 1,
             }
-        }
-        dec.writes.flush()?;
-        let mut state = dec.s;
-        if check.is_some() {
-            state.insert("checked_ingest".into(), Value::from(1));
-        }
-        state.insert("parser_revision".into(), Value::from(limits().1));
-        let text_complete = keep_text || (resume && cursor == start_cursor && py::truthy_opt(prior_state.get("text_complete")));
-        state.insert("text_complete".into(), Value::Bool(text_complete));
-        let sid = state.get("sid").and_then(Value::as_str).map(str::to_owned);
-        verify_static_binding(db, sid.as_deref(), account.as_deref())?;
-        // Context upgrades are explicit; money and account identity never follow the filename.
-        let anchor = digest_at(&mut f, cursor.saturating_sub(ANCHOR), ANCHOR.min(cursor))?;
-        let head = digest_at(&mut f, 0, ANCHOR.min(cursor))?;
-        let keep_column = keep_text || retained_nonempty || (resume && prev_i("keep_text") != 0);
-        dec.writes.execute(
-            "UPDATE sources SET sid=?,session_key=?,parent=?,kind=?,account=?,project=?,state=?,
+            f.seek(SeekFrom::Start(skip_offset.unwrap_or(cursor)))?;
+            let mut reader = BufReader::with_capacity(1 << 20, f.try_clone()?);
+            let mut lines = 0;
+            let mut more = false;
+            const CHUNK_BYTES: u64 = 256 * 1024;
+            while cursor < size {
+                if check.is_some() && (lines >= 128 || cursor - start_cursor >= CHUNK_BYTES) {
+                    more = true;
+                    break;
+                }
+                let pos = cursor;
+                let mut tell = skip_offset.unwrap_or(pos);
+                let (line_limit, _) = limits();
+                let scan_limit = if skip_offset.is_some() { CHUNK_BYTES } else { line_limit + 1 };
+                let mut raw = readline(&mut reader, (size - tell).min(scan_limit), &mut tell)?;
+                let oversized = skip_offset.is_some() || raw.len() as u64 > line_limit;
+                if oversized && check.is_none() {
+                    while !raw.is_empty() && raw.last() != Some(&b'\n') && tell < size {
+                        raw = readline(&mut reader, (size - tell).min(1024 * 1024), &mut tell)?;
+                    }
+                }
+                if raw.last() != Some(&b'\n') {
+                    if oversized && check.is_some() {
+                        skip_offset = Some(tell);
+                        more = tell < size;
+                    }
+                    break;
+                }
+                skip_offset = None;
+                cursor = tell;
+                lines += 1;
+                if oversized {
+                    skipped += 1;
+                    continue;
+                }
+                match serde_json::from_slice::<Value>(&raw) {
+                    Ok(Value::Object(row)) => {
+                        match harness {
+                            "codex" => dec.codex(&row, pos)?,
+                            "claude" => dec.claude(&row, pos)?,
+                            _ => dec.antigravity(&row, pos)?,
+                        }
+                        rows += 1;
+                    }
+                    Ok(_) => {}
+                    Err(_) => skipped += 1,
+                }
+            }
+            dec.writes.flush()?;
+            let mut state = dec.s;
+            for field in [
+                "checked_more",
+                "checked_base",
+                "checked_skipped",
+                "checked_skip",
+                "checked_skip_anchor",
+            ] {
+                state.shift_remove(field);
+            }
+            if more {
+                state.insert("checked_more".into(), Value::Bool(true));
+                if staging {
+                    state.insert("checked_base".into(), Value::String(baseline()));
+                    state.insert("checked_skipped".into(), Value::from(skipped));
+                }
+            }
+            if let Some(pos) = skip_offset {
+                let anchor = digest_at(&mut f, pos.saturating_sub(ANCHOR), pos.min(ANCHOR))?;
+                state.insert("checked_skip".into(), Value::from(pos));
+                state.insert("checked_skip_anchor".into(), Value::String(anchor));
+            }
+            if check.is_some() {
+                state.insert(
+                    "checked_ingest".into(),
+                    Value::from(if more || skip_offset.is_some() { 2 } else { 1 }),
+                );
+            }
+            state.insert("parser_revision".into(), Value::from(limits().1));
+            let text_complete = keep_text || (resume && cursor == start_cursor && py::truthy_opt(prior_state.get("text_complete")));
+            state.insert("text_complete".into(), Value::Bool(text_complete));
+            let sid = state.get("sid").and_then(Value::as_str).map(str::to_owned);
+            verify_static_binding(db, sid.as_deref(), account.as_deref())?;
+            // Context upgrades are explicit; money and account identity never follow the filename.
+            let anchor = digest_at(&mut f, cursor.saturating_sub(ANCHOR), ANCHOR.min(cursor))?;
+            let head = digest_at(&mut f, 0, ANCHOR.min(cursor))?;
+            let keep_column = keep_text || retained_nonempty || (resume && prev_i("keep_text") != 0);
+            let hidden = staging && more;
+            let mut destination = src;
+            if staging && !more {
+                // Publish the fully checked replacement in the same transaction as its final cursor.
+                // The old rows remain visible in every earlier committed transaction.
+                db.execute("DELETE FROM sources WHERE src=?", [&live_key])?;
+                dec.writes.execute(
+                    "INSERT INTO sources(src,harness) VALUES(?,?)",
+                    vec![text(&live_key), text(harness)],
+                    None,
+                )?;
+                dec.writes.flush()?;
+                for sql in [
+                    "UPDATE exchanges SET src=? WHERE src=?",
+                    "UPDATE calls SET src=? WHERE src=?",
+                    "UPDATE tools SET src=? WHERE src=?",
+                    "UPDATE native_meter_segments SET src=? WHERE src=?",
+                ] {
+                    db.execute(sql, params![live_key, staging_key])?;
+                }
+                db.execute("DELETE FROM sources WHERE src=?", [&staging_key])?;
+                destination = &live_key;
+            }
+            // Unpublished rows carry no session, parent, account, or skipped count in public
+            // projections. Their verified decoder state carries the private replay position.
+            let visible = |k: &str| if hidden { Sql::Null } else { bind_opt(state.get(k)) };
+            dec.writes.execute(
+                "UPDATE sources SET sid=?,session_key=?,parent=?,kind=?,account=?,project=?,state=?,
                 cursor=?,dev=?,inode=?,size=?,mtime=?,anchor=?,head=?,keep_text=?,skipped=?,complete_rows=?
                 WHERE src=?",
-            vec![
-                bind_opt(state.get("sid")),
-                bind_opt(state.get("session_key")),
-                bind_opt(state.get("parent")),
-                bind_opt(state.get("kind")),
-                opt_text(account.clone()),
-                opt_text(project.clone()),
-                text(py::dumps(&Value::Object(state.clone()), py::COMPACT)),
-                int(cursor as i64),
-                text(&signature.0),
-                text(&signature.1),
-                int(signature.2),
-                text(&signature.3),
-                text(anchor),
-                text(head),
-                int(i64::from(keep_column)),
-                int(skipped),
-                int(rows),
-                text(&src),
-            ],
-            None,
-        )?;
-        dec.writes.flush()?;
-        let sids: BTreeSet<String> = [old_sid, sid].into_iter().flatten().collect();
-        for sid in sids {
-            db.execute("UPDATE sources SET active=0 WHERE sid=? AND active!=0", [&sid])?;
-            db.execute(
-                "UPDATE sources SET active=1 WHERE src=(SELECT src FROM sources WHERE sid=?
-                    ORDER BY complete_rows DESC,cursor DESC,keep_text DESC,src ASC LIMIT 1)",
-                [&sid],
+                vec![
+                    visible("sid"),
+                    visible("session_key"),
+                    visible("parent"),
+                    visible("kind"),
+                    opt_text(account.filter(|_| !hidden)),
+                    opt_text(project.filter(|_| !hidden)),
+                    text(py::dumps(&Value::Object(state.clone()), py::COMPACT)),
+                    int(cursor as i64),
+                    text(&signature.0),
+                    text(&signature.1),
+                    int(signature.2),
+                    text(&signature.3),
+                    text(anchor),
+                    text(head),
+                    int(i64::from(keep_column)),
+                    int(if hidden { 0 } else { skipped }),
+                    int(rows),
+                    text(destination),
+                ],
+                None,
             )?;
+            dec.writes.flush()?;
+            if check.is_some() {
+                let now = fs::metadata(&path)?;
+                if info.dev() != now.dev()
+                    || info.ino() != now.ino()
+                    || now.len() < size
+                    || (now.len() == size && (info.mtime(), info.mtime_nsec()) != (now.mtime(), now.mtime_nsec()))
+                {
+                    return value("The source changed during checked ingestion; retry the file");
+                }
+            }
+            let action = if staging || !resume { "indexed" } else { "appended" };
+            if hidden {
+                return Ok((action, cursor - start_cursor, true));
+            }
+            let sids: BTreeSet<String> = [old_sid, sid].into_iter().flatten().collect();
+            for sid in sids {
+                db.execute("UPDATE sources SET active=0 WHERE sid=? AND active!=0", [&sid])?;
+                db.execute(
+                    "UPDATE sources SET active=1 WHERE src=(SELECT src FROM sources WHERE sid=?
+                    ORDER BY complete_rows DESC,cursor DESC,keep_text DESC,src ASC LIMIT 1)",
+                    [&sid],
+                )?;
+            }
+            Ok((action, cursor - start_cursor, more))
+        })
+    };
+    // Read through the initial size of this descriptor. A busy writer can append
+    // during a pass without expanding the amount of work promised by that pass.
+    let mut first = None;
+    let mut scanned = 0;
+    loop {
+        let (status, bytes, more) = chunk()?;
+        scanned += bytes;
+        first.get_or_insert(status);
+        if !more {
+            return Ok((first.unwrap_or(status), scanned));
         }
-        Ok((if resume { "appended" } else { "indexed" }, cursor - start_cursor))
-    })
+    }
 }
 
 static SAFE_ACCOUNT: std::sync::LazyLock<regex::Regex> =
