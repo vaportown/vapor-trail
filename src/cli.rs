@@ -242,7 +242,21 @@ pub fn command() -> Command {
             "print the licenses for Vapor Trail and its bundled models.dev prices",
         ))
         .subcommand(
-            sub("chapters", "Read one lane's finished turn summaries from JSON on stdin").arg(
+            sub(
+                "chapters",
+                "Read turn summaries from stdin or recorded activity from one indexed session",
+            )
+            .arg(
+                flag("verify-digests")
+                    .requires("from-session")
+                    .help("read supplied summaries from stdin and verify their exchange IDs"),
+            )
+            .arg(
+                opt("from-session")
+                    .value_name("SESSION_ID")
+                    .help("summarize indexed activity for this parent session"),
+            )
+            .arg(
                 opt("expand")
                     .value_name("FIRST_TURN")
                     .value_parser(clap::value_parser!(u32))
@@ -486,6 +500,13 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
                 )?,
             )
         }
+        "chapters" => crate::chapters::indexed::read(
+            db,
+            m.get_one::<String>("from-session").unwrap(),
+            m.get_flag("verify-digests").then(|| std::io::stdin().lock()),
+            m.get_one::<u32>("expand").copied(),
+            out,
+        ),
         "turn-fuel" => print(out, &crate::turn_fuel::compare(db, m.get_one::<String>("exchange").unwrap())?),
         "baseline" => print(out, &crate::pricing::benchmarks()),
         "mission-receipt" => mission::command(db, out),
@@ -554,7 +575,7 @@ where
     }
     let result = if name == "licenses" {
         write!(out, "{}\n{}", LICENSE, LICENSE_MODELS_DEV).map_err(Error::from)
-    } else if name == "chapters" {
+    } else if name == "chapters" && sub.get_one::<String>("from-session").is_none() {
         crate::chapters::read(std::io::stdin().lock(), &mut out, sub.get_one::<u32>("expand").copied())
     } else if name == "parity-call" {
         let path = s(&matches, "db").unwrap_or_else(database_path);

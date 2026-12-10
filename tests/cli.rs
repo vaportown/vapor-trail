@@ -297,3 +297,112 @@ fn estimate_reports_validation_only_when_requested() {
         assert_eq!(result.get("fuel_validation").is_some(), validate);
     }
 }
+
+// spec[test session.timeline.not-stored]
+#[test]
+fn indexed_chapters_verify_identity_before_showing_a_digest() {
+    use rusqlite::{params, Connection};
+    use serde_json::{json, Value};
+
+    let home = Scratch::new();
+    let db_path = home.db();
+    assert!(trail(&home.0, &["--db", &db_path, "list"], b"").status.success());
+    let db = Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "INSERT INTO sources(src,harness,sid,kind,size,cursor,active,keep_text)
+        VALUES('private path','codex','session','parent',10,10,1,1)",
+    )
+    .unwrap();
+    let id = |n| format!("e_{n:024x}");
+    for (n, native, status) in [
+        (1, "a", "superseded"),
+        (2, "a", "completed"),
+        (3, "b", "interrupted"),
+        (4, "c", "open"),
+        (5, "d", "completed"),
+    ] {
+        db.execute(
+            "INSERT INTO exchanges(src,id,native_turn,started,ended,status,prompt,final)
+            VALUES('private path',?1,?2,?3,?3,?4,'private prompt','private final')",
+            params![id(n), native, n, status],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "INSERT INTO tools(src,exchange_id,tool_id,name,started,status)
+        VALUES('private path',?,'one','private tool',2,'completed')",
+        [id(2)],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO calls(src,exchange_id,call_id,model,timestamp,input,cache_read,cache_write,output,method)
+        VALUES('private path',?,'cid','private model',1,1,0,0,1,'receipt')",
+        [id(1)],
+    )
+    .unwrap();
+    let run = |extra: &[&str], input: &[u8]| {
+        let mut args = vec!["--db", &db_path, "chapters", "--from-session", "session"];
+        args.extend_from_slice(extra);
+        trail(&home.0, &args, input)
+    };
+    let report = |extra: &[&str], input: &[u8]| {
+        let out = run(extra, input);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert!(!text(&out.stdout).contains("private"));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let expanded = report(&["--expand", "1"], b"");
+    assert_eq!(expanded["source"], "indexed_activity");
+    assert_eq!(expanded["pending_from"], 3);
+    assert!(expanded["latest_turn"].is_null());
+    assert_eq!(
+        expanded["chapters"][0]["turns"],
+        json!([
+            {"turn":1,"exchange_id":id(1),"summary":"Completed. Recorded 1 usage record and 1 tool action."},
+            {"turn":2,"exchange_id":id(3),"summary":"Interrupted. Recorded 0 usage records and 0 tool actions."}
+        ])
+    );
+    assert_eq!(report(&[], b"")["latest_turn"]["exchange_id"], id(3));
+    let digest = json!({"turn":1,"exchange_id":id(1),"revision":1,"previous_revision":0,
+        "starts_chapter":true,"turn_summary":"Synthetic summary","chapter_summary":"Synthetic chapter"});
+    let input = |digest: &Value| json!({"finished_turns":1,"digests":[digest]}).to_string();
+    let checked = report(&["--verify-digests"], input(&digest).as_bytes());
+    assert_eq!(checked["source"], "supplied_digests");
+    assert_eq!(
+        checked["latest_turn"],
+        json!({"turn":1,"exchange_id":id(1),"summary":"Synthetic summary"})
+    );
+    assert_eq!(checked["pending_from"], 2);
+    let reject = |extra: &[&str], input: &[u8]| {
+        let out = run(extra, input);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        assert!(out.stdout.is_empty());
+        assert!(!text(&out.stderr).contains("Synthetic") && !text(&out.stderr).contains("private"));
+    };
+    for wrong in [id(2), id(3), id(4)] {
+        let mut invalid = digest.clone();
+        invalid["exchange_id"] = json!(wrong);
+        reject(&["--verify-digests"], input(&invalid).as_bytes());
+    }
+    let mut absent = digest.clone();
+    absent.as_object_mut().unwrap().remove("exchange_id");
+    reject(&["--verify-digests"], input(&absent).as_bytes());
+    for sql in [
+        "UPDATE sources SET cursor=9",
+        "UPDATE sources SET kind='worker'",
+        "UPDATE exchanges SET blocked=1 WHERE started=5",
+        "UPDATE exchanges SET id='private corrupt id' WHERE started=5",
+        "INSERT INTO sources(src,harness,sid,kind,active) VALUES('b','codex','session','parent',1)",
+        "INSERT INTO sources(src,harness,sid,kind,active) VALUES('b','codex','other','parent',1);
+         INSERT INTO exchanges(src,id,started,ended,status) SELECT 'b',id,1,1,'completed' FROM exchanges LIMIT 1",
+    ] {
+        db.execute_batch(sql).unwrap();
+        reject(&[], b"");
+        db.execute_batch(
+            "DELETE FROM exchanges WHERE src='b'; DELETE FROM sources WHERE src='b';
+            UPDATE sources SET cursor=10,kind='parent'; UPDATE exchanges SET blocked=0;",
+        )
+        .unwrap();
+        db.execute("UPDATE exchanges SET id=? WHERE started=5", [id(5)]).unwrap();
+    }
+}
