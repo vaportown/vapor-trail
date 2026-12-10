@@ -18,6 +18,7 @@ mod checked_write;
 pub mod cli;
 pub mod db;
 pub mod error;
+pub mod history;
 pub mod index;
 pub mod install;
 pub mod mission;

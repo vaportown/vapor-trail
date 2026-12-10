@@ -544,7 +544,7 @@ fn checked_cursor(state: &State) -> Result<bool> {
 
 /// Atomically advance a source cursor through full newline-terminated records.
 pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions) -> Result<(&'static str, u64)> {
-    sync_source(db, harness, path, opts, None)
+    sync_source(db, harness, path, opts, None, false)
 }
 
 /// Check batches of storage-bound text before writing decoded records and their cursor.
@@ -564,7 +564,23 @@ pub fn sync_file_checked(
     opts: &SyncOptions,
     check: &TextCheck<'_>,
 ) -> Result<(&'static str, u64)> {
-    sync_source(db, harness, path, opts, Some(check))
+    sync_source(db, harness, path, opts, Some(check), false)
+}
+
+fn history_source_unchanged(path: &Path, file: &File, before: &fs::Metadata) -> io::Result<bool> {
+    let version = |m: &fs::Metadata| (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+    let named = fs::symlink_metadata(path)?;
+    Ok(named.is_file() && version(before) == version(&named) && version(before) == version(&file.metadata()?))
+}
+
+/// Replay one registered source into memory for a bounded history request.
+pub(crate) fn read_prompts(db: &Connection, harness: &str, path: &Path, ids: &[String]) -> Result<()> {
+    let opts = SyncOptions {
+        read_exchange: Some(ids.to_vec()),
+        ..Default::default()
+    };
+    sync_source(db, harness, path, &opts, None, true)?;
+    Ok(())
 }
 
 fn sync_source(
@@ -573,6 +589,7 @@ fn sync_source(
     path: &Path,
     opts: &SyncOptions,
     check: Option<&TextCheck<'_>>,
+    prompts_only: bool,
 ) -> Result<(&'static str, u64)> {
     let path = normalize(path);
     let live_key = key(&[harness, &path_str(&absolute(&path))]);
@@ -587,12 +604,22 @@ fn sync_source(
     if !followed.is_file() {
         return Ok(("ignored", 0));
     }
-    let mut f = File::open(&path)?;
+    let mut f = if prompts_only {
+        File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&path)?
+    } else {
+        File::open(&path)?
+    };
     let info = f.metadata()?;
     if !info.is_file() {
         return Ok(("ignored", 0));
     }
     let size = info.size();
+    if prompts_only && size > crate::history::MAX_SOURCE_BYTES {
+        return value("History source exceeds the replay limit");
+    }
     let mtime_ns = i128::from(info.mtime()) * 1_000_000_000 + i128::from(info.mtime_nsec());
     let signature = (info.dev().to_string(), info.ino().to_string(), size as i64, mtime_ns.to_string());
     let keep_text = opts.keep_text;
@@ -734,11 +761,12 @@ fn sync_source(
                 if !file.is_empty() {
                     return value("On-demand transcript text requires a memory-only database");
                 }
-                retained = ids.iter().map(|id| (id.clone(), (true, true))).collect();
+                retained = ids.iter().map(|id| (id.clone(), (true, !prompts_only))).collect();
             }
             let retained_nonempty = !retained.is_empty() || (staging && retain_prior);
             let mut dec = Decoder::new(db, src.clone(), state, keep_text, retained);
             dec.writes = writes;
+            dec.check_final_privacy = prompts_only;
             if staging && retain_prior {
                 dec.retain_from(&live_key)?;
             }
@@ -912,6 +940,9 @@ fn sync_source(
                 {
                     return value("The source changed during checked ingestion; retry the file");
                 }
+            }
+            if prompts_only && !history_source_unchanged(&path, &f, &info)? {
+                return value("The source changed during history replay");
             }
             let action = if staging || !resume { "indexed" } else { "appended" };
             if hidden {

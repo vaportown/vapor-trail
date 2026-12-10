@@ -594,6 +594,7 @@ pub struct Decoder<'a> {
     source: String,
     pub s: State,
     capture_all: bool,
+    pub(crate) check_final_privacy: bool,
     retained_text: Retained,
     retained_source: Option<String>,
     keep_text: bool,
@@ -611,6 +612,7 @@ impl<'a> Decoder<'a> {
             source,
             s: state,
             capture_all: keep_text,
+            check_final_privacy: false,
             retained_text,
             retained_source: None,
             keep_text: keep,
@@ -758,12 +760,16 @@ impl<'a> Decoder<'a> {
         )
     }
 
+    fn inspect_final(&self) -> bool {
+        self.keep_text || self.check_final_privacy
+    }
+
     fn activity(&mut self, stamp: Option<f64>, status: Option<&str>, final_text: Option<String>) -> Result<()> {
         let Some(stamp) = stamp else { return Ok(()) };
         if !truthy_opt(self.s.get("exchange")) {
             return Ok(());
         }
-        if self.keep_text && final_text.as_deref().is_some_and(|f| !f.is_empty() && MAIL.is_match(f)) {
+        if self.inspect_final() && final_text.as_deref().is_some_and(|f| !f.is_empty() && MAIL.is_match(f)) {
             self.block()?;
         }
         let keep = self.keep_text && !truthy_opt(self.s.get("mail"));
@@ -1292,7 +1298,7 @@ impl<'a> Decoder<'a> {
         }
         let phase = p.get("phase").and_then(Value::as_str);
         if typ == Some("response_item") && event == Some("message") && role == Some("assistant") {
-            let final_text = (phase == Some("final_answer") && self.keep_text).then(|| text_content(p.get("content")));
+            let final_text = (phase == Some("final_answer") && self.inspect_final()).then(|| text_content(p.get("content")));
             self.activity(t, (phase == Some("final_answer")).then_some("completed"), final_text)?;
         } else if typ == Some("event_msg") && matches!(event, Some("task_complete" | "turn_complete" | "turn_aborted" | "task_aborted")) {
             let status = if event.unwrap().contains("aborted") {
@@ -1302,7 +1308,7 @@ impl<'a> Decoder<'a> {
             } else {
                 "completed"
             };
-            let final_text = if self.keep_text {
+            let final_text = if self.inspect_final() {
                 Some(text_content(p.get("last_agent_message"))).filter(|s| !s.is_empty())
             } else {
                 None
@@ -1489,7 +1495,7 @@ impl<'a> Decoder<'a> {
             .flatten();
         let is_final = handback.is_some() || matches!(msg.get("stop_reason").and_then(Value::as_str), Some("end_turn" | "stop_sequence"));
         // A handback without text keeps any final text an earlier message gave.
-        let final_text = (is_final && self.keep_text)
+        let final_text = (is_final && self.inspect_final())
             .then(|| text_content(parts))
             .filter(|text| handback.is_none() || !text.is_empty());
         self.activity(t, is_final.then_some("completed"), final_text)?;
@@ -1617,7 +1623,7 @@ impl<'a> Decoder<'a> {
         } else {
             None
         };
-        let final_text = ((is_final || candidate) && self.keep_text).then(|| text_content(row.get("content")));
+        let final_text = ((is_final || candidate) && self.inspect_final()).then(|| text_content(row.get("content")));
         self.activity(Some(t), status, final_text)
     }
 }

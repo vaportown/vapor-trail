@@ -571,3 +571,22 @@ fn checked_rebuild_keeps_a_future_stage_and_restarts_after_a_source_replacement(
         0
     );
 }
+
+#[test]
+fn history_source_version_rejects_an_append_replacement_or_symlink() {
+    let dir = Scratch::new();
+    let path = dir.write("source.jsonl", &[json!("first")], false);
+    let descriptor = File::open(&path).unwrap();
+    let first = descriptor.metadata().unwrap();
+    assert!(history_source_unchanged(&path, &descriptor, &first).unwrap());
+    dir.write("source.jsonl", &[json!("more")], true);
+    assert!(!history_source_unchanged(&path, &descriptor, &first).unwrap());
+    let second = descriptor.metadata().unwrap();
+    let moved = dir.0.join("saved");
+    fs::rename(&path, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &path).unwrap();
+    assert!(!history_source_unchanged(&path, &descriptor, &second).unwrap());
+    fs::remove_file(&path).unwrap();
+    fs::copy(&moved, &path).unwrap();
+    assert!(!history_source_unchanged(&path, &descriptor, &second).unwrap());
+}
