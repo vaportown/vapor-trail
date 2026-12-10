@@ -544,7 +544,7 @@ fn checked_cursor(state: &State) -> Result<bool> {
 
 /// Atomically advance a source cursor through full newline-terminated records.
 pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions) -> Result<(&'static str, u64)> {
-    sync_source(db, harness, path, opts, None, false)
+    sync_source(db, harness, path, opts, None, TextRead::Normal)
 }
 
 /// Check batches of storage-bound text before writing decoded records and their cursor.
@@ -564,7 +564,7 @@ pub fn sync_file_checked(
     opts: &SyncOptions,
     check: &TextCheck<'_>,
 ) -> Result<(&'static str, u64)> {
-    sync_source(db, harness, path, opts, Some(check), false)
+    sync_source(db, harness, path, opts, Some(check), TextRead::Normal)
 }
 
 fn history_source_unchanged(path: &Path, file: &File, before: &fs::Metadata) -> io::Result<bool> {
@@ -573,13 +573,20 @@ fn history_source_unchanged(path: &Path, file: &File, before: &fs::Metadata) -> 
     Ok(named.is_file() && version(before) == version(&named) && version(before) == version(&file.metadata()?))
 }
 
-/// Replay one registered source into memory for a bounded history request.
-pub(crate) fn read_prompts(db: &Connection, harness: &str, path: &Path, ids: &[String]) -> Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextRead {
+    Normal,
+    Prompts,
+    Turn,
+}
+
+/// Replay just selected exchanges into a private memory database.
+pub(crate) fn read_selected(db: &Connection, harness: &str, path: &Path, ids: &[String], mode: TextRead) -> Result<()> {
     let opts = SyncOptions {
         read_exchange: Some(ids.to_vec()),
         ..Default::default()
     };
-    sync_source(db, harness, path, &opts, None, true)?;
+    sync_source(db, harness, path, &opts, None, mode)?;
     Ok(())
 }
 
@@ -589,7 +596,7 @@ fn sync_source(
     path: &Path,
     opts: &SyncOptions,
     check: Option<&TextCheck<'_>>,
-    prompts_only: bool,
+    mode: TextRead,
 ) -> Result<(&'static str, u64)> {
     let path = normalize(path);
     let live_key = key(&[harness, &path_str(&absolute(&path))]);
@@ -604,7 +611,7 @@ fn sync_source(
     if !followed.is_file() {
         return Ok(("ignored", 0));
     }
-    let mut f = if prompts_only {
+    let mut f = if mode != TextRead::Normal {
         File::options()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -617,7 +624,7 @@ fn sync_source(
         return Ok(("ignored", 0));
     }
     let size = info.size();
-    if prompts_only && size > crate::history::MAX_SOURCE_BYTES {
+    if mode != TextRead::Normal && size > crate::history::MAX_SOURCE_BYTES {
         return value("History source exceeds the replay limit");
     }
     let mtime_ns = i128::from(info.mtime()) * 1_000_000_000 + i128::from(info.mtime_nsec());
@@ -761,12 +768,12 @@ fn sync_source(
                 if !file.is_empty() {
                     return value("On-demand transcript text requires a memory-only database");
                 }
-                retained = ids.iter().map(|id| (id.clone(), (true, !prompts_only))).collect();
+                retained = ids.iter().map(|id| (id.clone(), (true, mode != TextRead::Prompts))).collect();
             }
             let retained_nonempty = !retained.is_empty() || (staging && retain_prior);
             let mut dec = Decoder::new(db, src.clone(), state, keep_text, retained);
             dec.writes = writes;
-            dec.check_final_privacy = prompts_only;
+            dec.check_final_privacy = mode != TextRead::Normal;
             if staging && retain_prior {
                 dec.retain_from(&live_key)?;
             }
@@ -941,7 +948,7 @@ fn sync_source(
                     return value("The source changed during checked ingestion; retry the file");
                 }
             }
-            if prompts_only && !history_source_unchanged(&path, &f, &info)? {
+            if mode != TextRead::Normal && !history_source_unchanged(&path, &f, &info)? {
                 return value("The source changed during history replay");
             }
             let action = if staging || !resume { "indexed" } else { "appended" };

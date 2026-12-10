@@ -271,6 +271,25 @@ fn history_replays_only_requested_human_words_and_distinguishes_suppression_from
         }
         serde_json::from_slice::<Value>(&out.stdout).unwrap()
     };
+    let input = |expected: Option<&str>| {
+        let message = json!({"session_id":sid,"exchange_id":id,"expected_revision":expected});
+        let out = trail(&home.0, &["--db", &home.db(), "summary-input"], message.to_string().as_bytes());
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(!text(&out.stdout).contains("Tool content fixture"));
+        result
+    };
+    let ready = input(None);
+    assert_eq!(ready["action"], "ready");
+    assert_eq!(ready["turn"], 1);
+    assert!(ready["previous_exchange_id"].is_null());
+    assert_eq!(
+        ready["segments"],
+        json!([{"prompt":"Compare the nightly forecasts.","final_reply":"Assistant content fixture"}])
+    );
+    let revision = ready["source_revision"].as_str().unwrap();
+    assert_eq!(input(Some(revision)), json!({"action":"verified","revision":revision}));
+    assert_eq!(input(Some(&"0".repeat(64)))["reason"], "revision_changed");
     let request = json!({"session_id":sid,"exchange_ids":[id,absent]});
     let docs = run(request.clone());
     assert_eq!(docs["session_id"], sid);
@@ -322,6 +341,7 @@ fn history_replays_only_requested_human_words_and_distinguishes_suppression_from
     assert_eq!(blocked["documents"][1]["action"], "unavailable");
     sync();
     fs::rename(&file, &parked).unwrap();
+    assert_eq!(input(Some(revision)), json!({"action":"suppress","reason":"privacy_filter"}));
     let indexed = run(request.clone());
     assert_eq!(indexed["documents"][0]["action"], "suppress");
     assert_eq!(indexed["documents"][1]["action"], "unavailable");
@@ -523,4 +543,135 @@ fn indexed_chapters_verify_identity_before_showing_a_digest() {
         .unwrap();
         db.execute("UPDATE exchanges SET id=? WHERE started=5", [id(5)]).unwrap();
     }
+}
+
+#[test]
+fn summary_source_orders_a_native_turn_and_rechecks_its_revision() {
+    use serde_json::{json, Value};
+    let home = Scratch::new();
+    let path = home.0.join("rollout-digest.jsonl");
+    let build = |last: &str| {
+        [
+            ("session_meta", json!({"id":"digest-source"})),
+            ("turn_context", json!({"turn_id":"one"})),
+            ("event_msg", json!({"type":"user_message","message":"First part."})),
+            ("event_msg", json!({"type":"user_message","message":"Second part."})),
+            (
+                "response_item",
+                json!({"type":"message","role":"assistant","phase":"final_answer","content":"First answer."}),
+            ),
+            ("turn_context", json!({"turn_id":"two"})),
+            ("event_msg", json!({"type":"user_message","message":"Next objective."})),
+            (
+                "response_item",
+                json!({"type":"message","role":"assistant","phase":"final_answer","content":last}),
+            ),
+            ("turn_context", json!({"turn_id":"three"})),
+            ("event_msg", json!({"type":"user_message","message":"Still open."})),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(n, (kind, body))| json!({"timestamp":format!("2026-10-01T12:00:{n:02}Z"),"type":kind,"payload":body}).to_string() + "\n")
+        .collect::<String>()
+    };
+    let sync = || {
+        assert!(
+            trail(&home.0, &["--db", &home.db(), "sync", "--codex", path.to_str().unwrap()], b"")
+                .status
+                .success()
+        )
+    };
+    let read = |args: &[&str], body: Value| {
+        let mut argv = vec!["--db".to_string(), home.db()];
+        argv.extend(args.iter().map(ToString::to_string));
+        let out = trail(
+            &home.0,
+            &argv.iter().map(String::as_str).collect::<Vec<_>>(),
+            body.to_string().as_bytes(),
+        );
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    fs::write(&path, build("Second answer.")).unwrap();
+    sync();
+    let list = read(&["list"], Value::Null);
+    let sid = list["exchanges"][0]["session_id"].as_str().unwrap();
+    let timeline = read(&["chapters", "--from-session", sid, "--expand", "1"], Value::Null);
+    let turns = timeline["chapters"][0]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 2);
+    let first = &turns[0]["exchange_id"];
+    let second = &turns[1]["exchange_id"];
+    let input = |id: &Value, rev: Option<&str>| {
+        read(
+            &["summary-input"],
+            json!({"session_id":sid,"exchange_id":id,"source":path,"expected_revision":rev}),
+        )
+    };
+    let first_result = input(first, None);
+    let metadata = read(
+        &["summary-input"],
+        json!({"session_id":sid,"exchange_id":first,"source":path,"metadata_only":true}),
+    );
+    assert_eq!(metadata["source_revision"], first_result["source_revision"]);
+    let member_ids = metadata["member_exchange_ids"].as_array().unwrap();
+    assert_eq!(member_ids.len(), 2);
+    assert_eq!(&member_ids[0], first);
+    assert_eq!(first_result["member_exchange_ids"], metadata["member_exchange_ids"]);
+    assert!(metadata.get("segments").is_none());
+    assert!(!metadata.to_string().contains("First part."));
+    assert_eq!(first_result["segments"].as_array().unwrap().len(), 2);
+    assert_eq!(first_result["segments"][0]["prompt"], "First part.");
+    assert_eq!(first_result["segments"][1]["final_reply"], "First answer.");
+    let second_result = input(second, None);
+    assert_eq!(second_result["previous_exchange_id"], *first);
+    assert_eq!(second_result["turn"], 2);
+    let old = second_result["source_revision"].as_str().unwrap();
+    fs::write(&path, build("Another result.")).unwrap();
+    assert_eq!(input(second, Some(old))["action"], "unavailable");
+    sync();
+    assert_eq!(input(second, Some(old))["reason"], "revision_changed");
+    assert_eq!(input(first, first_result["source_revision"].as_str())["action"], "verified");
+    for event in [
+        json!({"type":"turn_aborted","last_agent_message":"Interrupted after partial work."}),
+        json!({"type":"task_complete","error":true,"last_agent_message":"Stopped after a failure."}),
+    ] {
+        let raw = build("Another result.")
+            .lines()
+            .map(|line| {
+                let mut record: Value = serde_json::from_str(line).unwrap();
+                if record["payload"]["content"] == "Another result." {
+                    record["type"] = json!("event_msg");
+                    record["payload"] = event.clone();
+                }
+                record.to_string() + "\n"
+            })
+            .collect::<String>();
+        fs::write(&path, raw).unwrap();
+        sync();
+        assert_eq!(input(second, None), json!({"action":"unavailable","reason":"turn_not_completed"}));
+    }
+}
+
+#[test]
+fn helper_usage_uses_the_same_price_basis_without_opening_an_index() {
+    use serde_json::{json, Value};
+    let home = Scratch::new();
+    let mut counts = json!({"provider":"anthropic","model":"claude-sonnet-4-6","input":1000,"cache_read":0,"cache_write":0,"output":100});
+    let price = |report: &Value| {
+        trail(
+            &home.0,
+            &["--db", "/unavailable-path/no-index", "helper-receipt"],
+            report.to_string().as_bytes(),
+        )
+    };
+    let actual = |report: &Value| {
+        let result = price(report);
+        assert!(result.status.success(), "{}", text(&result.stderr));
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    assert_eq!(actual(&counts), json!({"microfuel":450000,"basis":vapor_trail::pricing::BASIS}));
+    counts["model"] = json!("no-price");
+    assert_eq!(actual(&counts), json!({"microfuel":null,"reason":"unpriced_call"}));
+    counts["input"] = json!(true);
+    assert!(!price(&counts).status.success());
 }

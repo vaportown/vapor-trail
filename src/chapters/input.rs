@@ -1,0 +1,170 @@
+// Copyright (c) 2026 XTE Industries LLC
+// SPDX-License-Identifier: MIT
+
+//! Select the human request and final reply for one finished parent turn.
+//! The caller applies host consent and secret filtering before model dispatch.
+
+use super::indexed;
+use crate::error::{value, Error, Result};
+use crate::{history, index};
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+
+const MAX_TEXT: usize = 32 * 1024;
+const MAX_SEGMENTS: usize = 32;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    session_id: String,
+    exchange_id: String,
+    source: Option<PathBuf>,
+    expected_revision: Option<String>,
+    #[serde(default)]
+    metadata_only: bool,
+}
+
+#[derive(Serialize)]
+struct Segment {
+    prompt: Option<String>,
+    final_reply: Option<String>,
+}
+
+fn unavailable(reason: &str) -> Value {
+    json!({"action":"unavailable","reason":reason})
+}
+
+fn project(db: &Connection, request: Request) -> Result<Value> {
+    let (harness, native) = request.session_id.split_once(':').unwrap_or_default();
+    if !matches!(harness, "claude" | "codex" | "antigravity")
+        || !history::is_hash(native)
+        || !request.exchange_id.strip_prefix("e_").is_some_and(history::is_hash)
+        || request
+            .expected_revision
+            .as_ref()
+            .is_some_and(|r| r.len() != 64 || !r.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)))
+    {
+        return value("Invalid summary source reference");
+    }
+    let sid = &request.session_id;
+    let id = &request.exchange_id;
+    let Some(source) = history::source(db, sid)?.filter(|s| s.harness == harness) else {
+        return Ok(unavailable("session_unavailable"));
+    };
+    let groups = match indexed::groups(db, sid) {
+        Ok(groups) => groups,
+        Err(Error::Value(_)) => return Ok(unavailable("ambiguous_or_incomplete_source")),
+        Err(e) => return Err(e),
+    };
+    let Some(ordinal) = groups.iter().position(|group| group.id == *id) else {
+        return Ok(unavailable("unknown_or_noncanonical_turn"));
+    };
+    let group = &groups[ordinal];
+    if group.blocked {
+        return Ok(json!({"action":"suppress","reason":"privacy_filter"}));
+    }
+    if groups[..=ordinal].iter().any(|g| g.unfinished || g.outcome.is_none()) {
+        return Ok(unavailable("unfinished_turn"));
+    }
+    if group.outcome != Some("Completed") {
+        return Ok(unavailable("turn_not_completed"));
+    }
+    if group.members.len() > MAX_SEGMENTS {
+        return Ok(unavailable("turn_too_large"));
+    }
+    let Some((replay, same_source)) = history::reread(&source, sid, request.source, &group.members, index::TextRead::Turn) else {
+        return Ok(unavailable("source_unavailable"));
+    };
+    let reread = indexed::groups(&replay, sid)?;
+    let Some(live) = reread.get(ordinal).filter(|g| g.id == *id) else {
+        return Ok(unavailable("index_changed"));
+    };
+    if live.blocked {
+        return Ok(json!({"action":"suppress","reason":"privacy_filter"}));
+    }
+    if !same_source || live.members != group.members || live.outcome != group.outcome || live.unfinished {
+        return Ok(unavailable("index_changed"));
+    }
+
+    let mut select = replay.prepare(
+        "SELECT started,coalesce(length(cast(prompt AS BLOB)),0)+coalesce(length(cast(final AS BLOB)),0),
+         prompt,final FROM exchanges WHERE src=? AND id=?",
+    )?;
+    let mut segments = Vec::new();
+    let mut total = 0;
+    let mut first = None;
+    for member in &group.members {
+        let mut rows = select.query(params![source.key, member])?;
+        let Some(row) = rows.next()? else {
+            return Ok(unavailable("index_changed"));
+        };
+        let started: f64 = row.get(0)?;
+        if !started.is_finite() || !(0.0..i64::MAX as f64).contains(&started) {
+            return Ok(unavailable("invalid_timestamp"));
+        }
+        first.get_or_insert(started as u64);
+        total += row.get::<_, usize>(1)?;
+        if total > MAX_TEXT {
+            return Ok(unavailable("turn_too_large"));
+        }
+        segments.push(Segment {
+            prompt: row.get(2)?,
+            final_reply: row.get(3)?,
+        });
+    }
+    let has = |s: &Option<String>| s.as_ref().is_some_and(|v| !v.trim().is_empty());
+    if !segments.iter().any(|s| has(&s.prompt)) || !segments.iter().any(|s| has(&s.final_reply)) {
+        return Ok(unavailable("incomplete_text"));
+    }
+    let previous = ordinal.checked_sub(1).map(|n| groups[n].id.as_str());
+    let bytes = serde_json::to_vec(&(
+        "turn-source-v1",
+        sid,
+        id,
+        ordinal,
+        previous,
+        first,
+        &group.members,
+        group.outcome,
+        &segments,
+    ))?;
+    let revision = format!("{:x}", Sha256::digest(bytes));
+    if let Some(expected) = request.expected_revision {
+        return Ok(if expected == revision {
+            json!({"action":"verified","revision":revision})
+        } else {
+            unavailable("revision_changed")
+        });
+    }
+    let mut report = json!({"action":"ready","session_id":sid,"exchange_id":id,"source_revision":revision,
+        "turn":ordinal+1,"member_exchange_ids":group.members,"previous_exchange_id":previous,"started_at_secs":first,"status":live.outcome});
+    if !request.metadata_only {
+        report["segments"] = serde_json::to_value(segments)?;
+    }
+    Ok(report)
+}
+
+/// Return only the requested turn's selected text through the caller's local pipe.
+pub fn read(db: &Connection, input: impl Read, mut out: impl Write) -> Result<()> {
+    let mut bytes = Vec::new();
+    input.take(16_385).read_to_end(&mut bytes)?;
+    if bytes.len() > 16_384 {
+        return value("Summary source request exceeds 16 KiB");
+    }
+    let request = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid summary source request".into()))?;
+    let report = if db.is_autocommit() {
+        let tx = db.unchecked_transaction()?;
+        let report = project(&tx, request)?;
+        tx.commit()?;
+        report
+    } else {
+        project(db, request)?
+    };
+    serde_json::to_writer(&mut out, &report)?;
+    writeln!(out)?;
+    Ok(())
+}

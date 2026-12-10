@@ -158,6 +158,28 @@ The reply identifies the session, harness, source kind, and project alias when a
 
 Recheck both previously indexed IDs and current ones to reconcile removals. Revoking a session's search access removes all its search documents at the host. Counts in every response report how many requested documents to update, suppress, or preserve. Each request accepts up to 64 exchange IDs, 128 MiB per source, and 64 KiB per returned prompt. Trail stores no turn or chapter summaries. Supply scrubbed derived summaries separately when available.
 
+## Supply one finished turn to a summary worker
+
+An authorized local worker can request one canonical finished parent turn. Give it the session and the first exchange ID from the expanded indexed chapter. Use the optional `source` field for a transcript outside the standard roots.
+
+```sh
+trail summary-input < turn-selection.json
+```
+
+```json
+{"session_id":"codex:0123456789abcdef01234567","exchange_id":"e_0123456789abcdef01234567"}
+```
+
+A `ready` result identifies the ordinal, previous canonical exchange, member exchange IDs, start time, source revision, and completed outcome. It includes human prompt and final reply segments from that turn in order. The worker must have separate permission to read these fields, scrub them before sending them to a permitted provider, and avoid logging the pipe. An import of prompts for search does not grant that permission.
+
+Set `metadata_only` to `true` to obtain the source revision without printing either text field. A request with `expected_revision` rechecks the current source without returning its text. Publish a derived result only on `verified`. On `suppress`, withdraw derived text that used this turn. On `unavailable`, defer the job and keep the input out of the model. Trail withholds open, failed, interrupted, ambiguous, partial, or oversized turns. Indexed chapters continue to show the native failure or interruption status. Each request accepts at most 32 segments and 32 KiB of combined text from a source of at most 128 MiB.
+
+Price a worker's observed input, output, cache-read, and cache-write counts with `trail helper-receipt`. It reads one normalized JSON object from standard input. Supply the optional `cache_write_1h` count when known. The result has the same price basis as turn Fuel. A missing rate or an ambiguous long-context tier leaves the amount unknown. The command calculates a price without opening an index or charging a Mission.
+
+```json
+{"provider":"anthropic","model":"claude-sonnet-4-6","input":1000,"cache_read":0,"cache_write":0,"output":100}
+```
+
 ## Read a session by chapter
 
 `trail chapters` reads already summarized turns from standard input. Use it when your helper supplies both a short turn summary and the running chapter summary. It prints JSON and keeps the input in memory.

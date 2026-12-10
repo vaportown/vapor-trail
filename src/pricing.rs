@@ -189,7 +189,56 @@ pub fn price_call(row: &Map<String, Value>) -> Option<i64> {
     i64::try_from(rounded).ok()
 }
 
-/// `fuel(microfuel)`: microfuel as fuel, rounded to six places.
+/// Price one helper envelope's normalized text-token counts. The companion
+/// computes a quote only. A host settles a run from the process it started.
+pub fn helper_receipt(input: impl std::io::Read, mut out: impl std::io::Write) -> crate::error::Result<()> {
+    use crate::error::{value, Error};
+    use serde::{Deserialize, Serialize};
+    use std::io::Read;
+    #[derive(Deserialize, Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct Counts {
+        provider: String,
+        model: String,
+        input: u32,
+        cache_read: u32,
+        cache_write: u32,
+        output: u32,
+        cache_write_1h: Option<u32>,
+    }
+    let mut bytes = Vec::new();
+    input.take(2049).read_to_end(&mut bytes)?;
+    if bytes.len() > 2048 {
+        return value("Helper receipt exceeds 2 KiB");
+    }
+    let counts: Counts = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid helper usage report".into()))?;
+    if !matches!(counts.provider.as_str(), "anthropic" | "openai" | "google")
+        || counts.model.is_empty()
+        || counts.model.len() > 128
+        || !counts
+            .model
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b':'))
+        || counts.cache_write_1h.unwrap_or(0) > counts.cache_write
+    {
+        return value("Invalid helper usage report");
+    }
+    let nonzero = counts.input != 0 || counts.cache_read != 0 || counts.cache_write != 0 || counts.output != 0;
+    let mut row = serde_json::to_value(counts)?;
+    // A provider envelope can aggregate more than one request in a turn.
+    // The ordinary meter also withholds a price if totals cross a tier.
+    row["method"] = Value::from("total_delta");
+    let amount = nonzero.then(|| price_call(row.as_object().unwrap())).flatten();
+    let receipt = match amount {
+        Some(microfuel) => serde_json::json!({"microfuel":microfuel,"basis":BASIS}),
+        None => serde_json::json!({"microfuel":null,"reason":if nonzero {"unpriced_call"}else{"no_usage"}}),
+    };
+    serde_json::to_writer(&mut out, &receipt)?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// Microfuel as Fuel, rounded to six decimal places.
 pub fn fuel(microfuel: i64) -> f64 {
     py::round_to(microfuel as f64 / SCALE as f64, 6)
 }

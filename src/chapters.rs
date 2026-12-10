@@ -6,6 +6,7 @@
 //! its input, including the previous turn's running chapter summary, changes.
 
 pub mod indexed;
+pub mod input;
 
 use crate::error::{value, Error, Result};
 use serde::{Deserialize, Serialize};

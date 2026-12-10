@@ -25,18 +25,18 @@ struct Request {
     exchange_ids: Vec<String>,
 }
 
-fn is_hash(id: &str) -> bool {
+pub(crate) fn is_hash(id: &str) -> bool {
     id.len() == 24 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-struct Source {
-    key: String,
-    harness: String,
+pub(crate) struct Source {
+    pub(crate) key: String,
+    pub(crate) harness: String,
     project: Option<String>,
     signature: (String, String, i64, String),
 }
 
-fn source(db: &Connection, sid: &str) -> Result<Option<Source>> {
+pub(crate) fn source(db: &Connection, sid: &str) -> Result<Option<Source>> {
     let mut stmt = db.prepare(
         "SELECT src,harness,project,dev,inode,size,mtime,kind='parent' AND skipped=0 AND size=cursor
          FROM sources WHERE active=1 AND sid=? LIMIT 2",
@@ -68,6 +68,22 @@ fn locate(source: &Source, provided: Option<PathBuf>) -> Option<PathBuf> {
         .filter(|(h, _)| *h == source.harness)
         .flat_map(|(h, root)| index::discover(h, &root))
         .find(matches)
+}
+
+pub(crate) fn reread(s: &Source, sid: &str, path: Option<PathBuf>, ids: &[String], mode: index::TextRead) -> Option<(Connection, bool)> {
+    locate(s, path).and_then(|path| {
+        // A disappearing, replaced, partial, or inaccessible file cannot authorize deletion.
+        if fs::symlink_metadata(&path)
+            .ok()
+            .is_none_or(|m| !m.is_file() || m.len() > MAX_SOURCE_BYTES)
+        {
+            return None;
+        }
+        let tmp = index::open_db(":memory:").ok()?;
+        index::read_selected(&tmp, &s.harness, &path, ids, mode).ok()?;
+        let live = source(&tmp, sid).ok()??;
+        (live.key == s.key).then_some((tmp, live.signature == s.signature))
+    })
 }
 
 #[derive(Serialize)]
@@ -207,19 +223,13 @@ fn prepare(db: &Connection, request: Request) -> Result<Page> {
     }
     let registered = source(db, &request.session_id)?.filter(|s| s.harness == harness);
     let replay = if let Some(s) = &registered {
-        locate(s, request.source).and_then(|path| {
-            // A disappearing, replaced, partial, or inaccessible file cannot authorize deletion.
-            if fs::symlink_metadata(&path)
-                .ok()
-                .is_none_or(|m| !m.is_file() || m.len() > MAX_SOURCE_BYTES)
-            {
-                return None;
-            }
-            let tmp = index::open_db(":memory:").ok()?;
-            index::read_prompts(&tmp, &s.harness, &path, &request.exchange_ids).ok()?;
-            let live = source(&tmp, &request.session_id).ok()??;
-            (live.key == s.key).then_some((tmp, live.signature == s.signature))
-        })
+        reread(
+            s,
+            &request.session_id,
+            request.source,
+            &request.exchange_ids,
+            index::TextRead::Prompts,
+        )
     } else {
         None
     };
