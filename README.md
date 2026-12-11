@@ -245,6 +245,31 @@ trail approvals --session SESSION_ID
 
 The command line, the client's reason, the working folder, and the judge's reason are stored only when Vapor passes `--include-text`. Without it, Trail keeps the action kind, the outcome, the judge's provider and model, and the times. The session shows the first recorded answer, including an answer reported after the session closed. Use `--all` to read each reported state.
 
+### Time spent waiting for you
+
+To measure time between a recorded escalation and its answer or withdrawal, select the wrapper session:
+
+```sh
+trail session-waits --session SESSION_ID
+```
+
+Trail opens its existing database read-only and examines up to 4,096 approval records for that session.
+It uses the decision that sent the request to you as the start of the wait.
+Overlapping requests count once. Missing timestamps, conflicting records, and open escalations contribute no estimated seconds.
+If no interval has both endpoints, `person_wait_seconds_observed` is null.
+
+You can also read one saved JSON page from the host's `GET /v2/events` endpoint:
+
+```sh
+trail session-waits --session SESSION_ID --events-page --host HOST --log LOG --after 0 < page.json
+```
+
+Use the host, log identity, and original request cursor from the capture you trust.
+Trail reads up to 500 events and 1 MiB without opening the database.
+The report counts internal working, idle, and Needs You observations for that wrapper and identifies retention gaps.
+Filtered pages and approval records cover only the transitions they contain. Neither source establishes how long a session was inactive.
+The output contains counts, observed durations, and cursor positions. Command text, reasons, names, and session identifiers stay out of the report.
+
 ## Buildlog exports
 
 To publish aggregate timing and fuel figures for reviewed public entries on [vapor.town/buildlog](https://vapor.town/buildlog), run:
