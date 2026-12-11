@@ -8,6 +8,8 @@
     {"name": "account", "path": "tests/**", "reason": "tests of the same code: the login at a provider, a kept sense"},
     {"name": "account", "path": "parity/**", "reason": "replays the Trail 0.1 interface, whose flags and JSON keys stay as released"},
     {"name": "task", "path": "src/**", "reason": "Vapor Trail's task groups exchanges under an outcome and a budget; the name of that concept waits on the owner"},
-    {"name": "task", "path": "parity/**", "reason": "replays the Trail 0.1 interface, whose commands and JSON keys stay as released"}
+    {"name": "task", "path": "parity/**", "reason": "replays the Trail 0.1 interface, whose commands and JSON keys stay as released"},
+    {"name": "task", "path": "tools/matched-work-journey.py", "reason": "exercises trail task and its persisted exchange group through the public CLI"},
+    {"name": "account", "path": "tools/matched-work-journey.py", "reason": "uses a generated provider login for the existing trail meter fields"}
   ]
 }

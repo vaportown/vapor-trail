@@ -230,6 +230,17 @@ pub fn command() -> Command {
             .arg(opt("budget").value_parser(finite_number))
             .arg(flag("validate-fuel").help("check earlier fuel estimates against later tasks of this kind")),
         )
+        .subcommand(
+            sub(
+                "work-comparison",
+                "compare matched work using indexed usage and an external output check",
+            )
+            .subcommand_required(true)
+            .subcommand(
+                sub("import", "record a comparison batch from standard input").after_long_help(include_str!("work_comparison/guide.md")),
+            )
+            .subcommand(sub("show", "show saved outcomes, Fuel, and measurement coverage").arg(Arg::new("id").required(true))),
+        )
         .subcommand(sub("turn-fuel", "compare a turn with earlier measured turns").arg(Arg::new("exchange").required(true)))
         .subcommand(sub("baseline", "show dated public plan/model measurements"))
         .subcommand(sub(
@@ -532,6 +543,11 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
             m.get_one::<u32>("expand").copied(),
             out,
         ),
+        "work-comparison" => match m.subcommand() {
+            Some(("import", _)) => print(out, &crate::work_comparison::import(db, std::io::stdin().lock())?),
+            Some(("show", sub)) => print(out, &crate::work_comparison::show(db, sub.get_one::<String>("id").unwrap())?),
+            _ => value("expected import or show"),
+        },
         "turn-fuel" => print(out, &crate::turn_fuel::compare(db, m.get_one::<String>("exchange").unwrap())?),
         "baseline" => print(out, &crate::pricing::benchmarks()),
         "mission-receipt" => mission::command(db, out),
@@ -621,6 +637,9 @@ where
             .map(|p| index::path_str(&index::normalize(Path::new(&p))))
             .unwrap_or_else(database_path);
         (|| -> Result<()> {
+            if name == "work-comparison" && sub.subcommand_name() == Some("show") {
+                return run(name, sub, &index::open_report_db(&path)?, &mut out);
+            }
             let db = index::open_db(&path)?;
             quota::schema(&db)?;
             tasks::schema(&db)?;
