@@ -546,6 +546,80 @@ fn indexed_chapters_verify_identity_before_showing_a_digest() {
 }
 
 #[test]
+fn completion_uses_only_a_successful_native_turn_and_its_original_time() {
+    use serde_json::{json, Value};
+    let home = Scratch::new();
+    let sessions = home.0.join(".codex/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let path = sessions.join("rollout-progress.jsonl");
+    let rows = [
+        ("session_meta", json!({"id":"fixture"})),
+        ("turn_context", json!({"turn_id":"first"})),
+        ("event_msg", json!({"type":"user_message","message":"Private synthetic question"})),
+        (
+            "response_item",
+            json!({"type":"message","role":"assistant","phase":"final_answer","content":"Tentative final"}),
+        ),
+        ("event_msg", json!({"type":"task_complete","last_agent_message":"Private reply"})),
+        ("event_msg", json!({"type":"task_complete","last_agent_message":"Private reply"})),
+        ("turn_context", json!({"turn_id":"second"})),
+        ("event_msg", json!({"type":"user_message","message":"Other synthetic question"})),
+        ("event_msg", json!({"type":"task_complete","error":{"message":"stop"}})),
+        ("event_msg", json!({"type":"task_complete","turn_id":"second"})),
+        (
+            "event_msg",
+            json!({"type":"task_complete","turn_id":"unrelated","last_agent_message":"Other reply"}),
+        ),
+        ("event_msg", json!({"type":"turn_aborted","turn_id":"first"})),
+    ];
+    let encode = |n: usize| {
+        rows[..n]
+            .iter()
+            .enumerate()
+            .map(|(i, (kind, body))| json!({"timestamp": format!("2024-01-01T00:00:{i:02}.125Z"), "type":kind,"payload":body}).to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n"
+    };
+    fs::write(&path, encode(4)).unwrap();
+    let db = home.db();
+    assert!(trail(&home.0, &["--db", &db, "sync", "--codex", path.to_str().unwrap()], b"")
+        .status
+        .success());
+    let list: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "list"], b"").stdout).unwrap();
+    let sid = list["exchanges"][0]["session_id"].as_str().unwrap();
+    let query = || trail(&home.0, &["--db", &db, "chapters", "--from-session", sid, "--completion-only"], b"");
+    let report = || {
+        let out = query();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(report(), json!({"latest_completed":null}));
+    use std::fs::OpenOptions;
+    for n in 5..=rows.len() {
+        OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(&encode(n).as_bytes()[encode(n - 1).len()..])
+            .unwrap();
+        assert_eq!(
+            report(),
+            json!({"latest_completed":{"exchange_id":list["exchanges"][0]["id"],"ended_at_ms":1704067204125_u64}})
+        );
+    }
+    // A rewrite on the same inode that also grows fails the original cursor anchors.
+    fs::write(
+        &path,
+        encode(rows.len()).replace("Private synthetic question", "Rewritten synthetic question"),
+    )
+    .unwrap();
+    assert!(!query().status.success());
+    fs::remove_file(&path).unwrap();
+    assert!(!query().status.success());
+}
+
+#[test]
 fn summary_source_orders_a_native_turn_and_rechecks_its_revision() {
     use serde_json::{json, Value};
     let home = Scratch::new();

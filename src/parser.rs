@@ -595,6 +595,7 @@ pub struct Decoder<'a> {
     pub s: State,
     capture_all: bool,
     pub(crate) check_final_privacy: bool,
+    pub(crate) record_completions: bool,
     retained_text: Retained,
     retained_source: Option<String>,
     keep_text: bool,
@@ -613,6 +614,7 @@ impl<'a> Decoder<'a> {
             s: state,
             capture_all: keep_text,
             check_final_privacy: false,
+            record_completions: false,
             retained_text,
             retained_source: None,
             keep_text: keep,
@@ -771,6 +773,19 @@ impl<'a> Decoder<'a> {
         }
         if self.inspect_final() && final_text.as_deref().is_some_and(|f| !f.is_empty() && MAIL.is_match(f)) {
             self.block()?;
+        }
+        // A late tool or repeated final message can advance exchanges.ended. The
+        // metadata reader needs the time of the first actual successful finish.
+        if let Some(status) = status.filter(|_| self.record_completions) {
+            let exchange = bind(&self.s["exchange"]);
+            if status == "completed" && final_text.as_ref().is_some_and(|text| !text.trim().is_empty()) {
+                self.exec(
+                    "INSERT OR IGNORE INTO completion_times(exchange,stamp) VALUES(?,?)",
+                    vec![exchange, real(stamp)],
+                )?;
+            } else if status != "completed" {
+                self.exec("DELETE FROM completion_times WHERE exchange=?", vec![exchange])?;
+            }
         }
         let keep = self.keep_text && !truthy_opt(self.s.get("mail"));
         self.writes.execute(
@@ -1296,10 +1311,24 @@ impl<'a> Decoder<'a> {
             };
             return self.exchange(Some(t), &identity, Some(&msg), false);
         }
+        if self.record_completions
+            && p.get("turn_id")
+                .is_some_and(|id| get_str(&self.s, "turn") != Some(&key_of(Some(id))))
+        {
+            return Ok(());
+        }
         let phase = p.get("phase").and_then(Value::as_str);
         if typ == Some("response_item") && event == Some("message") && role == Some("assistant") {
             let final_text = (phase == Some("final_answer") && self.inspect_final()).then(|| text_content(p.get("content")));
-            self.activity(t, (phase == Some("final_answer")).then_some("completed"), final_text)?;
+            // Codex may still abort after emitting final-answer text. Its subsequent
+            // task/turn completion is the receipt used by the notification reader.
+            self.activity(
+                t,
+                (phase == Some("final_answer") && !self.record_completions).then_some("completed"),
+                final_text,
+            )?;
+        } else if self.record_completions && typ == Some("event_msg") && event == Some("error") {
+            self.activity(t, Some("failed"), None)?;
         } else if typ == Some("event_msg") && matches!(event, Some("task_complete" | "turn_complete" | "turn_aborted" | "task_aborted")) {
             let status = if event.unwrap().contains("aborted") {
                 "interrupted"
@@ -1498,7 +1527,12 @@ impl<'a> Decoder<'a> {
         let final_text = (is_final && self.inspect_final())
             .then(|| text_content(parts))
             .filter(|text| handback.is_none() || !text.is_empty());
-        self.activity(t, is_final.then_some("completed"), final_text)?;
+        let status = if self.record_completions && (synthetic || truthy_opt(row.get("isApiErrorMessage")) || truthy_opt(row.get("error"))) {
+            Some("failed")
+        } else {
+            is_final.then_some("completed")
+        };
+        self.activity(t, status, final_text)?;
         if let Some(part) = handback {
             let tool = part.get("id").cloned().unwrap_or(Value::Null);
             self.s.insert("handback".into(), Value::Array(vec![message_key, tool]));
@@ -1616,7 +1650,11 @@ impl<'a> Decoder<'a> {
                 vec![text(&self.source), bind(&self.s["exchange"])],
             )?;
         }
-        let status = if is_final {
+        let status = if self.record_completions
+            && (truthy_opt(row.get("error")) || row.get("status").and_then(Value::as_str).is_some_and(|s| s != "DONE"))
+        {
+            None
+        } else if is_final {
             Some("completed")
         } else if candidate {
             Some("inferred")

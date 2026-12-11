@@ -34,11 +34,13 @@ pub(crate) struct Source {
     pub(crate) harness: String,
     project: Option<String>,
     signature: (String, String, i64, String),
+    head: Option<String>,
+    anchor: Option<String>,
 }
 
 pub(crate) fn source(db: &Connection, sid: &str) -> Result<Option<Source>> {
     let mut stmt = db.prepare(
-        "SELECT src,harness,project,dev,inode,size,mtime,kind='parent' AND skipped=0 AND size=cursor
+        "SELECT src,harness,project,dev,inode,size,mtime,kind='parent' AND skipped=0 AND size=cursor,head,anchor
          FROM sources WHERE active=1 AND sid=? LIMIT 2",
     )?;
     let mut rows = stmt.query([sid])?;
@@ -54,6 +56,8 @@ pub(crate) fn source(db: &Connection, sid: &str) -> Result<Option<Source>> {
         harness: row.get(1)?,
         project: row.get(2)?,
         signature: (dev, inode, size, mtime),
+        head: row.get(8)?,
+        anchor: row.get(9)?,
     };
     Ok(rows.next()?.is_none().then_some(result))
 }
@@ -80,9 +84,26 @@ pub(crate) fn reread(s: &Source, sid: &str, path: Option<PathBuf>, ids: &[String
             return None;
         }
         let tmp = index::open_db(":memory:").ok()?;
-        index::read_selected(&tmp, &s.harness, &path, ids, mode).ok()?;
+        if mode == index::TextRead::Completion {
+            tmp.execute_batch("CREATE TEMP TABLE completion_times(exchange TEXT PRIMARY KEY, stamp REAL NOT NULL)")
+                .ok()?;
+        }
+        let prefix = if mode == index::TextRead::Completion {
+            Some((u64::try_from(s.signature.2).ok()?, s.head.as_deref()?, s.anchor.as_deref()?))
+        } else {
+            None
+        };
+        index::read_selected(&tmp, &s.harness, &path, ids, mode, prefix).ok()?;
         let live = source(&tmp, sid).ok()??;
-        (live.key == s.key).then_some((tmp, live.signature == s.signature))
+        // The completion read may follow the same growing native file. Its result
+        // comes entirely from the protected new replay, with the parent identity,
+        // privacy checks and unchanged-during-read check applied to those bytes.
+        let matches = live.signature == s.signature
+            || (mode == index::TextRead::Completion
+                && live.signature.0 == s.signature.0
+                && live.signature.1 == s.signature.1
+                && live.signature.2 > s.signature.2);
+        (live.key == s.key).then_some((tmp, matches))
     })
 }
 
