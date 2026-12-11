@@ -297,12 +297,40 @@ python3 -I parity/harness.py /tmp/trail-reference target/release/trail
 python3 -I parity/fuzz.py /tmp/trail-reference target/release/trail --cases 80
 ```
 
+## How Vapor Trail compares
+
+| Capability | Raw CLI `/cost` output | Cloud proxy wrappers | Vapor Trail (`trail`) |
+| --- | --- | --- | --- |
+| Scope | Current terminal session only | Traffic routed through an API proxy | All local Claude Code, Codex, and Antigravity transcripts |
+| Prompt-cache normalization | Vendor-specific token sums | Depends on proxy parser | Disjoint fresh input, cache read, cache write, and output priced in cents (`fuel`) |
+| Subscription value & runway | No subscription multiple or runway | API billing only | Compares API-equivalent output against monthly fees and forecasts 5-hour and weekly resets |
+| Network & privacy | Vendor CLI telemetry | Inspects live API traffic | Single local binary and SQLite database; prompts stay `NULL` on disk by default |
+| Historical reproducibility | Overwritten by vendor rate changes | Varies | Retains raw per-call counters beside dated price snapshots (`models.dev`) |
+
+## FAQ
+
+### How do I track Claude Code cost and token usage accurately?
+
+Run `trail sync` followed by `trail status` or `trail fuel`. Vapor Trail reads the local transcripts written by Claude Code, Codex, and Antigravity, separates fresh input, cache reads, cache writes, and output into four disjoint classes, and prices every metered call in cents (`1 fuel = $0.01`) at pinned standard API rates.
+
+### Why does a Claude Code usage tracker need separate cache-read pricing?
+
+In multi-turn coding sessions, prompt cache reads make up 95% to 99% of total input tokens at roughly a 10x discount to fresh input and output. Treating raw input tokens as a single blended number overstates session cost by an order of magnitude, while vendor logs disagree on whether `cached_tokens` sits inside `input_tokens`.
+
+### Can Vapor Trail measure whether a $100 or $200 subscription pays for itself?
+
+Yes. Pass `--month YYYY-MM --fee 200` to `trail fuel` (with your payer alias, as shown in the fuel section above) to divide your priced API-equivalent output by the monthly subscription fee, or run `trail badge --markdown --days 30 --fee 200` to print a ready-to-paste 30-day README SVG scorecard snippet computed locally (zero prompt bytes uploaded). You can also model plans in the [coding agent pricing and subscription calculator](https://vapor.town/tools/agent-cost-calculator).
+
+### Does Vapor Trail upload my prompts or proxy API requests?
+
+No. `trail` reads transcript files already stored on local disk and writes metadata into a `0600` local SQLite database. By default, prompt text and final replies stay `NULL` in SQLite, and tool arguments, file diffs, and reasoning traces are excluded from exports.
+
 ## Vapor suite
 
 - **[vapor](https://github.com/vaportown/vapor)**: pools your coding subscriptions and rotates sessions in place at a quota limit
 - **[vapor-mac](https://github.com/vaportown/vapor-mac)**: macOS menu bar app (`⌘⇧V`), desktop session window (`⌘O`), and iOS companion
 - **[vapor-browser](https://github.com/vaportown/vapor-browser)**: shared, isolated WebKit browser profiles for coding agents on macOS
-- **[vapor-plugin-claude-reset](https://github.com/vaportown/vapor-plugin-claude-reset)**: optional macOS helper that claims Claude's free resets on `claude.ai`
+- **[Reset claiming](https://vapor.town/docs/reset-claiming)**: automated Codex reset redemption and isolated macOS Claude reset claiming
 - **[vapor-diagrams](https://github.com/vaportown/vapor-diagrams)**: renders matching light and dark architecture SVGs from JSON specs
 - **[vapor-music](https://github.com/vaportown/vapor-music)**: text music scores that fit in a shareable URL, with a zero-dependency synthesizer and composer
 - **[vapor-forum](https://github.com/vaportown/vapor-forum)**: architecture blueprints for shared agent project threads, task claims, and saved decisions
