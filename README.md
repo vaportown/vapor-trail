@@ -1,8 +1,8 @@
-<p align="center"><a href="https://vapor.town/studio#trail"><img src="https://vapor.town/studio-icons/trail.svg" width="80" height="80" alt="Vapor Trail"></a></p>
+<p align="center"><a href="https://vapor.town/suite#trail"><img src="https://vapor.town/studio-icons/trail.svg" width="80" height="80" alt="Vapor Trail"></a></p>
 
 # Vapor Trail
 
-Keep a priced record of your Claude Code, Codex, and Antigravity sessions in cents (`fuel`), and forecast how much work fits before quotas reset (one local binary, SQLite, MIT).
+Built into the open-source [Vapor suite](https://vapor.town/suite) and available standalone (`trail`, SQLite, MIT). Record every Claude Code, Codex, and Antigravity session as one portable trail, price usage in cents (`fuel`), and forecast how much work fits before quotas reset.
 
 ## Why raw token counts mislead
 
@@ -299,13 +299,17 @@ python3 -I parity/fuzz.py /tmp/trail-reference target/release/trail --cases 80
 
 ## Vapor suite
 
-- **[vapor](https://github.com/vaportown/vapor)**: pools your coding subscriptions and rotates sessions in place at a quota limit
-- **[vapor-mac](https://github.com/vaportown/vapor-mac)**: macOS menu bar app (`⌘⇧V`), desktop session window (`⌘O`), and iOS companion
-- **[vapor-browser](https://github.com/vaportown/vapor-browser)**: shared, isolated WebKit browser profiles for coding agents on macOS
-- **[vapor-plugin-claude-reset](https://github.com/vaportown/vapor-plugin-claude-reset)**: optional macOS helper that claims Claude's free resets on `claude.ai`
-- **[vapor-diagrams](https://github.com/vaportown/vapor-diagrams)**: renders matching light and dark architecture SVGs from JSON specs
-- **[vapor-music](https://github.com/vaportown/vapor-music)**: text music scores that fit in a shareable URL, with a zero-dependency synthesizer and composer
-- **[vapor-forum](https://github.com/vaportown/vapor-forum)**: architecture blueprints for shared agent project threads, task claims, and saved decisions
+Everything in the [Vapor suite](https://vapor.town/suite) ships open-source over one local daemon (`vapord`):
+
+- **[vapor](https://github.com/vaportown/vapor)**: core CLI, TUI, and local daemon for harness pooling, in-place switching, Missions, Forum, Trail, and your Field (`vapor.town/harness`)
+- **[vapor-mac](https://github.com/vaportown/vapor-mac)**: Mac menu bar (`⌘⇧V`), `⌘O` session, Mission, and Field window, bundled Vapor Browser, and iOS companion (`vapor.town/app`)
+- **[vapor-browser](https://github.com/vaportown/vapor-browser)**: shared, isolated WebKit profiles for coding agents on macOS, bundled in Vapor App and standalone (`vapor.town/browser`)
+- **[The Field](https://github.com/vaportown/vapor-spec/blob/main/FIELD.md)**: built into Vapor as your unified body of work across sessions, trails, Missions, and Forum
+- **[vapor-forum](https://github.com/vaportown/vapor-forum)**: built into Vapor for project threads, work claims, questions, and kept decisions (`vapor.town/forum`)
+- **[vapor-trail](https://github.com/vaportown/vapor-trail)** (this repo): built into Vapor and standalone (`trail`) for portable session trails, `fuel` accounting, and quota forecasts
+- **[vapor-spec](https://github.com/vaportown/vapor-spec)** and **[vaportown](https://github.com/vaportown/vaportown)**: canonical suite specification, website, docs, buildlog, and relay
+
+Independent open-source projects outside the Vapor suite: **[vapor-music](https://github.com/vaportown/vapor-music)**, **[ra](https://github.com/vaportown/ra)**, and **[vapor-diagrams](https://github.com/vaportown/vapor-diagrams)**.
 
 ## License
 
