@@ -251,6 +251,36 @@ pub fn path_str(p: &Path) -> String {
 }
 
 /// Recognize a Trail database before permitting any SQLite writes or chmod.
+fn require_owned_database(info: &fs::Metadata) -> Result<()> {
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    if !info.file_type().is_file() || info.uid() != uid {
+        return value("Trail database must be an owner-controlled regular file");
+    }
+    Ok(())
+}
+
+/// Open a saved report without creating a database, migrating tables, or widening access.
+pub(crate) fn open_report_db(path: &str) -> Result<Connection> {
+    let path = expanduser(path);
+    require_owned_database(&fs::symlink_metadata(&path)?)?;
+    // macOS exposes temporary directories through /var. Resolve the directory only,
+    // leaving SQLite to reject a link in the final filename even if it changes.
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::Value("expected a Trail database filename".into()))?;
+    let target = fs::canonicalize(parent)?.join(name);
+    let db = Connection::open_with_flags(target, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+    db.busy_timeout(Duration::from_secs(30))?;
+    let app: i64 = db.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+    let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if app != APPLICATION_ID || !(1..=VERSION).contains(&version) {
+        return value("unknown Trail database format");
+    }
+    Ok(db)
+}
+
 pub fn open_db(path: &str) -> Result<Connection> {
     let memory = path == ":memory:";
     let mut mode = None;
@@ -269,11 +299,7 @@ pub fn open_db(path: &str) -> Result<Connection> {
             }
             Err(e) => return Err(e.into()),
         };
-        // SAFETY: getuid has no preconditions.
-        let uid = unsafe { libc::getuid() };
-        if !info.file_type().is_file() || info.uid() != uid {
-            return value("Trail database must be an owner-controlled regular file");
-        }
+        require_owned_database(&info)?;
         // Check the permanent header without opening an unrelated SQLite database,
         // which could otherwise recover its journal or create WAL sidecars.
         let mut header = Vec::with_capacity(100);
