@@ -560,7 +560,10 @@ fn completion_uses_only_a_successful_native_turn_and_its_original_time() {
             "response_item",
             json!({"type":"message","role":"assistant","phase":"final_answer","content":"Tentative final"}),
         ),
-        ("event_msg", json!({"type":"task_complete","last_agent_message":"Private reply"})),
+        (
+            "event_msg",
+            json!({"type":"task_complete","turn_id":"first","last_agent_message":null}),
+        ),
         ("event_msg", json!({"type":"task_complete","last_agent_message":"Private reply"})),
         ("turn_context", json!({"turn_id":"second"})),
         ("event_msg", json!({"type":"user_message","message":"Other synthetic question"})),
@@ -617,6 +620,50 @@ fn completion_uses_only_a_successful_native_turn_and_its_original_time() {
     assert!(!query().status.success());
     fs::remove_file(&path).unwrap();
     assert!(!query().status.success());
+}
+
+#[test]
+fn completion_withdraws_a_claude_or_antigravity_finish_when_the_same_exchange_fails() {
+    use serde_json::{json, Value};
+    for (flag, relative, prompt, success, failure) in [
+        (
+            "--claude",
+            ".claude/projects/sample/native.jsonl",
+            json!({"type":"user","sessionId":"fixture","uuid":"u","message":{"role":"user","content":"Synthetic request"},"timestamp":"2024-01-01T00:00:00Z"}),
+            json!({"type":"assistant","sessionId":"fixture","uuid":"a","message":{"role":"assistant","id":"x","model":"test","stop_reason":"end_turn","content":[{"type":"text","text":"Synthetic reply"}]},"timestamp":"2024-01-01T00:00:01Z"}),
+            json!({"type":"assistant","sessionId":"fixture","uuid":"b","isApiErrorMessage":true,"message":{"role":"assistant","model":"<synthetic>","stop_reason":"end_turn","content":[{"type":"text","text":"Synthetic failure"}]},"timestamp":"2024-01-01T00:00:02Z"}),
+        ),
+        (
+            "--agy",
+            ".gemini/antigravity-cli/brain/fixture/.system_generated/logs/transcript.jsonl",
+            json!({"type":"USER_INPUT","source":"USER","step_index":0,"content":"<USER_REQUEST>Synthetic request</USER_REQUEST>","created_at":"2024-01-01T00:00:00Z"}),
+            json!({"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","is_final":true,"step_index":1,"content":"Synthetic reply","created_at":"2024-01-01T00:00:01Z"}),
+            json!({"type":"PLANNER_RESPONSE","source":"MODEL","status":"FAILED","is_final":true,"step_index":2,"error":"Synthetic failure","created_at":"2024-01-01T00:00:02Z"}),
+        ),
+    ] {
+        let home = Scratch::new();
+        let path = home.0.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, format!("{prompt}\n{success}\n")).unwrap();
+        let db = home.db();
+        assert!(trail(&home.0, &["--db", &db, "sync", flag, path.to_str().unwrap()], b"")
+            .status
+            .success());
+        let list: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "list"], b"").stdout).unwrap();
+        let sid = list["exchanges"][0]["session_id"].as_str().unwrap();
+        let report = || {
+            let output = trail(&home.0, &["--db", &db, "chapters", "--from-session", sid, "--completion-only"], b"");
+            assert!(output.status.success(), "{flag}: {}", text(&output.stderr));
+            serde_json::from_slice::<Value>(&output.stdout).unwrap()
+        };
+        assert_eq!(
+            report(),
+            json!({"latest_completed":{"exchange_id":list["exchanges"][0]["id"],"ended_at_ms":1704067201000_u64}}),
+            "{flag}"
+        );
+        writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), "{failure}").unwrap();
+        assert_eq!(report(), json!({"latest_completed":null}), "{flag}");
+    }
 }
 
 #[test]

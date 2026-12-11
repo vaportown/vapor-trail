@@ -596,6 +596,7 @@ pub struct Decoder<'a> {
     capture_all: bool,
     pub(crate) check_final_privacy: bool,
     pub(crate) record_completions: bool,
+    codex_final_candidate: Option<String>,
     retained_text: Retained,
     retained_source: Option<String>,
     keep_text: bool,
@@ -615,6 +616,7 @@ impl<'a> Decoder<'a> {
             capture_all: keep_text,
             check_final_privacy: false,
             record_completions: false,
+            codex_final_candidate: None,
             retained_text,
             retained_source: None,
             keep_text: keep,
@@ -778,7 +780,11 @@ impl<'a> Decoder<'a> {
         // metadata reader needs the time of the first actual successful finish.
         if let Some(status) = status.filter(|_| self.record_completions) {
             let exchange = bind(&self.s["exchange"]);
-            if status == "completed" && final_text.as_ref().is_some_and(|text| !text.trim().is_empty()) {
+            let prior_final = self
+                .codex_final_candidate
+                .take()
+                .is_some_and(|id| self.s["exchange"].as_str() == Some(&id));
+            if status == "completed" && (prior_final || final_text.as_ref().is_some_and(|text| !text.trim().is_empty())) {
                 self.exec(
                     "INSERT OR IGNORE INTO completion_times(exchange,stamp) VALUES(?,?)",
                     vec![exchange, real(stamp)],
@@ -1320,6 +1326,9 @@ impl<'a> Decoder<'a> {
         let phase = p.get("phase").and_then(Value::as_str);
         if typ == Some("response_item") && event == Some("message") && role == Some("assistant") {
             let final_text = (phase == Some("final_answer") && self.inspect_final()).then(|| text_content(p.get("content")));
+            if self.record_completions && final_text.as_ref().is_some_and(|text| !text.trim().is_empty()) {
+                self.codex_final_candidate = self.s.get("exchange").and_then(Value::as_str).map(str::to_owned);
+            }
             // Codex may still abort after emitting final-answer text. Its subsequent
             // task/turn completion is the receipt used by the notification reader.
             self.activity(
@@ -1650,10 +1659,16 @@ impl<'a> Decoder<'a> {
                 vec![text(&self.source), bind(&self.s["exchange"])],
             )?;
         }
+        let native_status = row.get("status").and_then(Value::as_str);
         let status = if self.record_completions
-            && (truthy_opt(row.get("error")) || row.get("status").and_then(Value::as_str).is_some_and(|s| s != "DONE"))
-        {
-            None
+            && (truthy_opt(row.get("error"))
+                || matches!(
+                    native_status,
+                    Some("ERROR" | "FAILED" | "ABORTED" | "INTERRUPTED" | "CANCELLED" | "CANCELED")
+                )) {
+            Some("failed")
+        } else if self.record_completions && native_status.is_some_and(|s| s != "DONE") {
+            Some("open")
         } else if is_final {
             Some("completed")
         } else if candidate {
