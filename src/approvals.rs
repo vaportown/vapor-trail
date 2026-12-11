@@ -19,7 +19,7 @@
 use crate::error::{value, Result};
 use crate::py::object;
 use rusqlite::types::Value as Sql;
-use rusqlite::{params, params_from_iter, Connection};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde_json::{Map, Value};
 use std::sync::LazyLock;
 
@@ -37,6 +37,13 @@ const MAX_SECS: u64 = 253_402_300_799;
 
 static SAFE_ID: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9_.:@+-]{1,160}\z").unwrap());
 
+// Each state occurs at most once per ID. An answer outranks an inferred withdrawal,
+// and the first recorded answer wins even when later reports carry a later clock.
+const CURRENT_APPROVALS: &str = "SELECT a.rowid AS seq,a.* FROM vapor_approvals a WHERE a.rowid=(
+ SELECT b.rowid FROM vapor_approvals b WHERE b.approval_id=a.approval_id
+ ORDER BY CASE b.state WHEN 'reviewing' THEN 0 WHEN 'escalated' THEN 1 WHEN 'withdrawn' THEN 2 ELSE 3 END DESC,
+ b.rowid ASC LIMIT 1)";
+
 pub fn schema(db: &Connection) -> Result<()> {
     db.execute_batch(
         "
@@ -48,13 +55,24 @@ pub fn schema(db: &Connection) -> Result<()> {
          requested_at INTEGER NOT NULL, decided_at INTEGER,
          PRIMARY KEY(approval_id,state));
         CREATE INDEX IF NOT EXISTS vapor_approvals_session ON vapor_approvals(session,requested_at);
-        CREATE VIEW IF NOT EXISTS trail_approvals AS
-         SELECT a.rowid AS seq,a.* FROM vapor_approvals a WHERE a.rowid=(
-          SELECT b.rowid FROM vapor_approvals b WHERE b.approval_id=a.approval_id
-          ORDER BY CASE b.state WHEN 'reviewing' THEN 0 WHEN 'escalated' THEN 1 WHEN 'withdrawn' THEN 2 ELSE 3 END DESC,
-          coalesce(b.decided_at,b.requested_at) DESC, b.rowid DESC LIMIT 1);
     ",
     )?;
+    let view = format!("CREATE VIEW trail_approvals AS {CURRENT_APPROVALS}");
+    let installed: Option<String> = db
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type='view' AND name='trail_approvals'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if installed.as_ref() != Some(&view) {
+        db.execute_batch("SAVEPOINT approval_view")?;
+        if let Err(err) = db.execute_batch(&format!("DROP VIEW IF EXISTS trail_approvals; {view}")) {
+            db.execute_batch("ROLLBACK TO approval_view; RELEASE approval_view")?;
+            return Err(err.into());
+        }
+        db.execute_batch("RELEASE approval_view")?;
+    }
     Ok(())
 }
 
@@ -230,14 +248,15 @@ pub fn list(db: &Connection, session: Option<&str>, all: bool) -> Result<Value> 
     if !exists {
         return Ok(Value::Array(Vec::new()));
     }
-    let table = if all {
-        "(SELECT rowid AS seq,* FROM vapor_approvals)"
+    // A read-only trail may still have the view from an older writer.
+    let projection = if all {
+        "SELECT rowid AS seq,* FROM vapor_approvals"
     } else {
-        "trail_approvals"
+        CURRENT_APPROVALS
     };
     let mut sql = format!(
         "SELECT approval_id,state,session,provider,account,kind,summary,client_reason,cwd,
-         judge_provider,judge_model,judge_account,rationale,requested_at,decided_at FROM {table}"
+         judge_provider,judge_model,judge_account,rationale,requested_at,decided_at FROM ({projection})"
     );
     let mut args: Vec<Sql> = Vec::new();
     if let Some(s) = session {
@@ -354,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn approved_outranks_a_later_withdrawn_and_ties_go_to_the_later_decision() {
+    fn approval_outranks_a_later_withdrawal_and_the_first_answer_stands() {
         let db = db();
         let mut withdrawn = record_json("withdrawn");
         withdrawn["decided_at_secs"] = serde_json::json!(200);
@@ -367,6 +386,36 @@ mod tests {
         answered["decided_at_secs"] = serde_json::json!(90 + 20);
         record(&db2, &batch(&[answered, record_json("approved")]), true).unwrap();
         assert_eq!(list(&db2, None, false).unwrap()[0]["state"], "answered");
+    }
+
+    #[test]
+    fn first_answer_survives_conflicting_receipts_in_an_existing_trail() {
+        let db = db();
+        // This is the view installed by older releases. Reading history must work
+        // before the next writer upgrades it, including on a read-only connection.
+        db.execute_batch(
+            "DROP VIEW trail_approvals; CREATE VIEW trail_approvals AS
+             SELECT a.rowid AS seq,a.* FROM vapor_approvals a WHERE a.rowid=(
+              SELECT b.rowid FROM vapor_approvals b WHERE b.approval_id=a.approval_id
+              ORDER BY CASE b.state WHEN 'reviewing' THEN 0 WHEN 'escalated' THEN 1 WHEN 'withdrawn' THEN 2 ELSE 3 END DESC,
+              coalesce(b.decided_at,b.requested_at) DESC, b.rowid DESC LIMIT 1);",
+        )
+        .unwrap();
+        for (state, when) in [("withdrawn", 120), ("answered", 110), ("approved", 130), ("escalated", 150)] {
+            db.execute(
+                "INSERT INTO vapor_approvals(approval_id,state,session,provider,account,kind,requested_at,decided_at)
+                 VALUES('s/1',?,'s','claude','account','command',100,?)",
+                params![state, when],
+            )
+            .unwrap();
+        }
+        db.execute_batch("PRAGMA query_only=ON").unwrap();
+        assert_eq!(list(&db, Some("s"), false).unwrap()[0]["state"], "answered");
+        assert_eq!(list(&db, Some("s"), true).unwrap().as_array().unwrap().len(), 4);
+        db.execute_batch("PRAGMA query_only=OFF").unwrap();
+        schema(&db).unwrap();
+        let state: String = db.query_row("SELECT state FROM trail_approvals", [], |r| r.get(0)).unwrap();
+        assert_eq!(state, "answered");
     }
 
     #[test]
