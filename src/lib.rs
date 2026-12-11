@@ -28,6 +28,7 @@ pub mod pricing;
 pub mod py;
 pub mod quota;
 pub mod redaction_client;
+mod session_waits;
 pub mod status;
 pub mod tasks;
 pub mod turn_fuel;

@@ -293,6 +293,27 @@ pub fn command() -> Command {
                     .help("include the turn summaries in this chapter"),
             ),
         )
+        .subcommand(
+            sub("session-waits", "measure recorded approval waits for one wrapper session")
+                .arg(opt("session").required(true).help("Vapor wrapper session ID"))
+                .arg(
+                    flag("events-page")
+                        .requires_all(["host", "log", "after"])
+                        .help("read one saved host event page from stdin"),
+                )
+                .arg(opt("host").requires("events-page").help("expected host of the saved event page"))
+                .arg(
+                    opt("log")
+                        .requires("events-page")
+                        .help("expected log identity of the saved event page"),
+                )
+                .arg(
+                    opt("after")
+                        .requires("events-page")
+                        .value_parser(clap::value_parser!(u64))
+                        .help("original page cursor"),
+                ),
+        )
         .subcommand(sub("meter-batch", "record a JSON array of account observations from stdin"))
         .subcommand(
             sub("record-approvals", "record a JSON array of Vapor approval records from stdin")
@@ -548,6 +569,7 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
             Some(("show", sub)) => print(out, &crate::work_comparison::show(db, sub.get_one::<String>("id").unwrap())?),
             _ => value("expected import or show"),
         },
+        "session-waits" => print(out, &crate::session_waits::trail(db, m.get_one::<String>("session").unwrap())?),
         "turn-fuel" => print(out, &crate::turn_fuel::compare(db, m.get_one::<String>("exchange").unwrap())?),
         "baseline" => print(out, &crate::pricing::benchmarks()),
         "mission-receipt" => mission::command(db, out),
@@ -616,6 +638,15 @@ where
     }
     let result = if name == "licenses" {
         write!(out, "{}\n{}", LICENSE, LICENSE_MODELS_DEV).map_err(Error::from)
+    } else if name == "session-waits" && sub.get_flag("events-page") {
+        crate::session_waits::host(
+            std::io::stdin().lock(),
+            sub.get_one::<String>("session").unwrap(),
+            sub.get_one::<String>("host").unwrap(),
+            sub.get_one::<String>("log").unwrap(),
+            *sub.get_one::<u64>("after").unwrap(),
+        )
+        .and_then(|report| print(&mut out, &report))
     } else if name == "helper-receipt" {
         crate::pricing::helper_receipt(std::io::stdin().lock(), &mut out)
     } else if name == "chapters" && sub.get_one::<String>("from-session").is_none() {
@@ -637,7 +668,7 @@ where
             .map(|p| index::path_str(&index::normalize(Path::new(&p))))
             .unwrap_or_else(database_path);
         (|| -> Result<()> {
-            if name == "work-comparison" && sub.subcommand_name() == Some("show") {
+            if name == "session-waits" || (name == "work-comparison" && sub.subcommand_name() == Some("show")) {
                 return run(name, sub, &index::open_report_db(&path)?, &mut out);
             }
             let db = index::open_db(&path)?;
