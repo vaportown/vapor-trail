@@ -220,6 +220,11 @@ For a session already in your index, take its `session_id` from `trail list` and
 trail chapters --from-session SESSION_ID --expand 1
 ```
 
+Use `trail chapters --from-session SESSION_ID --completion-only` to check whether a session's own harness recorded a successful turn.
+The result contains its exchange ID and original Unix finish time in milliseconds, or `null` while there is no verified success.
+Trail checks the current transcript, including appended records, and returns an error if its source is unavailable or withheld.
+
+
 This produces one activity chapter from the parent session's recorded outcomes, usage records, and tool counts. It reads indexed metadata without loading transcript text or calling a model. Each turn links to its first exchange, which you can pass to `trail show` or `trail turn-fuel`. The `source` field reads `indexed_activity`. The chapter stops at the first unresolved turn, identified by `pending_from`. It groups segments of the same Codex turn and covers one native session at a time.
 
 To display topic summaries for that session, add the corresponding `exchange_id` to each digest in the earlier example. Supply only summaries you have already scrubbed for display.

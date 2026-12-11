@@ -260,6 +260,12 @@ pub fn command() -> Command {
                 "Read turn summaries from stdin or recorded activity from one indexed session",
             )
             .arg(
+                flag("completion-only")
+                    .requires("from-session")
+                    .conflicts_with_all(["expand", "verify-digests"])
+                    .help("read the latest successful turn identity and native completion time"),
+            )
+            .arg(
                 flag("verify-digests")
                     .requires("from-session")
                     .help("read supplied summaries from stdin and verify their exchange IDs"),
@@ -515,6 +521,9 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
                     m.get_flag("validate-fuel"),
                 )?,
             )
+        }
+        "chapters" if m.get_flag("completion-only") => {
+            crate::chapters::completion::read(db, m.get_one::<String>("from-session").unwrap(), out)
         }
         "chapters" => crate::chapters::indexed::read(
             db,

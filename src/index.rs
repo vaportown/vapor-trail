@@ -544,7 +544,7 @@ fn checked_cursor(state: &State) -> Result<bool> {
 
 /// Atomically advance a source cursor through full newline-terminated records.
 pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions) -> Result<(&'static str, u64)> {
-    sync_source(db, harness, path, opts, None, TextRead::Normal)
+    sync_source(db, harness, path, opts, None, TextRead::Normal, None)
 }
 
 /// Check batches of storage-bound text before writing decoded records and their cursor.
@@ -564,7 +564,7 @@ pub fn sync_file_checked(
     opts: &SyncOptions,
     check: &TextCheck<'_>,
 ) -> Result<(&'static str, u64)> {
-    sync_source(db, harness, path, opts, Some(check), TextRead::Normal)
+    sync_source(db, harness, path, opts, Some(check), TextRead::Normal, None)
 }
 
 fn history_source_unchanged(path: &Path, file: &File, before: &fs::Metadata) -> io::Result<bool> {
@@ -578,15 +578,23 @@ pub(crate) enum TextRead {
     Normal,
     Prompts,
     Turn,
+    Completion,
 }
 
 /// Replay just selected exchanges into a private memory database.
-pub(crate) fn read_selected(db: &Connection, harness: &str, path: &Path, ids: &[String], mode: TextRead) -> Result<()> {
+pub(crate) fn read_selected(
+    db: &Connection,
+    harness: &str,
+    path: &Path,
+    ids: &[String],
+    mode: TextRead,
+    prefix: Option<(u64, &str, &str)>,
+) -> Result<()> {
     let opts = SyncOptions {
         read_exchange: Some(ids.to_vec()),
         ..Default::default()
     };
-    sync_source(db, harness, path, &opts, None, mode)?;
+    sync_source(db, harness, path, &opts, None, mode, prefix)?;
     Ok(())
 }
 
@@ -597,6 +605,7 @@ fn sync_source(
     opts: &SyncOptions,
     check: Option<&TextCheck<'_>>,
     mode: TextRead,
+    prefix: Option<(u64, &str, &str)>,
 ) -> Result<(&'static str, u64)> {
     let path = normalize(path);
     let live_key = key(&[harness, &path_str(&absolute(&path))]);
@@ -626,6 +635,14 @@ fn sync_source(
     let size = info.size();
     if mode != TextRead::Normal && size > crate::history::MAX_SOURCE_BYTES {
         return value("History source exceeds the replay limit");
+    }
+    if let Some((cursor, head, anchor)) = prefix {
+        if cursor > size
+            || digest_at(&mut f, 0, ANCHOR.min(cursor))? != head
+            || digest_at(&mut f, cursor.saturating_sub(ANCHOR), ANCHOR.min(cursor))? != anchor
+        {
+            return value("The completion source changed");
+        }
     }
     let mtime_ns = i128::from(info.mtime()) * 1_000_000_000 + i128::from(info.mtime_nsec());
     let signature = (info.dev().to_string(), info.ino().to_string(), size as i64, mtime_ns.to_string());
@@ -774,6 +791,7 @@ fn sync_source(
             let mut dec = Decoder::new(db, src.clone(), state, keep_text, retained);
             dec.writes = writes;
             dec.check_final_privacy = mode != TextRead::Normal;
+            dec.record_completions = mode == TextRead::Completion;
             if staging && retain_prior {
                 dec.retain_from(&live_key)?;
             }

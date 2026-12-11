@@ -5,6 +5,7 @@
 //! turn number is stable across harness switches. A revision changes whenever
 //! its input, including the previous turn's running chapter summary, changes.
 
+pub mod completion;
 pub mod indexed;
 pub mod input;
 
