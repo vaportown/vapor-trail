@@ -25,7 +25,7 @@ fn send(db: &Connection, body: Value) -> Result<Value> {
 }
 
 fn attempt(id: &str, task: &str, exchange: Option<&str>) -> Value {
-    json!({"id":id,"task":task,"step":["parent","child"],"pass":"run-1","outcome":"aborted","exchange":exchange,"cpu_us":null})
+    json!({"id":id,"task":task,"step":["parent","child"],"pass":"mission-00000000000000000000000000000001","outcome":"aborted","exchange":exchange,"cpu_us":null})
 }
 
 fn linked(db: &Connection, source: &str, exchange: &str, owner: &str, call: &str) {

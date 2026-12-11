@@ -124,8 +124,16 @@ fn identifier(text: &str) -> bool {
         && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
 }
 
+fn lowercase_hex(text: &str, length: usize) -> bool {
+    text.len() == length && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn digest(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    lowercase_hex(text, 64)
+}
+
+fn mission_pass(id: &str) -> bool {
+    id.strip_prefix("mission-").is_some_and(|suffix| lowercase_hex(suffix, 32))
 }
 
 impl Manifest {
@@ -165,13 +173,14 @@ fn load(db: &Connection, id: &str) -> Result<Option<Saved>> {
     let body: Option<String> = db
         .query_row("SELECT body FROM work_comparisons_v1 WHERE id=?", [id], |row| row.get(0))
         .optional()?;
-    body.map(|s| serde_json::from_str(&s).map_err(Error::from)).transpose()
+    body.map(|s| serde_json::from_str(&s).map_err(|_| Error::Value("invalid saved comparison".into())))
+        .transpose()
 }
 
 impl Saved {
     fn add_attempt(&mut self, db: &Connection, receipt: Attempt, claimed: &mut BTreeSet<String>) -> Result<()> {
         if !identifier(&receipt.id)
-            || !identifier(&receipt.pass)
+            || !mission_pass(&receipt.pass)
             || !(1..=12).contains(&receipt.step.len())
             || !receipt.step.iter().all(|part| identifier(part))
             || receipt.exchange.as_ref().is_some_and(|s| !identifier(s))
@@ -256,7 +265,14 @@ pub fn import(db: &Connection, source: impl Read) -> Result<Value> {
     if bytes.len() > MAX_BATCH_BYTES {
         return value("comparison batch exceeds 256 KiB");
     }
-    let batch: Batch = serde_json::from_slice(&bytes)?;
+    let batch: Batch = serde_json::from_slice(&bytes).map_err(|error| {
+        // Serde's detailed errors can quote unrecognized fields and enum values verbatim.
+        Error::Value(format!(
+            "invalid comparison batch at line {}, column {}",
+            error.line(),
+            error.column()
+        ))
+    })?;
     batch.manifest.validate()?;
     if batch.attempts.len() > MAX_ATTEMPTS
         || batch.seals.len() > 2 * MAX_CASES

@@ -96,7 +96,9 @@ def journey(binary, home):
         result = subprocess.run(base + list(args), input=encode(body) if body is not None else b"",
                                 capture_output=True, env=env, timeout=15)
         assert (result.returncode == 0) == success, (args, result.stderr.decode())
-        return json.loads(result.stdout) if success and result.stdout.strip() else None
+        if not success:
+            return result.stderr.decode()
+        return json.loads(result.stdout) if result.stdout.strip() else None
 
     assert not (home / "trail.sqlite3").exists()
     cli("work-comparison", "show", "absent", success=False)
@@ -140,7 +142,7 @@ def journey(binary, home):
                         identity = f"{task}-worker-{index}-attempt-{serial}"
                         outcome = {"interrupt": "interrupted", "fail": "failed", None: "completed"}[fault]
                         attempt = {"id": identity, "task": task, "step": ["aggregate", f"shard-{index}"],
-                                   "pass": f"pass-{task}-{serial}", "outcome": outcome, "cpu_us": cpu_us}
+                                   "pass": "mission-" + digest([task, serial])[:32], "outcome": outcome, "cpu_us": cpu_us}
                         attempts.append(attempt)
                         case_attempts.append(identity)
                         synthetic_transcript(transcripts / f"{identity}.jsonl", identity,
@@ -162,6 +164,14 @@ def journey(binary, home):
             "--used", str(percentage), "--at", str(when), "--reset", "200")
     windows = [{"arm": "solo", "provider": "openai", "bucket": "short", "account": "fixture-payer",
                 "start_at": 100, "end_at": 110}]
+    # Rejected fields and enum values must stay out of CLI diagnostics.
+    sentinel = "private-rejected-field-or-value"
+    for rejected in ({"manifest": manifest, sentinel: 17},
+                     {"manifest": manifest, "attempts": [dict(attempts[0], outcome=sentinel)]}):
+        error = cli("work-comparison", "import", body=rejected, success=False)
+        assert sentinel not in error and "invalid comparison batch at line" in error
+    cli("work-comparison", "import", body={"manifest": manifest, "attempts": [
+        dict(attempts[0], **{"pass": "not-a-mission-run"})]}, success=False)
     # Two simultaneous deliveries can race after a transfer. Each runs a fresh CLI process.
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(ingest, attempts=attempts[:1]) for _ in range(2)]
