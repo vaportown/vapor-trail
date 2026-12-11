@@ -243,7 +243,7 @@ When a client stops to ask before it runs a command or edits a file, Vapor can a
 trail approvals --session SESSION_ID
 ```
 
-The command line, the client's reason, the working folder, and the judge's reason are stored only when Vapor passes `--include-text`. Without it, Trail keeps the action kind, the outcome, the judge's provider and model, and the times. `--all` lists every recorded state instead of the latest one.
+The command line, the client's reason, the working folder, and the judge's reason are stored only when Vapor passes `--include-text`. Without it, Trail keeps the action kind, the outcome, the judge's provider and model, and the times. The session shows the first recorded answer, including an answer reported after the session closed. Use `--all` to read each reported state.
 
 ## Buildlog exports
 
