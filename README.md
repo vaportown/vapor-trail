@@ -224,6 +224,8 @@ Use `trail chapters --from-session SESSION_ID --completion-only` to check whethe
 The result contains its exchange ID and original Unix finish time in milliseconds, or `null` while there is no verified success.
 Trail checks the current transcript, including appended records, and returns an error if its source is unavailable or withheld.
 
+Use `trail chapters --from-session SESSION_ID --current-completion` to check the newest turn. The reply carries its exchange ID, native completion time and source revision. A newer open, interrupted or failed exchange yields `{"current_completed":null}`. A changed or withheld source can be unavailable. The command rereads the bounded parent transcript locally. The revision fingerprints the source identity, file metadata and cursor anchors. A caller acting later must read the current turn again. A wrapper that already has a receipt for a particular transcript can require its registered source using `--source-key KEY`, the first 24 lowercase SHA-256 hex digits of the harness name, a colon and the canonical UTF-8 path. The indexed spelling may use a directory alias. The reader checks the physical path before and after replay and also verifies the currently indexed file identity. A mismatch is unavailable.
+
 
 This produces one activity chapter from the parent session's recorded outcomes, usage records, and tool counts. It reads indexed metadata without loading transcript text or calling a model. Each turn links to its first exchange, which you can pass to `trail show` or `trail turn-fuel`. The `source` field reads `indexed_activity`. The chapter stops at the first unresolved turn, identified by `pending_from`. It groups segments of the same Codex turn and covers one native session at a time.
 
