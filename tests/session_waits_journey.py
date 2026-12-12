@@ -107,6 +107,69 @@ def main(binary):
         empty_report = run(["session-waits","--session","absent"])["review_decisions"]
         assert empty_report["requests_observed"] == 0 and empty_report["approved"]["p95_seconds"] is None
         assert captured["review_decisions"] == report["review_decisions"]
+        # Each launch choice has its own scope and lifetime, independent of model approvals.
+        def launch(seq, ordinal, kind, phase, at):
+            ident = "a" * 64 + f".{ordinal}.{kind}"
+            data = dict(wrapper_session=session, choice_id=ident, kind=kind, phase=phase)
+            out = event(seq,"approval.launch.observed","approval/"+ident,data)
+            return dict(out,source="daemon",refs={"session":session},time=at,received=at)
+        begin = "2024-02-29T23:59:59.975Z"
+        written = "2024-03-01T00:00:00.010Z"
+        advanced = "2024-03-01T00:00:00.026Z"
+        records = [
+            launch(1,1,"folder_trust","presented",begin),
+            launch(2,1,"folder_trust","input_written",written),
+            launch(3,1,"folder_trust","input_written",written),
+            launch(4,1,"folder_trust","client_advanced",advanced),
+            launch(5,2,"folder_trust","client_advanced",advanced),
+            launch(6,3,"folder_trust","input_written",written),
+            launch(7,3,"folder_trust","outcome_unknown",advanced),
+            launch(8,4,"copy_conversation","waiting_for_person",begin),
+            launch(9,4,"copy_conversation","withdrawn",written),
+            launch(10,5,"confirm_copy","input_written",advanced),
+            launch(11,5,"confirm_copy","client_advanced",written),
+            dict(launch(12,6,"folder_trust","input_written",written), trust="declared"),
+            dict(launch(13,7,"folder_trust","input_written",written), source="plugin"),
+        ]
+        def choices(events):
+            return dict(page, events=events, gap=None, next=events[-1]["seq"], head=events[-1]["seq"])
+        read = run(page_cmd, choices(records))
+        assert read["review_decisions"]["requests_observed"] == 0
+        kinds = read["launch_choices"]
+        assert kinds["choices_observed"] == 5
+        folder = kinds["by_kind"]["folder_trust"]
+        assert folder["choices_observed"] == 3 and folder["phases"]["input_written"] == 2
+        assert folder["phases"]["client_advanced"] == 2 and folder["phases"]["outcome_unknown"] == 1
+        assert folder["input_to_advance_ms"] == dict(timed=1,p50_ms=16,p95_ms=16,max_ms=16)
+        assert kinds["by_kind"]["copy_conversation"]["phases"] == dict(waiting_for_person=1,withdrawn=1)
+        assert kinds["by_kind"]["confirm_copy"]["input_to_advance_ms"]["timed"] == 0
+        # Two endpoints with unreliable clocks retain both observed phases, without a latency.
+        for bad_time in ("2024-02-30T23:59:59.975Z","2024-03-01T24:00:00.010Z",
+                         "2024-03-01T00:00:00Z",None):
+            sample=[records[1],dict(records[3],time=bad_time,received=bad_time)]
+            out=run(page_cmd,choices(sample))["launch_choices"]["by_kind"]["folder_trust"]
+            assert out["phases"] == dict(input_written=1,client_advanced=1)
+            assert out["input_to_advance_ms"] == dict(timed=0,p50_ms=None,p95_ms=None,max_ms=None)
+        for extra in [launch(14,1,"folder_trust","outcome_unknown",advanced),
+                      launch(14,1,"folder_trust","input_written",advanced)]:
+            out=run(page_cmd,choices([records[1],records[3],extra]))["launch_choices"]["by_kind"]["folder_trust"]
+            assert out["choices_observed"]==1 and out["input_to_advance_ms"]["timed"]==0
+        for phases in (["presented","input_written","waiting_for_person","client_advanced"],
+                       ["input_written","client_advanced","waiting_for_person"]):
+            receipts=[launch(i+1,8,"folder_trust",phase,advanced) for i,phase in enumerate(phases)]
+            out=run(page_cmd,choices(receipts))["launch_choices"]["by_kind"]["folder_trust"]
+            assert out["phases"] == dict.fromkeys(phases,1)
+            assert out["input_to_advance_ms"]["timed"]==0
+        assert report["launch_choices"] is None
+        assert "a"*64 not in json.dumps(read) and session not in json.dumps(read)
+        for changed in [dict(records[0], refs={"session":"different"}),
+                        dict(records[0], subject="approval/unknown"),
+                        dict(records[0], data=dict(records[0]["data"],kind="confirm_copy"))]:
+            run(page_cmd,choices([changed]),success=False,path=empty)
+        for tail in ("0.folder_trust","01.folder_trust","4097.folder_trust","1.other"):
+            bad_id="a"*64+"."+tail
+            changed=dict(records[0], subject="approval/"+bad_id, data=dict(records[0]["data"],choice_id=bad_id))
+            run(page_cmd,choices([changed]),success=False,path=empty)
         # The source is explicitly capped. A partial answer could double-count or miss a terminal state.
         for base in range(0,4100,1000):
             many = [rec(i,"escalated",10,20,"busy") for i in range(base,min(base+1000,4100))]

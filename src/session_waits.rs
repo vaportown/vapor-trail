@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Read;
 
+mod launch;
+
 const MAX_ROWS: usize = 4096;
 const MAX_HOST_EVENTS: usize = 500;
 const MAX_PAGE: u64 = 1_048_576;
@@ -39,6 +41,11 @@ struct Approval {
     conflict: bool,
 }
 
+/// Nearest rank on an already sorted, bounded sample.
+fn percentile(samples: &[u64], percent: usize) -> Option<u64> {
+    (samples.len() * percent).div_ceil(100).checked_sub(1).map(|i| samples[i])
+}
+
 #[derive(Default)]
 struct DecisionTimes {
     observed: usize,
@@ -56,9 +63,8 @@ impl DecisionTimes {
     fn report(mut self) -> Value {
         self.seconds.sort_unstable();
         let timed = self.seconds.len();
-        let percentile = |percent: usize| (timed * percent).div_ceil(100).checked_sub(1).map(|index| self.seconds[index]);
         json!({"observed": self.observed, "timed": timed,
-            "p50_seconds": percentile(50), "p95_seconds": percentile(95), "max_seconds": self.seconds.last()})
+            "p50_seconds": percentile(&self.seconds, 50), "p95_seconds": percentile(&self.seconds, 95), "max_seconds": self.seconds.last()})
     }
 }
 
@@ -109,6 +115,7 @@ impl ReviewDecisions {
 #[derive(Default)]
 struct Evidence {
     approvals: BTreeMap<String, Approval>,
+    choices: launch::Choices,
     working: usize,
     idle: usize,
     needs_you: usize,
@@ -181,6 +188,7 @@ impl Evidence {
         json!({
             "version": 1, "source": source, "coverage": coverage,
             "review_decisions": reviews.report(self.approvals.len()),
+            "launch_choices": (source == "host_page").then(|| self.choices.report()),
             "person_wait_seconds_observed": (!intervals.is_empty()).then_some(seconds),
             "answered_after_escalation": closed_answer, "withdrawn_after_escalation": closed_withdrawal,
             "without_recorded_escalation": no_escalation, "unknown_waits": unknown,
@@ -247,6 +255,9 @@ struct Gap {
 }
 #[derive(Deserialize)]
 struct Event {
+    source: Option<String>,
+    received: Option<String>,
+    time: Option<String>,
     seq: u64,
     host: String,
     #[serde(rename = "type")]
@@ -311,6 +322,7 @@ pub(crate) fn host(input: impl Read, session: &str, host: &str, log: &str, after
                 }
                 evidence.add(session, &row.approval_id, row.state, row.requested_at, row.decided_at)?;
             }
+            "approval.launch.observed" => evidence.choices.add(event, session)?,
             "session.activity.changed" => {
                 let subject_ok = match event.refs.session.as_deref() {
                     None => event.subject.strip_prefix("wrapper-session/") == Some(session),
