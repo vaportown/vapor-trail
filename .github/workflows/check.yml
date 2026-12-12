@@ -2,6 +2,9 @@ name: Trail checks
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+concurrency:
+  group: trail-checks-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_TERM_COLOR: always
   # The Python implementation this binary replaced. The parity jobs replay its test suite.
@@ -40,6 +43,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Format, lint, and test
         run: |
           cargo fmt --check
@@ -72,13 +77,66 @@ jobs:
         run: |
           cargo run --locked --example refresh_prices -- reference/models.dev-2026-12-06.json.gz --date 2026-12-06 --out "$RUNNER_TEMP/rates.json"
           cmp "$RUNNER_TEMP/rates.json" data/rates.json
-      - name: Replay the Trail 0.1 test suite against the binary
+      - name: Replay the Trail 0.1 test suite and differential fuzzing against the binary
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/reference"
           git archive "$REFERENCE_COMMIT" trail tests | tar -x -C "$RUNNER_TEMP/reference"
-          python3 -I parity/harness.py "$RUNNER_TEMP/reference" target/release/trail
-      - name: Differential fuzzing against Trail 0.1
-        run: python3 -I parity/fuzz.py "$RUNNER_TEMP/reference" target/release/trail --cases 80 --seed "$GITHUB_RUN_NUMBER"
+          python3 -I -B - "$RUNNER_TEMP/reference" "$GITHUB_RUN_NUMBER" <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          import os
+          import signal
+          import subprocess
+          import sys
+
+          ref, seed = sys.argv[1], sys.argv[2]
+          suites = [
+              (["python3", "-I", "-B", "-u", "parity/harness.py", ref, "target/release/trail"], 300),
+              (["python3", "-I", "-B", "-u", "parity/fuzz.py", ref, "target/release/trail", "--cases", "80", "--seed", seed], 300),
+          ]
+
+          def run_one(entry):
+              cmd, limit = entry
+              proc = subprocess.Popen(
+                  cmd,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.STDOUT,
+                  text=True,
+                  start_new_session=True,
+              )
+              try:
+                  out, _ = proc.communicate(timeout=limit)
+                  return cmd, proc.returncode, out, False
+              except subprocess.TimeoutExpired:
+                  try:
+                      os.killpg(proc.pid, signal.SIGKILL)
+                  except ProcessLookupError:
+                      pass
+                  out, _ = proc.communicate()
+                  return cmd, 124, out or "", True
+
+          with ThreadPoolExecutor(max_workers=len(suites)) as pool:
+              results = list(pool.map(run_one, suites))
+
+          failed = []
+          for cmd, code, out, timed_out in results:
+              sys.stdout.write(f"==> {' '.join(cmd)}\n")
+              if out:
+                  sys.stdout.write(out)
+                  if not out.endswith("\n"):
+                      sys.stdout.write("\n")
+              if timed_out:
+                  sys.stderr.write(f"TIMED OUT: {' '.join(cmd)}\n")
+                  failed.append((cmd, code))
+              elif code != 0:
+                  sys.stderr.write(f"FAILED (exit {code}): {' '.join(cmd)}\n")
+                  failed.append((cmd, code))
+          sys.stdout.flush()
+          sys.stderr.flush()
+          if failed:
+              cmd, code = failed[0]
+              raise subprocess.CalledProcessError(code, cmd)
+          PY
 
   musl:
     name: Test the static musl build (${{ matrix.target }})
@@ -109,6 +167,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test against the musl C library
         run: cargo test --locked --target "${{ matrix.target }}"
       - name: Build the release binary and check it is static
@@ -140,21 +199,77 @@ jobs:
             strings -n 8 "$binary" | grep -Fxq "$stamp"
             echo "build stamp from the commit found in the binary: $stamp"
           done
-      - name: Run the binary on Ubuntu 22.04, Debian 12, and Alpine
+      - name: Qualify containers, Trail 0.1 parity, and compile glibc comparison binary
+        env:
+          MUSL_TARGET: ${{ matrix.target }}
         run: |
+          set -euo pipefail
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
-          sh tools/smoke-linux-containers.sh "target/${{ matrix.target }}/release/trail" "$version"
-      - name: Replay the Trail 0.1 test suite against the binary
-        run: |
+          gnu="${MUSL_TARGET%-musl}-gnu"
+          binary="target/${MUSL_TARGET}/release/trail"
           mkdir -p "$RUNNER_TEMP/reference"
           git archive "$REFERENCE_COMMIT" trail tests | tar -x -C "$RUNNER_TEMP/reference"
-          python3 -I parity/harness.py "$RUNNER_TEMP/reference" "target/${{ matrix.target }}/release/trail"
-          python3 -I parity/fuzz.py "$RUNNER_TEMP/reference" "target/${{ matrix.target }}/release/trail" --cases 80 --seed "$GITHUB_RUN_NUMBER"
+          python3 -I -B - "$binary" "$version" "$RUNNER_TEMP/reference" "$GITHUB_RUN_NUMBER" "$gnu" <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          import os
+          import signal
+          import subprocess
+          import sys
+
+          binary, version, ref, seed, gnu = sys.argv[1:6]
+          suites = [
+              (["sh", "tools/smoke-linux-containers.sh", binary, version], 180),
+              (["python3", "-I", "-B", "-u", "parity/harness.py", ref, binary], 300),
+              (["python3", "-I", "-B", "-u", "parity/fuzz.py", ref, binary, "--cases", "80", "--seed", seed], 300),
+              (["cargo", "build", "--release", "--locked", "--target", gnu], 600),
+          ]
+
+          def run_one(entry):
+              cmd, limit = entry
+              proc = subprocess.Popen(
+                  cmd,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.STDOUT,
+                  text=True,
+                  start_new_session=True,
+              )
+              try:
+                  out, _ = proc.communicate(timeout=limit)
+                  return cmd, proc.returncode, out, False
+              except subprocess.TimeoutExpired:
+                  try:
+                      os.killpg(proc.pid, signal.SIGKILL)
+                  except ProcessLookupError:
+                      pass
+                  out, _ = proc.communicate()
+                  return cmd, 124, out or "", True
+
+          with ThreadPoolExecutor(max_workers=min(4, len(suites), os.cpu_count() or 2)) as pool:
+              results = list(pool.map(run_one, suites))
+
+          failed = []
+          for cmd, code, out, timed_out in results:
+              sys.stdout.write(f"==> {' '.join(cmd)}\n")
+              if out:
+                  sys.stdout.write(out)
+                  if not out.endswith("\n"):
+                      sys.stdout.write("\n")
+              if timed_out:
+                  sys.stderr.write(f"TIMED OUT: {' '.join(cmd)}\n")
+                  failed.append((cmd, code))
+              elif code != 0:
+                  sys.stderr.write(f"FAILED (exit {code}): {' '.join(cmd)}\n")
+                  failed.append((cmd, code))
+          sys.stdout.flush()
+          sys.stderr.flush()
+          if failed:
+              cmd, code = failed[0]
+              raise subprocess.CalledProcessError(code, cmd)
+          PY
       - name: Time a first sync, glibc and musl alternating on this runner (report only)
         run: |
           gnu="${{ matrix.target }}"
           gnu="${gnu%-musl}-gnu"
-          cargo build --release --locked --target "$gnu"
           python3 -I tools/time-sync.py "target/$gnu/release/trail" "target/${{ matrix.target }}/release/trail"
       - name: Prove pip picks a wheel that starts on new glibc, old glibc, and Alpine
         run: |
@@ -167,7 +282,7 @@ jobs:
 
   macos:
     name: Test on macOS
-    runs-on: macos-latest
+    runs-on: macos-latest # cost-lint: native-surface
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -175,4 +290,6 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked

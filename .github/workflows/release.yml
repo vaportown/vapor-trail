@@ -4,6 +4,9 @@ on:
     tags: ["v*"]
 permissions:
   contents: read
+concurrency:
+  group: trail-release-${{ github.ref }}
+  cancel-in-progress: false
 env:
   CARGO_TERM_COLOR: always
 jobs:
@@ -40,7 +43,7 @@ jobs:
             os: ubuntu-24.04-arm
             musl: true
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-latest # cost-lint: native-surface
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
