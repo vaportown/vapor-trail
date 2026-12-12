@@ -38,6 +38,16 @@ pub(crate) struct Source {
     anchor: Option<String>,
 }
 
+impl Source {
+    /// Bind a live reread to the exact indexed source, its file identity and byte anchors.
+    /// Only the digest crosses the command boundary.
+    pub(crate) fn revision(&self) -> Result<String> {
+        use sha2::{Digest, Sha256};
+        let bytes = serde_json::to_vec(&(&self.key, &self.signature, &self.head, &self.anchor))?;
+        Ok(format!("{:x}", Sha256::digest(bytes)))
+    }
+}
+
 pub(crate) fn source(db: &Connection, sid: &str) -> Result<Option<Source>> {
     let mut stmt = db.prepare(
         "SELECT src,harness,project,dev,inode,size,mtime,kind='parent' AND skipped=0 AND size=cursor,head,anchor

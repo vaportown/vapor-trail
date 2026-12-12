@@ -592,6 +592,15 @@ fn completion_uses_only_a_successful_native_turn_and_its_original_time() {
     let list: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "list"], b"").stdout).unwrap();
     let sid = list["exchanges"][0]["session_id"].as_str().unwrap();
     let query = || trail(&home.0, &["--db", &db, "chapters", "--from-session", sid, "--completion-only"], b"");
+    let current = || {
+        let out = trail(
+            &home.0,
+            &["--db", &db, "chapters", "--from-session", sid, "--current-completion"],
+            b"",
+        );
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
     let report = || {
         let out = query();
         assert!(out.status.success(), "{}", text(&out.stderr));
@@ -599,6 +608,7 @@ fn completion_uses_only_a_successful_native_turn_and_its_original_time() {
     };
     assert_eq!(report(), json!({"latest_completed":null}));
     use std::fs::OpenOptions;
+    let mut prior_signature = None;
     for n in 5..=rows.len() {
         OpenOptions::new()
             .append(true)
@@ -606,6 +616,21 @@ fn completion_uses_only_a_successful_native_turn_and_its_original_time() {
             .unwrap()
             .write_all(&encode(n).as_bytes()[encode(n - 1).len()..])
             .unwrap();
+        let tip = &current()["current_completed"];
+        if n <= 6 {
+            assert_eq!(tip["exchange_id"], list["exchanges"][0]["id"]);
+            assert_eq!(tip["ended_at_ms"], 1704067204125_u64);
+            assert_eq!(tip["source_revision"].as_str().unwrap().len(), 64);
+            assert_eq!(current()["current_completed"], *tip);
+            let signature = tip["source_revision"].as_str().unwrap().to_owned();
+            assert_ne!(prior_signature.as_ref(), Some(&signature));
+            prior_signature = Some(signature);
+        } else {
+            assert!(
+                tip.is_null(),
+                "a newer open, failed or aborted turn must mask the earlier success: {n}"
+            );
+        }
         assert_eq!(
             report(),
             json!({"latest_completed":{"exchange_id":list["exchanges"][0]["id"],"ended_at_ms":1704067204125_u64}})

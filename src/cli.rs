@@ -271,6 +271,12 @@ pub fn command() -> Command {
                 "Read turn summaries from stdin or recorded activity from one indexed session",
             )
             .arg(
+                flag("current-completion")
+                    .requires("from-session")
+                    .conflicts_with_all(["expand", "verify-digests", "completion-only"])
+                    .help("read a successful completion only for the newest native turn"),
+            )
+            .arg(
                 flag("completion-only")
                     .requires("from-session")
                     .conflicts_with_all(["expand", "verify-digests"])
@@ -554,9 +560,12 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
                 )?,
             )
         }
-        "chapters" if m.get_flag("completion-only") => {
-            crate::chapters::completion::read(db, m.get_one::<String>("from-session").unwrap(), out)
-        }
+        "chapters" if m.get_flag("completion-only") || m.get_flag("current-completion") => crate::chapters::completion::read(
+            db,
+            m.get_one::<String>("from-session").unwrap(),
+            m.get_flag("current-completion"),
+            out,
+        ),
         "chapters" => crate::chapters::indexed::read(
             db,
             m.get_one::<String>("from-session").unwrap(),
