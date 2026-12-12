@@ -271,6 +271,11 @@ pub fn command() -> Command {
                 "Read turn summaries from stdin or recorded activity from one indexed session",
             )
             .arg(
+                opt("source-key")
+                    .requires("current-completion")
+                    .help("require the exact registered native source identity"),
+            )
+            .arg(
                 flag("current-completion")
                     .requires("from-session")
                     .conflicts_with_all(["expand", "verify-digests", "completion-only"])
@@ -564,6 +569,7 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
             db,
             m.get_one::<String>("from-session").unwrap(),
             m.get_flag("current-completion"),
+            m.get_one::<String>("source-key").map(String::as_str),
             out,
         ),
         "chapters" => crate::chapters::indexed::read(

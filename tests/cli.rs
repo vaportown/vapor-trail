@@ -548,7 +548,11 @@ fn indexed_chapters_verify_identity_before_showing_a_digest() {
 #[test]
 fn completion_uses_only_a_successful_native_turn_and_its_original_time() {
     use serde_json::{json, Value};
-    let home = Scratch::new();
+    let scratch = Scratch::new();
+    let physical = scratch.0.join("storage");
+    fs::create_dir(&physical).unwrap();
+    let home = Scratch(scratch.0.join("home"));
+    std::os::unix::fs::symlink(&physical, &home.0).unwrap();
     let sessions = home.0.join(".codex/sessions");
     fs::create_dir_all(&sessions).unwrap();
     let path = sessions.join("rollout-progress.jsonl");
@@ -616,6 +620,36 @@ fn completion_uses_only_a_successful_native_turn_and_its_original_time() {
             .unwrap()
             .write_all(&encode(n).as_bytes()[encode(n - 1).len()..])
             .unwrap();
+        if n == 5 {
+            use sha2::{Digest, Sha256};
+            // Both physical files declare the same native identity and have identical content.
+            let other = sessions.join("rollout-copy.jsonl");
+            fs::copy(&path, &other).unwrap();
+            let verify = |file: &std::path::Path| {
+                let hash = format!(
+                    "{:x}",
+                    Sha256::digest(format!("codex:{}", file.canonicalize().unwrap().display()).as_bytes())
+                );
+                trail(
+                    &home.0,
+                    &[
+                        "--db",
+                        &db,
+                        "chapters",
+                        "--from-session",
+                        sid,
+                        "--current-completion",
+                        "--source-key",
+                        &hash[..24],
+                    ],
+                    b"",
+                )
+            };
+            assert!(verify(&path).status.success());
+            let wrong = verify(&other);
+            assert!(!wrong.status.success() && wrong.stdout.is_empty());
+            fs::remove_file(other).unwrap();
+        }
         let tip = &current()["current_completed"];
         if n <= 6 {
             assert_eq!(tip["exchange_id"], list["exchanges"][0]["id"]);

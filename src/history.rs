@@ -72,7 +72,7 @@ pub(crate) fn source(db: &Connection, sid: &str) -> Result<Option<Source>> {
     Ok(rows.next()?.is_none().then_some(result))
 }
 
-fn locate(source: &Source, provided: Option<PathBuf>) -> Option<PathBuf> {
+pub(crate) fn locate(source: &Source, provided: Option<PathBuf>) -> Option<PathBuf> {
     let matches = |path: &PathBuf| parser::key(&[&source.harness, &index::path_str(&index::absolute(path))]) == source.key;
     if let Some(path) = provided {
         return matches(&path).then_some(path);

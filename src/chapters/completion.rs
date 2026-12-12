@@ -18,18 +18,32 @@ struct Completion {
     ended_at_ms: u64,
 }
 
-pub fn read(db: &Connection, session: &str, current: bool, mut out: impl Write) -> Result<()> {
+pub fn read(db: &Connection, session: &str, current: bool, source_key: Option<&str>, mut out: impl Write) -> Result<()> {
     let snapshot = db.unchecked_transaction()?;
     let unavailable = "The completion source is unavailable";
     let Some(source) = history::source(&snapshot, session)? else {
         return value(unavailable);
     };
+    // Trail's persistent lookup uses the spelled index path. A Mission may know
+    // the same registered file through another spelling of its parent directory.
+    let pinned = match source_key {
+        Some(key) => {
+            let path =
+                history::locate(&source, None).filter(|path| history::is_hash(key) && matches_physical_path(&source.harness, path, key));
+            Some((path.ok_or_else(|| crate::error::Error::Value(unavailable.into()))?, key))
+        }
+        None => None,
+    };
     if groups(&snapshot, session)?.iter().any(|g| g.blocked) {
         return value(unavailable);
     }
-    let Some((replay, true)) = history::reread(&source, session, None, &[], TextRead::Completion) else {
+    let path = pinned.as_ref().map(|(path, _)| path.clone());
+    let Some((replay, true)) = history::reread(&source, session, path, &[], TextRead::Completion) else {
         return value(unavailable);
     };
+    if pinned.is_some_and(|(path, key)| !matches_physical_path(&source.harness, &path, key)) {
+        return value(unavailable);
+    }
     let mut groups = groups(&replay, session)?;
     if groups.iter().any(|g| g.blocked) {
         return value(unavailable);
@@ -87,4 +101,10 @@ pub fn read(db: &Connection, session: &str, current: bool, mut out: impl Write) 
     serde_json::to_writer(&mut out, &body)?;
     writeln!(out)?;
     Ok(())
+}
+
+fn matches_physical_path(harness: &str, path: &std::path::Path, key: &str) -> bool {
+    path.canonicalize()
+        .ok()
+        .is_some_and(|physical| physical.to_str().is_some_and(|text| crate::parser::key(&[harness, text]) == key))
 }
