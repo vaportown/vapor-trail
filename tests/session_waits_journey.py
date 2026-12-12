@@ -132,7 +132,8 @@ def main(binary):
             dict(launch(13,7,"folder_trust","input_written",written), source="plugin"),
         ]
         def choices(events):
-            return dict(page, events=events, gap=None, next=events[-1]["seq"], head=events[-1]["seq"])
+            end = events[-1]["seq"] if events else 0
+            return dict(page, events=events, gap=None, next=end, head=end)
         read = run(page_cmd, choices(records))
         assert read["review_decisions"]["requests_observed"] == 0
         kinds = read["launch_choices"]
@@ -170,6 +171,42 @@ def main(binary):
             bad_id="a"*64+"."+tail
             changed=dict(records[0], subject="approval/"+bad_id, data=dict(records[0]["data"],choice_id=bad_id))
             run(page_cmd,choices([changed]),success=False,path=empty)
+        # Duration comes from the wrapper's monotonic timer. The page's wall clock may change.
+        def lifecycle(seq, suffix, phase, record="record-a", **data):
+            subject, refs = ("session/" + record, {"session": record}) if record else ("wrapper-session/" + session, {})
+            base = event(seq, "session." + phase, subject, dict(wrapper_session=session, **data))
+            key = {"a":"wa-19f83-1", "b":"wa-19f83-3", "c":"wa-19f83-2"}.get(suffix,suffix)
+            return dict(base, id=f"report/{session}/{key}", source="daemon", refs=refs)
+        begin = lifecycle(1,"a","started")
+        finish = lifecycle(2,"b","ended",duration_secs=12,exit_code=7)
+        def lifetime(rows):
+            return run(page_cmd,choices(rows),path=empty)["wrapper_lifetime"]
+        assert report["wrapper_lifetime"] is None
+        assert lifetime([])["state"] == "unobserved"
+        assert lifetime([begin]) == dict(state="start_only",elapsed_seconds_floor=None,exit_code=None)
+        assert lifetime([finish]) == dict(state="end_only",elapsed_seconds_floor=None,exit_code=None)
+        assert lifetime([begin,finish]) == dict(state="complete",elapsed_seconds_floor=12,exit_code=7)
+        assert lifetime([lifecycle(1,"a","started",record=None),finish])["state"] == "complete"
+        assert lifetime([begin,dict(finish,seq=3,time="1969-12-31T23:59:59.000Z")])["elapsed_seconds_floor"] == 12
+        assert lifetime([begin,dict(begin,seq=2),dict(finish,seq=3)])["state"] == "complete"
+        malformed = dict(finish,data=dict(finish["data"],exit_code="wrong"))
+        for item in [malformed,dict(finish,subject="session/unrelated"),dict(finish,id="report/other/b")]:
+            run(page_cmd,choices([begin,item]),success=False,path=empty)
+        for rows in [[finish,dict(begin,seq=3)], [begin,lifecycle(2,"c","started"),dict(finish,seq=3)],
+                     [begin,finish,dict(finish,seq=3,data=dict(finish["data"],duration_secs=9))],
+                     [begin,lifecycle(2,"a","ended",duration_secs=1,exit_code=0)],
+                     [begin,lifecycle(2,"b","ended",record="other",duration_secs=1,exit_code=0)]]:
+            assert lifetime(rows) == dict(state="ambiguous",elapsed_seconds_floor=None,exit_code=None)
+        for key in ("wb-19f83-3", "wa-19f84-3", "wa-19f83-0", "anonymous", "wa-0-3"):
+            assert lifetime([begin,lifecycle(2,key,"ended",duration_secs=5,exit_code=0)])["state"] == "ambiguous"
+        assert lifetime([lifecycle(1,"wa-19f83-9","started"),finish])["state"] == "ambiguous"
+        assert lifetime([dict(begin,source="declared"),dict(finish,trust="declared")])["state"] == "unobserved"
+        assert lifetime([begin,lifecycle(2,"b","ended",duration_secs=0,exit_code=0)])["elapsed_seconds_floor"] == 0
+        for name in ("a b", "a\nb", "a\u2003b", "a\x7fb", "é"*129, "x"*257):
+            run(page_cmd,choices([lifecycle(1,"a","started",record=name),lifecycle(2,"b","ended",record=name,duration_secs=2,exit_code=0)]),success=False,path=empty)
+        for name in ("group/nested", "é"*128):
+            assert lifetime([lifecycle(1,"a","started",record=name),lifecycle(2,"b","ended",record=name,duration_secs=2,exit_code=0)])["state"] == "complete"
+        assert not empty.exists()
         # The source is explicitly capped. A partial answer could double-count or miss a terminal state.
         for base in range(0,4100,1000):
             many = [rec(i,"escalated",10,20,"busy") for i in range(base,min(base+1000,4100))]

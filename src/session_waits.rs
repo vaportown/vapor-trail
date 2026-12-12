@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 
 mod launch;
+mod lifetime;
 
 const MAX_ROWS: usize = 4096;
 const MAX_HOST_EVENTS: usize = 500;
@@ -116,6 +117,7 @@ impl ReviewDecisions {
 struct Evidence {
     approvals: BTreeMap<String, Approval>,
     choices: launch::Choices,
+    lifetime: lifetime::Lifetime,
     working: usize,
     idle: usize,
     needs_you: usize,
@@ -189,6 +191,7 @@ impl Evidence {
             "version": 1, "source": source, "coverage": coverage,
             "review_decisions": reviews.report(self.approvals.len()),
             "launch_choices": (source == "host_page").then(|| self.choices.report()),
+            "wrapper_lifetime": (source == "host_page").then(|| self.lifetime.report()),
             "person_wait_seconds_observed": (!intervals.is_empty()).then_some(seconds),
             "answered_after_escalation": closed_answer, "withdrawn_after_escalation": closed_withdrawal,
             "without_recorded_escalation": no_escalation, "unknown_waits": unknown,
@@ -255,6 +258,7 @@ struct Gap {
 }
 #[derive(Deserialize)]
 struct Event {
+    id: Option<String>,
     source: Option<String>,
     received: Option<String>,
     time: Option<String>,
@@ -268,6 +272,19 @@ struct Event {
     #[serde(default)]
     refs: Refs,
 }
+impl Event {
+    fn matches_session_subject(&self, session: &str) -> bool {
+        let (kind, id) = match self.refs.session.as_deref() {
+            None => ("wrapper-session/", session),
+            Some(record) => ("session/", record),
+        };
+        !id.is_empty()
+            && id.len() <= 256
+            && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+            && self.subject.strip_prefix(kind) == Some(id)
+    }
+}
+
 #[derive(Default, Deserialize)]
 struct Refs {
     session: Option<String>,
@@ -322,13 +339,10 @@ pub(crate) fn host(input: impl Read, session: &str, host: &str, log: &str, after
                 }
                 evidence.add(session, &row.approval_id, row.state, row.requested_at, row.decided_at)?;
             }
+            "session.started" | "session.ended" => evidence.lifetime.add(event, session)?,
             "approval.launch.observed" => evidence.choices.add(event, session)?,
             "session.activity.changed" => {
-                let subject_ok = match event.refs.session.as_deref() {
-                    None => event.subject.strip_prefix("wrapper-session/") == Some(session),
-                    Some(record) => !record.is_empty() && event.subject.strip_prefix("session/") == Some(record),
-                };
-                if !subject_ok {
+                if !event.matches_session_subject(session) {
                     return Err(invalid());
                 }
                 match event.data["activity"].as_str() {
