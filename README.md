@@ -275,6 +275,9 @@ You can also read one saved JSON page from the host's `GET /v2/events` endpoint:
 trail session-waits --session SESSION_ID --events-page --host HOST --log LOG --after 0 < page.json
 ```
 
+A host page can also contain launch choices for trusting a folder or copying a conversation. `launch_choices` counts each observed phase once per choice. A written key and a later advance by the client have separate counts. Only matching, ordered receipt times contribute to `input_to_advance_ms`. Its timed count shows how many choices qualify. A page can start or end between phases. Trail's local approval ledger has no launch-choice coverage and returns null for this field.
+
+
 Use the host, log identity, and original request cursor from the capture you trust.
 Trail reads up to 500 events and 1 MiB without opening the database.
 The report counts internal working, idle, and Needs You observations for that wrapper and identifies retention gaps.
