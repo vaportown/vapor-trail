@@ -40,6 +40,73 @@ struct Approval {
 }
 
 #[derive(Default)]
+struct DecisionTimes {
+    observed: usize,
+    seconds: Vec<u64>,
+}
+
+impl DecisionTimes {
+    fn add(&mut self, request: Option<u64>, decision: Option<u64>) {
+        self.observed += 1;
+        if let Some(seconds) = request.zip(decision).and_then(|(start, end)| end.checked_sub(start)) {
+            self.seconds.push(seconds);
+        }
+    }
+
+    fn report(mut self) -> Value {
+        self.seconds.sort_unstable();
+        let timed = self.seconds.len();
+        let percentile = |percent: usize| (timed * percent).div_ceil(100).checked_sub(1).map(|index| self.seconds[index]);
+        json!({"observed": self.observed, "timed": timed,
+            "p50_seconds": percentile(50), "p95_seconds": percentile(95), "max_seconds": self.seconds.last()})
+    }
+}
+
+#[derive(Default)]
+struct ReviewDecisions {
+    approved: DecisionTimes,
+    escalated: DecisionTimes,
+    review_only: usize,
+    withdrawn_without_decision: usize,
+    unclassified: usize,
+}
+
+impl ReviewDecisions {
+    fn observe(&mut self, record: &Approval) {
+        let states = &record.times;
+        let approved = states.get(&State::Approved);
+        let escalated = states.get(&State::Escalated);
+        let answered = states.get(&State::Answered);
+        let withdrawn = states.get(&State::Withdrawn);
+        if record.conflict {
+            self.unclassified += 1;
+            return;
+        }
+        match (approved, escalated, answered, withdrawn) {
+            // A confirmed approval can supersede an earlier escalation or an inferred withdrawal.
+            (Some(at), previous, None, _) => {
+                let previous = previous.copied().flatten();
+                self.approved
+                    .add(record.requested, at.filter(|end| previous.is_none_or(|start| start <= *end)));
+            }
+            (None, Some(at), answer, withdrawal) => {
+                let timed = at.filter(|start| [answer, withdrawal].into_iter().flatten().flatten().all(|end| end >= start));
+                self.escalated.add(record.requested, timed);
+            }
+            (None, None, None, Some(_)) => self.withdrawn_without_decision += 1,
+            (None, None, None, None) => self.review_only += 1,
+            _ => self.unclassified += 1,
+        }
+    }
+
+    fn report(self, total: usize) -> Value {
+        json!({"requests_observed": total, "approved": self.approved.report(), "escalated": self.escalated.report(),
+            "review_only": self.review_only, "withdrawn_without_decision": self.withdrawn_without_decision,
+            "unclassified": self.unclassified})
+    }
+}
+
+#[derive(Default)]
 struct Evidence {
     approvals: BTreeMap<String, Approval>,
     working: usize,
@@ -68,7 +135,9 @@ impl Evidence {
         let mut unknown = 0;
         let mut closed_answer = 0;
         let mut closed_withdrawal = 0;
+        let mut reviews = ReviewDecisions::default();
         for record in self.approvals.values() {
+            reviews.observe(record);
             let t = &record.times;
             if record.conflict
                 || (t.contains_key(&State::Approved) && (t.contains_key(&State::Answered) || t.contains_key(&State::Escalated)))
@@ -111,6 +180,7 @@ impl Evidence {
         }
         json!({
             "version": 1, "source": source, "coverage": coverage,
+            "review_decisions": reviews.report(self.approvals.len()),
             "person_wait_seconds_observed": (!intervals.is_empty()).then_some(seconds),
             "answered_after_escalation": closed_answer, "withdrawn_after_escalation": closed_withdrawal,
             "without_recorded_escalation": no_escalation, "unknown_waits": unknown,

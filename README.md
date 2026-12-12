@@ -260,6 +260,15 @@ It uses the decision that sent the request to you as the start of the wait.
 Overlapping requests count once. Missing timestamps, conflicting records, and open escalations contribute no estimated seconds.
 If no interval has both endpoints, `person_wait_seconds_observed` is null.
 
+The same report counts each observed request once under `review_decisions`.
+The groups count the final confirmed approval, or a recorded escalation when no approval is confirmed.
+A confirmed approval supersedes an inferred withdrawal. If an approval and a person’s answer both appear, the disposition is unclassified.
+Inconsistent decision timestamps contribute no elapsed time.
+Each group reports how many had usable timestamps, the nearest-rank p50 and p95, and the maximum in whole seconds.
+A same-second decision measures zero. An empty timing group has null percentiles.
+Requests seen only under review, withdrawn without a recorded decision, or with ambiguous disposition remain visible in the total.
+The total covers the selected receipt history. Measuring uptime also requires evidence of when the session was expected to make progress.
+
 You can also read one saved JSON page from the host's `GET /v2/events` endpoint:
 
 ```sh
