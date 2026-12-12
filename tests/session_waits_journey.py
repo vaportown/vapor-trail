@@ -83,6 +83,30 @@ def main(binary):
         assert not empty.exists()
         # An open escalation ends only when an observed decision supplies its second timestamp.
         assert run(page_cmd,dict(page, events=[events[1]]))["person_wait_seconds_observed"] is None
+        # Decision records carry their own request time. A duplicate must contribute once.
+        def decision(seq, request, state, start, end):
+            return event(seq, "approval.requested" if state == "reviewing" else "approval.decided",
+                         f"approval/{session}/{request}",
+                         dict(wrapper_session=session, approval_id=f"{session}/{request}", state=state,
+                              requested_at=start, decided_at=end))
+        decisions = [decision(1,1,"approved",10,10), decision(2,1,"approved",10,10),
+                     decision(3,2,"approved",10,13), decision(4,3,"approved",10,20),
+                     decision(5,4,"escalated",10,12), decision(6,4,"answered",10,25),
+                     decision(7,5,"reviewing",10,None), decision(8,6,"withdrawn",10,11),
+                     decision(9,7,"approved",10,None), decision(10,8,"approved",10,14),
+                     decision(11,8,"escalated",10,15), decision(12,9,"answered",10,17),
+                     decision(13,10,"withdrawn",10,25), decision(14,10,"approved",10,20),
+                     decision(15,11,"escalated",10,12), decision(16,11,"approved",10,19),
+                     decision(17,12,"escalated",10,20), decision(18,12,"answered",10,11),
+                     decision(19,13,"approved",10,12), decision(20,13,"answered",10,14)]
+        summary = run(page_cmd,dict(page,events=decisions,gap=None,next=len(decisions),head=len(decisions)))["review_decisions"]
+        assert summary["requests_observed"] == 13
+        assert summary["approved"] == dict(observed=7,timed=5,p50_seconds=9,p95_seconds=10,max_seconds=10)
+        assert summary["escalated"] == dict(observed=2,timed=1,p50_seconds=2,p95_seconds=2,max_seconds=2)
+        assert (summary["review_only"],summary["withdrawn_without_decision"],summary["unclassified"]) == (1,1,2)
+        empty_report = run(["session-waits","--session","absent"])["review_decisions"]
+        assert empty_report["requests_observed"] == 0 and empty_report["approved"]["p95_seconds"] is None
+        assert captured["review_decisions"] == report["review_decisions"]
         # The source is explicitly capped. A partial answer could double-count or miss a terminal state.
         for base in range(0,4100,1000):
             many = [rec(i,"escalated",10,20,"busy") for i in range(base,min(base+1000,4100))]
