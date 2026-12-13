@@ -8,6 +8,27 @@
       "after": "cumulus affected --since origin/main --changes-only --selectors",
       "expect": ["review.passages"]
     },
+    "review.explain": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "cumulus explain sync.privacy",
+      "after": "cumulus explain sync.database",
+      "expect": ["review.passages"]
+    },
+    "review.test": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "\ncumulus test\n",
+      "after": "\ncumulus demo\n",
+      "expect": ["review.passages"]
+    },
+    "review.candidates": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "cumulus candidates --uncovered",
+      "after": "cumulus candidates",
+      "expect": ["review.passages"]
+    },
     "review.check": {
       "kind": "document",
       "path": "AGENTS.md",
@@ -112,6 +133,55 @@
       "expect": ["approval.text"],
       "expectBroken": []
     },
+    "approvals.judge-key": {
+      "path": "src/approvals.rs",
+      "before": "let judge = match m.get(\"judge\")",
+      "after": "let judge = match m.get(\"judge-2\")",
+      "expect": ["approval.text"],
+      "expectBroken": ["approval.text"]
+    },
+    "approvals.judge-model": {
+      "path": "src/approvals.rs",
+      "before": "j.get(\"model\")",
+      "after": "j.get(\"provider\")",
+      "expect": ["approval.text"],
+      "expectBroken": []
+    },
+    "approvals.judge-write": {
+      "path": "src/approvals.rs",
+      "before": "Some(*p), Some(m.as_str()), Some(a.as_str())",
+      "after": "Some(*p), Some(a.as_str()), Some(m.as_str())",
+      "expect": ["approval.text"],
+      "expectBroken": []
+    },
+    "approvals.judge-read": {
+      "path": "src/approvals.rs",
+      "before": "judge_provider,judge_model",
+      "after": "judge_model,judge_provider",
+      "expect": ["approval.states", "approval.text"],
+      "expectBroken": []
+    },
+    "approvals.judge-provider": {
+      "path": "src/approvals.rs",
+      "before": "let judge = match r.get::<_, Option<String>>(9)?",
+      "after": "let judge = match r.get::<_, Option<String>>(3)?",
+      "expect": ["approval.text"],
+      "expectBroken": []
+    },
+    "approvals.judge-output": {
+      "path": "src/approvals.rs",
+      "before": "(\"model\", opt(10)?)",
+      "after": "(\"model\", opt(11)?)",
+      "expect": ["approval.text"],
+      "expectBroken": []
+    },
+    "approvals.judge-schema": {
+      "path": "src/approvals.rs",
+      "before": "judge_provider TEXT, judge_model TEXT",
+      "after": "judge_model TEXT, judge_provider TEXT",
+      "expect": ["approval.text"],
+      "expectBroken": []
+    },
     "approvals.primary-key": {
       "path": "src/approvals.rs",
       "before": "PRIMARY KEY(approval_id,state)",
@@ -180,6 +250,20 @@
       "before": "leaves the first record intact",
       "after": "overwrites the first record",
       "expect": ["approval.states"]
+    },
+    "docs.approvals.array": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "a one-item JSON array",
+      "after": "a JSON object",
+      "expect": ["approval.text"]
+    },
+    "docs.approvals.judge": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "Trail keeps its provider and model",
+      "after": "Trail drops its provider and model",
+      "expect": ["approval.text"]
     },
     "docs.approvals.opt-in": {
       "kind": "document",
@@ -1181,6 +1265,13 @@
       "before": "Set `TRAIL_DB`",
       "after": "Set `TRAIL_PATH`",
       "expect": ["sync.database"]
+    },
+    "docs.privacy.example": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "locally for selected sources",
+      "after": "locally for every source",
+      "expect": ["sync.privacy"]
     },
     "docs.privacy.fresh-only": {
       "kind": "document",

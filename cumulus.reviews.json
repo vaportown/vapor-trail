@@ -8,8 +8,8 @@
   "approval.text": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "Vapor 0.7.27 at 9cbb130 passes --include-text and skips or reports unsuccessful writes. The published Trail 0.6.7 binary and af1bc34 each returned the expected values for all 4,800 private fields across 1,200 synthetic rows. SQLite agreed with the CLI. Each mixed invalid batch wrote zero rows.",
-    "fingerprint": "c3017816ff5313863d7ee1210c69f3fc777fd1f7baff58c2280ace9c70127422"
+    "evidence": "At 9cbb130, Vapor 0.7.27 writes one ApprovalRecord per JSON array with --include-text. The Trail 0.6.7 release and af1bc34 each matched 4,800 text and 3,600 judge fields in SQLite and CLI output across 1,200 rows, including 240 without a judge. Four invalid batches per binary wrote zero rows.",
+    "fingerprint": "1f513734fda42950601308e943d6abaace2b6b5b8c7851aa3b89fb5f37a6f3c3"
   },
   "fuel.basis": {
     "assessment": "supported",
@@ -98,8 +98,8 @@
   "review.passages": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "On Cumulus 0.7.0 and 0.9.1, the selected-sources edit reopened sync.privacy only in the full affected report. Both edit suites passed and the evidence check rejected the edit. The next bullet left both reports empty. Changing the retention branch alone flagged sync.privacy in both. Expired evidence reopened the full review.",
-    "fingerprint": "5292a8c7ce287229a812cec8a9a25eb36225948f079a9e9bebf54c0c1ef8b4d6"
+    "evidence": "On Cumulus 0.7.0 and 0.9.1, adding the folder qualifier flagged sync.privacy only in the full affected list. The cases passed and the required check rejected the edit. The next bullet affected neither list. A retention change affected both. A paraphrase that removed the example broke the cases even after review.",
+    "fingerprint": "df7b8f76603f0898540fb1aafaa0d66817bbcbefe67649eb83c18878a63df1b6"
   },
   "summary.revision": {
     "assessment": "supported",

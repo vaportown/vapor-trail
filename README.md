@@ -285,10 +285,10 @@ trail approvals --session SESSION_ID
 ```
 
 <!-- claim[approval.text] -->
-[Vapor 0.7.27](https://github.com/vaportown/vapor/blob/v0.7.27/crates/vapord/src/approvals.rs#L246-L276) sends `approval_updated` records to `trail record-approvals --include-text` as a JSON array. These records can contain the command line, the client's reason, the working folder, and the judge's reason. If Trail is unavailable or the write fails, the history can have gaps.
+[Vapor 0.7.27](https://github.com/vaportown/vapor/blob/v0.7.27/crates/vapord/src/approvals.rs#L246-L276) sends each approval record as a one-item JSON array to `trail record-approvals --include-text`. These records can contain the command line, the client's reason, the working folder, and the judge's reason. If Trail is unavailable or the write fails, the history can have gaps.
 
 <!-- watch[approval.text] -->
-Running `trail record-approvals` without `--include-text` leaves those four fields empty for new records. Trail keeps the action kind, outcome, and times. If a judge took part, Trail also keeps its provider and model.
+Running `trail record-approvals` without `--include-text` leaves those four fields empty for new records. Trail keeps the action kind, outcome, and times. When the record names a judge, Trail keeps its provider and model.
 
 <!-- claim[approval.states] -->
 Trail stores each approval ID and state once. Repeating a state with a different text setting leaves the first record intact. When answers conflict, `trail approvals` shows the first recorded answer, even if it arrived after the session closed. Use `--all` to read each stored state.
