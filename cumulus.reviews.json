@@ -98,8 +98,8 @@
   "review.passages": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "On Cumulus 0.7.0 and 0.9.1, adding the folder qualifier flagged sync.privacy only in the full affected list. The cases passed and the required check rejected the edit. The next bullet affected neither list. A retention change affected both. A paraphrase that removed the example broke the cases even after review.",
-    "fingerprint": "df7b8f76603f0898540fb1aafaa0d66817bbcbefe67649eb83c18878a63df1b6"
+    "evidence": "On Cumulus 0.7.0 and 0.9.1, the folder qualifier reopened sync.privacy only in the full list. The cases passed. The required check rejected the edit. The next bullet stayed quiet and a retention change reached both lists. The chunks included the recording instructions. Writing to review.next.json preserved the original reviews.",
+    "fingerprint": "bc90dcfc42ec403f9bb6787aa0d8bf216810155bc1302ac1341c69a9848af9d3"
   },
   "summary.revision": {
     "assessment": "supported",

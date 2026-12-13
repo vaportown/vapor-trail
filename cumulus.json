@@ -8,7 +8,12 @@
       "sources": [
         {"path": ".github/workflows/check.yml", "range": {"start": "- name: Install Cumulus", "end": "run: cumulus check --require-reviews --summary"}}
       ],
-      "review": "Use the pinned CLI in a disposable checkout. Make the README edit described in AGENTS.md. Check that only the full affected list flags sync.privacy. Run both CI commands. Restore the text and edit the next bullet as a control. Change the retention logic alone and compare both lists again."
+      "targets": [
+        {"path": "AGENTS.md", "quote": "to find edits to instructions", "context": "line"},
+        {"path": "AGENTS.md", "quote": "Use exact paths from `git ls-files`", "context": "line"},
+        {"path": "AGENTS.md", "quote": "After checking the sources and passages", "context": "line"}
+      ],
+      "review": "Use the pinned CLI in a disposable checkout. Make the README edit described in AGENTS.md. Check that only the full affected list flags sync.privacy. Run both CI commands. Restore the text and edit the next bullet as a control. Change the retention logic alone and compare both lists again. Inspect the chunks and save a decision to a separate file. Verify that recording leaves the input intact."
     },
     "approval.text": {
       "maxAgeDays": 365,
