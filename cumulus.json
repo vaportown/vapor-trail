@@ -1,7 +1,21 @@
 {
   "version": 1,
-  "documents": ["README.md", "AGENTS.md", "skills/vapor-trail/SKILL.md"],
+  "documents": ["CITATION.cff", "README.md", "AGENTS.md", "skills/vapor-trail/SKILL.md"],
   "claims": {
+    "release.citation": {
+      "maxAgeDays": 365,
+      "statement": "The citation names the package version and the release date in UTC.",
+      "sources": [
+        {"path": "Cargo.toml", "range": {"start": "name = \"vapor-trail\"", "end": "edition = \"2021\""}},
+        {"path": ".github/workflows/release.yml", "line": "test \"$GITHUB_REF_NAME\" = \"v$version\""}
+      ],
+      "targets": [
+        {"path": "CITATION.cff", "quote": "version: \"", "context": "line"},
+        {"path": "CITATION.cff", "quote": "date-released:", "context": "line"},
+        {"path": "AGENTS.md", "quote": "set `date-released`", "context": "line"}
+      ],
+      "review": "Compare the citation version with Cargo and the output of trail --version. Check the planned publication date before tagging. For a published release, compare the UTC date with publishedAt on GitHub."
+    },
     "fuel.counts": {
       "maxAgeDays": 365,
       "statement": "Trail reports integer token totals by model, estimates token percentiles, and computes the share of input served from cache.",
