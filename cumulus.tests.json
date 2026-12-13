@@ -4,7 +4,7 @@
     "review.minimum": {
       "kind": "document",
       "path": "AGENTS.md",
-      "before": "0.7 or later",
+      "before": "0.10 or later",
       "after": "0.6 or later",
       "expect": ["review.passages"]
     },
@@ -106,11 +106,18 @@
       "after": "The filter includes edits to instructions",
       "expect": ["review.passages"]
     },
+    "review.probe": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "--after 'locally for selected sources in this folder' --json",
+      "after": "--after 'locally for selected sources in this folder' --summary",
+      "expect": ["review.passages"]
+    },
     "review.edit": {
       "kind": "document",
       "path": "AGENTS.md",
-      "before": "The first command flags `sync.privacy`",
-      "after": "The first command skips `sync.privacy`",
+      "before": "`cumulus affected` flags `sync.privacy`",
+      "after": "`cumulus affected` skips `sync.privacy`",
       "expect": ["review.passages"]
     },
     "review.control": {

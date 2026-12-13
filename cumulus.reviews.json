@@ -98,8 +98,8 @@
   "review.passages": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "On Cumulus 0.7.0 and 0.9.1, the folder qualifier reopened sync.privacy only in the full list. The cases passed. The required check rejected the edit. The next bullet stayed quiet and a retention change reached both lists. The chunks included the recording instructions. Writing to review.next.json preserved the original reviews.",
-    "fingerprint": "bc90dcfc42ec403f9bb6787aa0d8bf216810155bc1302ac1341c69a9848af9d3"
+    "evidence": "The opt-in qualifier reopened sync.privacy on disk and in memory. Only the full report listed it. The saved cases passed and the required review failed. A change to the next bullet stayed quiet. Changing the retention rule appeared in both reports. Inspected the chunk locations. Recording into a separate file preserved the input. Compared all 264 simulated edits with fresh disk scans using the 0.10.1 release.",
+    "fingerprint": "a39ce4020af83efd8b0c33c00d1eebeb7e5133b8fa79b525342a7406ced05063"
   },
   "summary.revision": {
     "assessment": "supported",
