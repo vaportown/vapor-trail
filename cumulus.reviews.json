@@ -1,4 +1,16 @@
 {
+  "approval.states": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "Vapor 0.7.27 accepts an answer after a withdrawal. On Trail 0.6.7 and af1bc34, all 240 synthetic histories per binary kept the first answer. Session filtering and --all agreed with SQLite. Replaying 1,200 rows in reverse order with the opposite text setting changed none. All 11 Rust approval tests passed.",
+    "fingerprint": "def291fec1de2a238ed5d872f520204d0892ff55a7aaf01ade9b5dff185e5fb9"
+  },
+  "approval.text": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "Vapor 0.7.27 at 9cbb130 passes --include-text and skips or reports unsuccessful writes. The published Trail 0.6.7 binary and af1bc34 each returned the expected values for all 4,800 private fields across 1,200 synthetic rows. SQLite agreed with the CLI. Each mixed invalid batch wrote zero rows.",
+    "fingerprint": "c3017816ff5313863d7ee1210c69f3fc777fd1f7baff58c2280ace9c70127422"
+  },
   "fuel.basis": {
     "assessment": "supported",
     "date": "2026-12-13",
@@ -82,6 +94,12 @@
     "date": "2026-12-13",
     "evidence": "The 0.6.6 history and summary commands returned text from a complete 128 MiB synthetic source. After adding three bytes and syncing again, both returned unavailable. Both withheld text after an unsynced append. At 822d403 the source identity test also rejected a replacement and a symlink.",
     "fingerprint": "cce049ff04288f15c75cd1d1974addd919e0e0ce51f9619a9e3e2ad541f68e9a"
+  },
+  "review.passages": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "On Cumulus 0.7.0 and 0.9.1, the selected-sources edit reopened sync.privacy only in the full affected report. Both edit suites passed and the evidence check rejected the edit. The next bullet left both reports empty. Changing the retention branch alone flagged sync.privacy in both. Expired evidence reopened the full review.",
+    "fingerprint": "5292a8c7ce287229a812cec8a9a25eb36225948f079a9e9bebf54c0c1ef8b4d6"
   },
   "summary.revision": {
     "assessment": "supported",

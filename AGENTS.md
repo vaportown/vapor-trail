@@ -56,15 +56,21 @@ cargo run --example refresh_prices -- reference/models.dev-2026-12-13.json.gz --
 
 ## Check the README and agent instructions
 
-Use [Cumulus](https://github.com/vaportown/cumulus) 0.7 or later to find instructions that depend on a changed command, decoder, or rate table.
+From the repository root, use [Cumulus](https://github.com/vaportown/cumulus) 0.7 or later to find edits to instructions and their sources.
 
 ```sh
-cumulus affected --since origin/main --changes-only --selectors
-cumulus explain index.revision
+cumulus affected --since origin/main --selectors
+cumulus explain sync.privacy
 cumulus candidates --uncovered
 cumulus test
-cumulus check --require-reviews --since origin/main --summary
+cumulus check --require-reviews --summary
 ```
+
+<!-- claim[review.passages] -->
+Start with the full `affected` list. Use `--changes-only` to isolate changed sources and their dependents. The filter can hide edits to instructions and reviews due by age.
+
+<!-- watch[review.passages] -->
+In a disposable checkout, replace `locally for selected sources` with `locally for every source` in the README. The first command flags `sync.privacy` even though `cumulus test` passes. The final command matches CI and rejects the unreviewed edit. After review, `affected` can keep listing source changes since the base.
 
 Inspect the [source selectors](cumulus.json) and compare every affected passage with the command or test it cites. Keep dated migration history distinct from installation advice. Use synthetic transcripts and a temporary database. Never run a sync or background installer against a person's home directory for these checks.
 

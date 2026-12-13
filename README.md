@@ -278,13 +278,20 @@ Trail checks each digest's turn number and exchange ID together before displayin
 
 ## Approvals Vapor answered
 
-When a client stops to ask before it runs a command or edits a file, Vapor can approve the request for you through a judge model. Vapor appends each request and its outcome to Trail, so a session's record shows what Vapor approved, which model judged it, and why. `vapor` pipes a JSON array of its `approval_updated` records to `trail record-approvals`, and each approval and state is stored once. Read them back as `vapor.approval` trail events:
+Vapor can ask a judge model to review a command or file edit. Read the recorded decisions for a session as `vapor.approval` events.
 
 ```sh
 trail approvals --session SESSION_ID
 ```
 
-The command line, the client's reason, the working folder, and the judge's reason are stored only when Vapor passes `--include-text`. Without it, Trail keeps the action kind, the outcome, the judge's provider and model, and the times. The session shows the first recorded answer, including an answer reported after the session closed. Use `--all` to read each reported state.
+<!-- claim[approval.text] -->
+[Vapor 0.7.27](https://github.com/vaportown/vapor/blob/v0.7.27/crates/vapord/src/approvals.rs#L246-L276) sends `approval_updated` records to `trail record-approvals --include-text` as a JSON array. These records can contain the command line, the client's reason, the working folder, and the judge's reason. If Trail is unavailable or the write fails, the history can have gaps.
+
+<!-- watch[approval.text] -->
+Running `trail record-approvals` without `--include-text` leaves those four fields empty for new records. Trail keeps the action kind, outcome, and times. If a judge took part, Trail also keeps its provider and model.
+
+<!-- claim[approval.states] -->
+Trail stores each approval ID and state once. Repeating a state with a different text setting leaves the first record intact. When answers conflict, `trail approvals` shows the first recorded answer, even if it arrived after the session closed. Use `--all` to read each stored state.
 
 ### Time spent waiting for you
 
