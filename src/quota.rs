@@ -15,7 +15,7 @@ use rusqlite::{params_from_iter, Connection};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
-type Call = mix_model::Call<i128>;
+type Call = mix_model::PricedCall<i128>;
 
 const DAY: f64 = 86400.0;
 const HISTORY: i64 = 28 * 86400;

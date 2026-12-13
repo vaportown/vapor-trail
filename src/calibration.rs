@@ -9,9 +9,12 @@ use serde_json::{Map, Value};
 
 pub const TOKEN_FIELDS: [&str; 4] = ["input", "cache_read", "cache_write", "output"];
 
-/// One priced call: timestamp, microfuel (if priced), model, and four token counts.
+/// A call with an optional signed 64-bit price in microfuel.
+pub type Call = PricedCall<i64>;
+
+/// The report path uses a wider price for the same call fields.
 #[derive(Clone, Debug)]
-pub struct Call<P = i64> {
+pub struct PricedCall<P> {
     pub at: f64,
     pub price: Option<P>,
     pub model: Value,
@@ -140,7 +143,10 @@ pub fn learn(observations: &[(f64, f64, f64)], calls: &[Call]) -> IndexMap<Strin
     learn_totals(observations, calls)
 }
 
-pub(crate) fn learn_totals<P: Copy + Into<i128>>(observations: &[(f64, f64, f64)], calls: &[Call<P>]) -> IndexMap<String, (Value, Fit)> {
+pub(crate) fn learn_totals<P: Copy + Into<i128>>(
+    observations: &[(f64, f64, f64)],
+    calls: &[PricedCall<P>],
+) -> IndexMap<String, (Value, Fit)> {
     let mut groups: IndexMap<String, (Value, Vec<ReportSample>)> = IndexMap::new();
     let mut cursor = 0;
     for (left, right, delta) in observations {
@@ -215,6 +221,17 @@ pub(crate) fn learn_totals<P: Copy + Into<i128>>(observations: &[(f64, f64, f64)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpriced_call_needs_no_type_annotation() {
+        let call = Call {
+            at: 0.0,
+            price: None,
+            model: "sample".into(),
+            tokens: [0; 4].map(Into::into),
+        };
+        assert!(call.price.is_none());
+    }
 
     #[test]
     fn wide_training_data_preserves_positive_token_weights() {
