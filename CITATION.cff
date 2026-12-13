@@ -9,7 +9,7 @@ authors:
 repository-code: "https://github.com/vaportown/vapor-trail"
 url: "https://vapor.town/blog/measuring-ai-subscription-subsidies"
 license: "MIT"
-date-released: "2026-12-10"
+date-released: "2026-12-13"
 keywords:
   - coding-agents
   - claude-code

@@ -1,6 +1,48 @@
 {
   "version": 1,
   "cases": {
+    "citation.keywords": {
+      "kind": "document",
+      "path": "CITATION.cff",
+      "before": "  - prompt-caching",
+      "after": "  - caching",
+      "expect": []
+    },
+    "citation.tag": {
+      "path": ".github/workflows/release.yml",
+      "before": "test \"$GITHUB_REF_NAME\" = \"v$version\"",
+      "after": "test \"$GITHUB_REF_NAME\" = \"$version\"",
+      "expect": ["release.citation"],
+      "expectBroken": ["release.citation"]
+    },
+    "citation.date-instructions": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "the planned UTC release date",
+      "after": "the last tag date",
+      "expect": ["release.citation"]
+    },
+    "citation.date": {
+      "kind": "document",
+      "path": "CITATION.cff",
+      "before": "date-released: \"20",
+      "after": "date-released: \"19",
+      "expect": ["release.citation"]
+    },
+    "citation.version": {
+      "kind": "document",
+      "path": "CITATION.cff",
+      "before": "type: software\nversion: \"",
+      "after": "type: software\nversion: \"1",
+      "expect": ["release.citation"]
+    },
+    "citation.package": {
+      "path": "Cargo.toml",
+      "before": "name = \"vapor-trail\"\nversion = \"",
+      "after": "name = \"vapor-trail\"\nversion = \"1",
+      "expect": ["release.citation"],
+      "expectBroken": []
+    },
     "amount.badge-theme": {
       "path": "src/badge.rs",
       "before": "let theme_qs = if args.theme",

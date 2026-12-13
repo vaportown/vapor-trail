@@ -52,6 +52,15 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
+#[test]
+fn citation_names_the_package_version() {
+    let version = include_str!("../CITATION.cff")
+        .lines()
+        .filter_map(|line| line.strip_prefix("version: "))
+        .collect::<Vec<_>>();
+    assert_eq!(version, [concat!("\"", env!("CARGO_PKG_VERSION"), "\"")]);
+}
+
 // spec[test session.timeline.not-stored]
 #[test]
 fn chapters_read_revised_turns_without_an_index() {

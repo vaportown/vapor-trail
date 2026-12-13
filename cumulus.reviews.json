@@ -62,14 +62,20 @@
   "install.targets": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "The prior v0.6.6 GitHub verification covered the Apple silicon binary and SHA256SUMS. All four release hashes in that list match Vapor 8a742f1. The Apple silicon file matched SHA-256 d910b2ac3beef7bedc6b5d975d8a636dc26465b816f137a649add0d05ed55a2a and ran under temporary prefixes. At 822d403 release.yml runs the static and container checks on both musl builds. This review ran no Linux binaries.",
-    "fingerprint": "d1fd01cafeafe33e18e885b604ecafaca9df45266447c1a6931f4fdf2c50e6f5"
+    "evidence": "The prior v0.6.6 GitHub verification covered the Apple silicon binary and SHA256SUMS. All four release hashes in that list match Vapor 8a742f1. The Apple silicon file matched SHA-256 d910b2ac3beef7bedc6b5d975d8a636dc26465b816f137a649add0d05ed55a2a and ran under temporary prefixes. At 822d403 release.yml runs the static and container checks on both musl builds. This review ran no Linux binaries. The tag workflow at a3eaa70 publishes the same four targets. The release instructions separate the citation step from the build list.",
+    "fingerprint": "37754659a67b8ba09243d578fd12dc32ab73bfcd8933993a7f36ce6c917586b4"
   },
   "quota.runway": {
     "assessment": "supported",
     "date": "2026-12-13",
     "evidence": "Synthetic weekly readings rose from 20 to 30 percent in an hour. At the last reading, exhaustion was seven hours away. Resets in two, seven, and 26.8 hours gave true, true, and false. One reading, 3601 seconds of delay, or reaching the reset returned no estimate. The agent guide describes a projection. The tests above check its dependence on the observation interval. Nine priced calls across three weekly meter intervals retained all three validation samples and no unattributed change. That held for output counts of 2^50, 2^51, and the parser limit.",
     "fingerprint": "95731aa954bf1f2d4b99b215fe8eff511403adc8988af6aac6abe03c66b494df"
+  },
+  "release.citation": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "Cargo.toml, the local trail --version output, and CITATION.cff agree on 0.6.7. The planned publication date is 2026-12-13 UTC. GitHub checks the v prefix and package version before the build. A simulated Cargo bump left all 20 previous claims quiet.",
+    "fingerprint": "ec2dc2a399d8f8c6fd916bd8ba2996c16874ae1d044164d94dd2c5a66f4a67a7"
   },
   "replay.source": {
     "assessment": "supported",
