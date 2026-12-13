@@ -1,0 +1,44 @@
+{
+  "fuel.basis": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "The refresh_prices example rebuilt data/rates.json byte for byte from the December 6 archive at 9513ec5. A synthetic helper receipt named models.dev/2026-12-06/standard-text-v1. The Mission receipt basis test passed.",
+    "fingerprint": "7bd2b14288d7abe05e3c97e0e4a671aad32891280721a8a14bb4dbb850749e5b"
+  },
+  "fuel.scale": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "At 9513ec5, pricing.rs multiplies dollar amounts by 100 and uses 1000000 microfuel per fuel. helper-receipt priced 1000 fresh input and 100 output tokens on claude-sonnet-4-6 at 450000 microfuel. The decimal arithmetic test passed.",
+    "fingerprint": "638960a326d01aae6ec948a974d34a38744096a4fd5a05b769aa6149126a4fcd"
+  },
+  "index.revision": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "The revision 4 replay and forward-cursor checks passed at 9513ec5. parser-revision.ack names Vapor 0.7.8 with Trail 0.3.0 as a reader of revision 5. The Vapor 0.7.24 companion matches Trail 0.6.6.",
+    "fingerprint": "d6c326723849c19ea74ab07be6407a6979f8610de3c1bbb85793e10c4f91d7a7"
+  },
+  "index.schema": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "Running the 0.6.6 baseline against a temporary database set PRAGMA user_version to 5. The upgrade_from_revision_4_reindexes_without_a_schema_change test passed.",
+    "fingerprint": "fe7248abff1c2d5f776ae537b46a2cff9f31e8edf14d7fceb718e0a77e5ba813"
+  },
+  "install.schedule": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "At 9513ec5 the installer requires --background for scheduling. The launchd interval is 900 seconds and OnUnitInactiveSec is 15min. A manual v0.6.6 install in an isolated prefix verified the digest without starting an indexer.",
+    "fingerprint": "fcbf75078fc51851895288094328c0bb7cce07b01eba91a11fb3b2a88972b081"
+  },
+  "install.targets": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "Trail v0.6.6 published the four matrix targets and SHA256SUMS. GitHub verified the Apple silicon executable and checksum list. The digest-checked install under a temporary prefix reported 0.6.6. The release workflow checks both musl builds for static linkage.",
+    "fingerprint": "e84c9efa4707b20630a80e2956f941f78e387cf2eecb7292928c75a64b76864d"
+  },
+  "sync.privacy": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "The sync flag at 9513ec5 is opt-in and passes include_text to keep_text. The replay and retention tests used synthetic transcripts and preserved prior choices. Changing the sync mapping triggered this review. Changing the export mapping did not.",
+    "fingerprint": "84f1bbaa206012bbd3bf05204ab0fdfffa43dfd24a84fc42d39d19136a3ff8ab"
+  }
+}
