@@ -18,6 +18,14 @@ pub struct BadgeArgs {
     pub json: bool,
 }
 
+fn badge_spend(spend_usd: f64) -> String {
+    if spend_usd >= 100.0 {
+        format!("{:.0}", spend_usd.round())
+    } else {
+        format!("{spend_usd:.2}")
+    }
+}
+
 fn provider_to_harness(provider: &str) -> Option<&'static str> {
     match provider {
         "anthropic" => Some("claude"),
@@ -45,17 +53,17 @@ pub fn build_badge(db: &Connection, args: &BadgeArgs, now_secs: f64) -> Result<V
     let priced_fuel = report.get("priced_fuel").and_then(Value::as_f64).unwrap_or(0.0);
     let spend_usd = round_to(priced_fuel / 100.0, 2);
 
-    let mut fresh_input: i64 = 0;
-    let mut cache_read: i64 = 0;
-    let mut cache_write: i64 = 0;
+    let mut fresh_input: i128 = 0;
+    let mut cache_read: i128 = 0;
+    let mut cache_write: i128 = 0;
     let mut saw_claude = false;
     let mut saw_codex = false;
     let mut saw_agy = false;
 
-    for row in report.get("models").and_then(Value::as_array).into_iter().flatten() {
-        fresh_input += row.get("input").and_then(Value::as_i64).unwrap_or(0);
-        cache_read += row.get("cache_read").and_then(Value::as_i64).unwrap_or(0);
-        cache_write += row.get("cache_write").and_then(Value::as_i64).unwrap_or(0);
+    for row in &usage {
+        fresh_input += i128::from(db::i(row, "input").unwrap_or(0));
+        cache_read += i128::from(db::i(row, "cache_read").unwrap_or(0));
+        cache_write += i128::from(db::i(row, "cache_write").unwrap_or(0));
         if let Some(p) = row.get("provider").and_then(Value::as_str) {
             match provider_to_harness(p) {
                 Some("claude") => saw_claude = true,
@@ -93,11 +101,7 @@ pub fn build_badge(db: &Connection, args: &BadgeArgs, now_secs: f64) -> Result<V
         _ => "90d",
     };
 
-    let spend_qs = if spend_usd >= 100.0 {
-        format!("{}", spend_usd.round() as i64)
-    } else {
-        format!("{spend_usd:.2}")
-    };
+    let spend_qs = badge_spend(spend_usd);
     let fee_qs = format!("{}", args.fee.round() as i64);
     let harness_qs = harnesses.join(",");
     let theme_qs = if args.theme == "paper" { "&theme=paper" } else { "" };
@@ -142,6 +146,13 @@ pub fn command(db: &Connection, args: &BadgeArgs, out: &mut dyn Write) -> Result
 mod tests {
     use super::*;
     use crate::{index, quota, tasks};
+
+    #[test]
+    fn wide_badge_spend_matches_the_report() {
+        assert_eq!(badge_spend(1e20), "100000000000000000000");
+        assert_eq!(badge_spend(100.5), "101");
+        assert_eq!(badge_spend(99.0), "99.00");
+    }
 
     #[test]
     fn renders_zero_prompt_byte_markdown_badge() {

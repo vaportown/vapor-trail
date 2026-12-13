@@ -104,32 +104,25 @@ pub fn summary(db: &Connection, since: f64) -> Result<Map<String, Value>> {
 
 /// Python's `format(n, ",")` for an int.
 pub fn group_int(n: i64) -> String {
-    let digits = n.unsigned_abs().to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+    group_digits(&n.to_string())
+}
+
+// The whole part of a fuel report can exceed i64. Keep the formatted
+// digits so that adding separators never changes the amount.
+fn group_digits(text: &str) -> String {
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    let (sign, rest) = text.split_at(text.len() - unsigned.len());
+    let (whole, tail) = rest.split_at(rest.find(['.', 'e']).unwrap_or(rest.len()));
+    let mut out = String::with_capacity(text.len() + whole.len() / 3);
+    out.push_str(sign);
+    for (i, c) in whole.char_indices() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
             out.push(',');
         }
         out.push(c);
     }
-    if n < 0 {
-        format!("-{out}")
-    } else {
-        out
-    }
-}
-
-fn group_digits(text: &str) -> String {
-    let (sign, rest) = match text.strip_prefix('-') {
-        Some(r) => ("-", r),
-        None => ("", text),
-    };
-    let (whole, tail) = match rest.find(['.', 'e']) {
-        Some(i) => rest.split_at(i),
-        None => (rest, ""),
-    };
-    let grouped = group_int(whole.parse::<i64>().unwrap_or(0));
-    format!("{sign}{grouped}{tail}")
+    out.push_str(tail);
+    out
 }
 
 /// `format(x, ",.2f")`.
@@ -155,7 +148,7 @@ pub fn display(db: &Connection, since: Option<&str>, json: bool, out: &mut dyn W
     };
     let data = summary(db, since)?;
     if json {
-        writeln!(out, "{}", py::dumps(&Value::Object(data), py::DEFAULT))?;
+        writeln!(out, "{}", py::usage_json(&Value::Object(data)))?;
         return Ok(());
     }
     let i = |k: &str| data.get(k).and_then(Value::as_i64).unwrap_or(0);
@@ -198,4 +191,29 @@ pub fn display(db: &Connection, since: Option<&str>, json: bool, out: &mut dyn W
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grouping_preserves_large_fuel_totals() {
+        assert_eq!(group_fixed2(9.511602413006486e18), "9,511,602,413,006,485,504.00");
+        assert_eq!(group_int(i64::MIN), "-9,223,372,036,854,775,808");
+        assert_eq!(group_fixed2(-0.0), "-0.00");
+        assert_eq!(group_fixed2(-1234.125), "-1,234.12");
+        assert_eq!(group_float(1.25e30), "1.25e+30");
+        for exponent in -1074..=1023 {
+            let value = f64::from_bits(if exponent < -1022 {
+                1 << (exponent + 1074)
+            } else {
+                ((exponent + 1023) as u64) << 52
+            });
+            for n in [value, -value] {
+                assert_eq!(group_fixed2(n).replace(',', ""), format!("{n:.2}"));
+                assert_eq!(group_float(n).replace(',', ""), py::float_repr(n));
+            }
+        }
+    }
 }

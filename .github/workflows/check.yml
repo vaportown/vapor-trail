@@ -40,8 +40,10 @@ jobs:
       - name: Check names and citations against the pinned spec
         uses: vaportown/vapor-spec@28011742f54a70034dc5a91e240535ba237aa0bc # main 2026-12-10
       - name: Install Cumulus
-        uses: vaportown/cumulus@d2958a3aeb61740d8a1495e13345d165a1285c2d # v0.3.0
-      - name: Check install, compatibility, privacy, and pricing instructions
+        uses: vaportown/cumulus@b884d19e71ff6d456b3a3a2b00d5d14f363adf6c # v0.7.0
+      - name: Test which instructions a source edit affects
+        run: cumulus test
+      - name: Check evidence for Trail instructions
         run: cumulus check --require-reviews --summary
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:

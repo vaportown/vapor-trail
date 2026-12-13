@@ -6,8 +6,10 @@ Vapor Trail (`vaportown/vapor-trail`) is a Rust command-line tool and library (`
 
 - **One self-contained binary.** `trail` compiles SQLite in (`rusqlite` with `bundled`) and embeds `data/rates.json`, `data/benchmarks.json`, and both license texts. Keep runtime dependencies few and pinned by `Cargo.lock`, and build releases with `--locked`. The musl builds use `mimalloc` as the global allocator, because musl's allocator made indexing about 1.5x slower; the `musl` CI job times both C libraries on one runner.
 - **Trail 0.1 compatibility.** Version 0.2 is a port of the Python 0.1 package (last Python commit `2975509`). Keep the command-line flags, JSON output bytes, exit statuses (1 for `trail: message` failures, 2 for usage errors), and database schema compatible so Vapor and existing databases keep working. `src/py.rs` reproduces the Python behaviors the output depends on: `json.dumps` spacing and escaping, float `repr`, `round`, Neumaier `sum`, truthiness, and `str()` of JSON values.
-- **Metadata-only storage by default.** `trail sync` must leave prompt and final answer columns `NULL` unless `--include-text` is explicitly passed. `trail show <id> --include-text` parses the local source file on demand without persisting text to SQLite. Never ingest recognized inbound-mail transcripts, tool argument bodies, or intermediate reasoning traces into exported summaries, and never commit private `.sqlite3` ledgers or `exchanges` JSONL files into repositories.
-- **Disjoint integer accounting.** Normalize vendor token fields into disjoint `fresh_input`, `cache_read`, `cache_write`, and `output` counts before pricing. Represent prices in integer microfuel (`1,000,000 microfuel = 1 fuel = $0.01`), computed with exact decimal arithmetic and half-up rounding. Leave cumulative deltas that cross a pricing-tier boundary with ambiguous individual request sizes unpriced (`None`) rather than guessing.
+- **Metadata-only storage by default.** For new exchanges, `trail sync` leaves prompt and final answer columns `NULL` unless you pass `--include-text`. Sync can preserve text saved by an earlier opt-in. `trail show EXCHANGE_ID --include-text` uses saved text or reads missing fields from the local transcript without saving them. Never ingest recognized inbound-mail transcripts, tool argument bodies, or intermediate reasoning traces into exported summaries, and never commit private `.sqlite3` ledgers or `exchanges` JSONL files into repositories.
+- **Disjoint integer accounting.** Normalize vendor token fields into disjoint `fresh_input`, `cache_read`, `cache_write`, and `output` counts before pricing.
+- **Price units.** Represent prices in integer microfuel (`1,000,000 microfuel = 1 fuel = $0.01`), computed with exact decimal arithmetic and half-up rounding.
+- **Pricing coverage.** Leave cumulative deltas that cross a pricing-tier boundary with ambiguous individual request sizes unpriced (`None`).
 - **Verified account attribution.** Only quota intervals bound to a verified account match train `trail forecast`. Keep unverified native quota observations separated under unassigned historical sessions, and leave stale, conflicting, or under-observed forecasts unknown.
 - **Reproducible distribution.** Two release builds of one commit must produce identical bytes. CI checks this with `cmp`, for the glibc build and for both musl builds. The musl builds compile mimalloc, whose C code stamps a build date and time, so CI and the release set `SOURCE_DATE_EPOCH` to the commit's time. Today the bytes match only for the same commit on the same runner image, toolchain, and build paths. A third party cannot yet reproduce a published digest, because build paths are embedded and the Rust toolchain is not pinned.
 
@@ -44,16 +46,23 @@ cargo run --example refresh_prices -- reference/models.dev-2026-12-06.json.gz --
 
 ## Check the README and agent instructions
 
-Use [Cumulus](https://github.com/vaportown/cumulus) to find instructions that depend on a changed command, decoder, or rate table.
+Use [Cumulus](https://github.com/vaportown/cumulus) 0.7 or later to find instructions that depend on a changed command, decoder, or rate table.
 
 ```sh
-cumulus affected --since origin/main --summary
+cumulus affected --since origin/main --changes-only --selectors
 cumulus explain index.revision
-cumulus candidates
+cumulus candidates --uncovered
+cumulus test
 cumulus check --require-reviews --since origin/main --summary
 ```
 
-Inspect the [source selectors](cumulus.json) and compare every affected passage with the command or test it cites. Keep dated migration history distinct from installation advice. Test a changed limit and an unrelated edit in a disposable copy. CI requires support for every claim, with review at least every 365 days. After checking the sources and passages, write `cumulus record ID supported --evidence 'Source, revision, and observed result' > review.next.json`. Inspect the result before replacing `cumulus.reviews.json`. Use synthetic transcripts and a temporary database. Never run a sync or background installer against a person's home directory for these checks.
+Inspect the [source selectors](cumulus.json) and compare every affected passage with the command or test it cites. Keep dated migration history distinct from installation advice. Use synthetic transcripts and a temporary database. Never run a sync or background installer against a person's home directory for these checks.
+
+Test both the source and the passage in [the regression cases](cumulus.tests.json). For a source selector, change the implementation. For a passage, set `"kind":"document"` and change a qualifier while keeping the quote intact. For example, reverse the warning about retained text after a rebuild. Pair each change with a nearby unrelated edit that should reopen no claims. Changing the snapshot date must break `fuel.basis`. A price change within the snapshot needs review with `"expectBroken":[]`.
+
+Use exact paths from `git ls-files` and list every claim that should reopen, including dependents. `cumulus test` simulates the edits in memory. Inspect each passage with `cumulus chunks ID --jsonl`. Review shared prerequisites before recording decisions about their dependents.
+
+CI requires support for every claim, with review at least every 365 days. After checking the sources and passages, write `cumulus record ID supported --evidence 'Source, revision, and observed result' > review.next.json`. Inspect the result before replacing `cumulus.reviews.json`.
 
 ## Releases
 

@@ -1,0 +1,1326 @@
+{
+  "version": 1,
+  "cases": {
+    "amount.badge-theme": {
+      "path": "src/badge.rs",
+      "before": "let theme_qs = if args.theme",
+      "after": "let theme_qs = if args.theme.clone()",
+      "expect": [],
+      "expectBroken": []
+    },
+    "count.training": {
+      "path": "src/calibration.rs",
+      "before": "let mut mix = [0i128; 4]",
+      "after": "let mut mix = [0i64; 4]",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.delta": {
+      "path": "src/tasks.rs",
+      "before": "index.fract() * (hi - lo) as f64",
+      "after": "index.fract() * (hi as f64 - lo as f64)",
+      "expect": ["fuel.counts"],
+      "expectBroken": []
+    },
+    "amount.as-fuel": {
+      "path": "src/quota.rs",
+      "before": "report_fuel(accumulated)",
+      "after": "report_fuel(accumulated / 10)",
+      "expect": ["fuel.scale", "quota.runway"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "amount.all-calls": {
+      "path": "src/quota.rs",
+      "before": "Some(p) => accumulated += p",
+      "after": "Some(p) => accumulated = p",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "amount.interval": {
+      "path": "src/quota.rs",
+      "before": "let mut accumulated: i128",
+      "after": "let mut accumulated: i64",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "amount.forecast": {
+      "path": "src/quota.rs",
+      "before": "price: report_price(&row)",
+      "after": "price: price_call(&row)",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "amount.calibration": {
+      "path": "src/calibration.rs",
+      "before": "let total_micro: i128",
+      "after": "let total_micro: i64",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "amount.badge-url": {
+      "path": "src/badge.rs",
+      "before": "let spend_qs = badge_spend(spend_usd);",
+      "after": "let spend_qs = badge_spend(0.0);",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "amount.badge": {
+      "path": "src/badge.rs",
+      "before": "spend_usd.round())",
+      "after": "spend_usd.round() as i64)",
+      "expect": ["fuel.scale"],
+      "expectBroken": []
+    },
+    "amount.status": {
+      "path": "src/status.rs",
+      "before": "out.push_str(tail);",
+      "after": "out.push_str(\".00\");",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "docs.quota-interval": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "forecasts subscription quota runway",
+      "after": "forecasts subscription quota without readings",
+      "expect": ["fuel.scale", "quota.runway"]
+    },
+    "docs.single-price": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "trail fuel --exchange EXCHANGE_ID",
+      "after": "trail fuel --exchange --all",
+      "expect": ["group.exchange"]
+    },
+    "group.apply": {
+      "path": "src/tasks.rs",
+      "before": "clauses.push(format!(\"u.{column}=?\"));",
+      "after": "clauses.push(format!(\"u.{column}!=?\"));",
+      "expect": ["group.exchange"],
+      "expectBroken": []
+    },
+    "group.filter": {
+      "path": "src/cli.rs",
+      "before": "exchange_id: s(m, \"exchange\"),",
+      "after": "exchange_id: None,",
+      "expect": ["group.exchange"],
+      "expectBroken": ["group.exchange"]
+    },
+    "count.docs-prices": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "computed with exact decimal arithmetic",
+      "after": "computed in binary floating point",
+      "expect": ["fuel.scale"]
+    },
+    "count.docs-agents": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "disjoint `fresh_input`",
+      "after": "overlapping `fresh_input`",
+      "expect": ["fuel.buckets"]
+    },
+    "count.docs-estimate": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "token-class and elapsed-time percentiles",
+      "after": "model counts and timing percentiles",
+      "expect": ["fuel.counts"]
+    },
+    "count.docs-json": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "as JSON integers",
+      "after": "as rounded floats",
+      "expect": ["fuel.counts"]
+    },
+    "count.docs-receipt": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "includes `cached_input_tokens`",
+      "after": "excludes `cached_input_tokens`",
+      "expect": ["fuel.buckets"]
+    },
+    "count.badge-days": {
+      "path": "src/badge.rs",
+      "before": "1..=10 => \"7d\"",
+      "after": "1..=12 => \"7d\"",
+      "expect": [],
+      "expectBroken": []
+    },
+    "count.badge-numerator": {
+      "path": "src/badge.rs",
+      "before": "100.0 * (cache_read as f64)",
+      "after": "100.0 * (cache_write as f64)",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.badge-share": {
+      "path": "src/badge.rs",
+      "before": "fresh_input + cache_read + cache_write",
+      "after": "fresh_input + cache_read",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.json-tie": {
+      "path": "src/py.rs",
+      "before": "mode != Output::Saved && n.as_f64()",
+      "after": "mode == Output::Saved && n.as_f64()",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "count.json-id": {
+      "path": "src/py.rs",
+      "before": "dump_into(&mut out, v, style, 0, Output::Saved);",
+      "after": "dump_into(&mut out, v, style, 0, Output::Report);",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "count.json-path": {
+      "path": "src/status.rs",
+      "before": "py::usage_json(&Value::Object(data))",
+      "after": "py::report_json(&Value::Object(data))",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.json-digits": {
+      "path": "src/py.rs",
+      "before": "s.parse::<i128>().ok()",
+      "after": "s.parse::<i64>().ok()",
+      "expect": ["fuel.counts"],
+      "expectBroken": []
+    },
+    "count.model-output": {
+      "path": "src/tasks.rs",
+      "before": "token_value(e.tokens[3])",
+      "after": "token_value(e.tokens[1])",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.estimate-tokens": {
+      "path": "src/tasks.rs",
+      "before": "task.tokens[i] +=",
+      "after": "task.tokens[i] =",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.estimate-cost": {
+      "path": "src/tasks.rs",
+      "before": "report_fuel(t.microfuel)).collect()",
+      "after": "report_fuel(t.microfuel / 10)).collect()",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "count.combined-sum": {
+      "path": "src/tasks.rs",
+      "before": "t.tokens.iter().sum::<i128>()",
+      "after": "t.tokens.iter().sum::<i64>()",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.model-sum": {
+      "path": "src/tasks.rs",
+      "before": "item.tokens[i] +=",
+      "after": "item.tokens[i] =",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.input-limit": {
+      "path": "src/parser.rs",
+      "before": "pub const TOKEN_LIMIT: i64 = (1 << 53) - 1;",
+      "after": "pub const TOKEN_LIMIT: i64 = 100;",
+      "expect": [],
+      "expectBroken": []
+    },
+    "count.antigravity": {
+      "path": "src/parser.rs",
+      "before": "let numbers = buckets(&usage, false);",
+      "after": "let numbers = buckets(&usage, true);",
+      "expect": ["fuel.buckets"],
+      "expectBroken": ["fuel.buckets"]
+    },
+    "count.token-event": {
+      "path": "src/parser.rs",
+      "before": "buckets(obj(info.get(\"total_token_usage\")), true)",
+      "after": "buckets(obj(info.get(\"total_token_usage\")), false)",
+      "expect": ["fuel.buckets"],
+      "expectBroken": ["fuel.buckets"]
+    },
+    "count.claude": {
+      "path": "src/parser.rs",
+      "before": "buckets(usage, false),",
+      "after": "buckets(usage, true),",
+      "expect": ["fuel.buckets"],
+      "expectBroken": ["fuel.buckets"]
+    },
+    "count.codex": {
+      "path": "src/parser.rs",
+      "before": "buckets(usage, true),",
+      "after": "buckets(usage, false),",
+      "expect": ["fuel.buckets"],
+      "expectBroken": ["fuel.buckets"]
+    },
+    "count.sum-order": {
+      "path": "src/parser.rs",
+      "before": "inclusive && cr + cw > i",
+      "after": "inclusive && cr + cw >= i",
+      "expect": ["fuel.buckets"],
+      "expectBroken": []
+    },
+    "count.read-field": {
+      "path": "src/parser.rs",
+      "before": ".get(\"cached_input_tokens\")",
+      "after": ".get(\"cached_tokens\")",
+      "expect": ["fuel.buckets"],
+      "expectBroken": []
+    },
+    "count.receipt-includes-write": {
+      "path": "src/parser.rs",
+      "before": "i - cr - cw",
+      "after": "i - cr",
+      "expect": ["fuel.buckets"],
+      "expectBroken": []
+    },
+    "count.receipt-includes-read": {
+      "path": "src/parser.rs",
+      "before": "i - cr - cw",
+      "after": "i - cw",
+      "expect": ["fuel.buckets"],
+      "expectBroken": []
+    },
+    "targets.drop-arm": {
+      "path": ".github/workflows/release.yml",
+      "before": "- target: aarch64-unknown-linux-musl",
+      "after": "- target: arm64-unknown-linux-musl",
+      "expect": ["install.targets"]
+    },
+    "targets.skip-static-check": {
+      "path": ".github/workflows/release.yml",
+      "before": "if [ \"${{ matrix.musl }}\" = true ]; then",
+      "after": "if false; then",
+      "expect": ["install.targets"]
+    },
+    "targets.rename-artifact": {
+      "path": ".github/workflows/release.yml",
+      "before": "cp \"$binary\" \"dist/trail-${{ matrix.target }}\"",
+      "after": "cp \"$binary\" \"dist/vapor-${{ matrix.target }}\"",
+      "expect": ["install.targets"]
+    },
+    "targets.omit-checksums": {
+      "path": ".github/workflows/release.yml",
+      "before": "vapor_trail-*.whl SHA256SUMS",
+      "after": "vapor_trail-*.whl",
+      "expect": ["install.targets"]
+    },
+    "targets.digest": {
+      "path": "tools/publish-release.sh",
+      "before": "[[ \"$current\" == \"$digest\" ]]",
+      "after": "[[ -n \"$current\" ]]",
+      "expect": ["install.targets"]
+    },
+    "targets.wheel-mirror": {
+      "path": ".github/workflows/release.yml",
+      "before": "vars.PYPI_TRUSTED_PUBLISHING == 'true'",
+      "after": "vars.PYPI_TRUSTED_PUBLISHING == 'false'",
+      "expect": []
+    },
+    "schedule.launchd": {
+      "path": "src/install.rs",
+      "before": "<integer>900</integer>",
+      "after": "<integer>1800</integer>",
+      "expect": ["install.schedule"]
+    },
+    "schedule.systemd": {
+      "path": "src/install.rs",
+      "before": "OnUnitInactiveSec=15min",
+      "after": "OnUnitInactiveSec=30min",
+      "expect": ["install.schedule"]
+    },
+    "schedule.linux-start": {
+      "path": "src/install.rs",
+      "before": "OnStartupSec=2min",
+      "after": "OnStartupSec=1min",
+      "expect": ["install.schedule"]
+    },
+    "schedule.wrong-subcommand": {
+      "path": "src/install.rs",
+      "before": "path_str(target), \"sync\".into()",
+      "after": "path_str(target), \"status\".into()",
+      "expect": ["install.schedule"]
+    },
+    "schedule.bypass-digest": {
+      "path": "src/install.rs",
+      "before": "if digest != sha.to_lowercase() {",
+      "after": "if false {",
+      "expect": ["install.schedule"]
+    },
+    "schedule.background-default": {
+      "path": "src/cli.rs",
+      "before": "background: sub.get_flag(\"background\"),",
+      "after": "background: true,",
+      "expect": ["install.schedule"]
+    },
+    "schedule.install-prefix": {
+      "path": "src/install.rs",
+      "before": "None => crate::index::home().join(\".local\"),",
+      "after": "None => crate::index::home().join(\"tools\"),",
+      "expect": ["install.schedule"]
+    },
+    "schedule.process-priority": {
+      "path": "src/install.rs",
+      "before": "<integer>10</integer>",
+      "after": "<integer>12</integer>",
+      "expect": []
+    },
+    "cursor.current": {
+      "path": "src/index.rs",
+      "before": "pub const PARSER_REVISION: i64 = 5;",
+      "after": "pub const PARSER_REVISION: i64 = 6;",
+      "expect": ["index.revision"]
+    },
+    "cursor.stamped": {
+      "path": "src/index.rs",
+      "before": "state.insert(\"parser_revision\".into(), Value::from(limits().1));",
+      "after": "state.insert(\"parser_revision\".into(), Value::from(1));",
+      "expect": ["index.revision"]
+    },
+    "cursor.forward": {
+      "path": "src/index.rs",
+      "before": "unwrap_or(0.0) > limits().1 as f64",
+      "after": "unwrap_or(0.0) >= limits().1 as f64",
+      "expect": ["index.revision"]
+    },
+    "cursor.accept-newer": {
+      "path": "src/index.rs",
+      "before": "let was_checked = checked_cursor(&prior_state)?;",
+      "after": "let was_checked = false;",
+      "expect": ["index.revision"]
+    },
+    "cursor.skip-replay": {
+      "path": "src/index.rs",
+      "before": "|| stored_revision != parser_revision as f64",
+      "after": "|| stored_revision > parser_revision as f64",
+      "expect": ["index.revision"]
+    },
+    "cursor.skip-release-guard": {
+      "path": ".github/workflows/release.yml",
+      "before": "needs: parser-revision",
+      "after": "needs: []",
+      "expect": ["index.revision"]
+    },
+    "cursor.ack-version": {
+      "path": "tools/parser-revision-guard.py",
+      "before": "lines[0].strip() != str(now)",
+      "after": "lines[0].strip() == str(now)",
+      "expect": ["index.revision"]
+    },
+    "cursor.ack-reader": {
+      "path": "parser-revision.ack",
+      "before": "Vapor 0.7.8 bundles Trail 0.3.0",
+      "after": "Vapor 0.7.7 bundles Trail 0.3.0",
+      "expect": ["index.revision"]
+    },
+    "cursor.line-limit": {
+      "path": "src/index.rs",
+      "before": "const LINE_LIMIT: u64 = 16",
+      "after": "const LINE_LIMIT: u64 = 8",
+      "expect": []
+    },
+    "schema.bump": {
+      "path": "src/index.rs",
+      "before": "pub const VERSION: i64 = 5;",
+      "after": "pub const VERSION: i64 = 6;",
+      "expect": ["index.schema"]
+    },
+    "schema.stamp": {
+      "path": "src/index.rs",
+      "before": "PRAGMA user_version={VERSION}",
+      "after": "PRAGMA user_version=4",
+      "expect": ["index.schema"]
+    },
+    "schema.migration": {
+      "path": "src/index.rs",
+      "before": "if version < VERSION {",
+      "after": "if version < VERSION - 1 {",
+      "expect": ["index.schema"]
+    },
+    "schema.statement-cache": {
+      "path": "src/index.rs",
+      "before": "db.set_prepared_statement_cache_capacity(64);",
+      "after": "db.set_prepared_statement_cache_capacity(32);",
+      "expect": []
+    },
+    "privacy.sync-default": {
+      "path": "src/index.rs",
+      "before": "keep_text: args.include_text,",
+      "after": "keep_text: true,",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.flag": {
+      "path": "src/cli.rs",
+      "before": "flag(\"include-text\").help(\"retain local",
+      "after": "flag(\"save-text\").help(\"retain local",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.rebuild": {
+      "path": "src/index.rs",
+      "before": "if !staging && !resume && retain_prior {",
+      "after": "if !staging && !resume && !retain_prior {",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.prompt": {
+      "path": "src/parser.rs",
+      "before": "let keep_prompt = self.capture_all || retained_prompt;",
+      "after": "let keep_prompt = true;",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.final": {
+      "path": "src/parser.rs",
+      "before": "if keep { opt_text(final_text) } else { Sql::Null }",
+      "after": "opt_text(final_text)",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.show-fallback": {
+      "path": "src/index.rs",
+      "before": "if source.is_some() || missing_prompt || !py::truthy_opt(record.get(\"final\")) {",
+      "after": "if source.is_some() {",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.show-cache": {
+      "path": "src/index.rs",
+      "before": "let tmp = open_db(\":memory:\")?;",
+      "after": "let tmp = open_db(\"temp.sqlite3\")?;",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.approval-flag": {
+      "path": "src/cli.rs",
+      "before": "flag(\"include-text\").help(\"keep the command",
+      "after": "flag(\"store-text\").help(\"keep the command",
+      "expect": []
+    },
+    "privacy.list-limit": {
+      "path": "src/index.rs",
+      "before": "Limit must be between 1 and 1000",
+      "after": "Limit must be in 1..=1000",
+      "expect": []
+    },
+    "fuel.dollars": {
+      "path": "src/pricing.rs",
+      "before": "let scaled = cost * 100;",
+      "after": "let scaled = cost * 10;",
+      "expect": ["fuel.scale"]
+    },
+    "fuel.output": {
+      "path": "src/pricing.rs",
+      "before": "microfuel as f64 / SCALE as f64",
+      "after": "microfuel as f64 / 1_000.0",
+      "expect": ["fuel.scale"]
+    },
+    "fuel.rounding": {
+      "path": "src/pricing.rs",
+      "before": "remainder * 2 >= RATE_SCALE",
+      "after": "remainder * 2 > RATE_SCALE",
+      "expect": ["fuel.scale"]
+    },
+    "fuel.label": {
+      "path": "src/pricing.rs",
+      "before": "pub const BASIS: &str = \"models.dev/2026-12-06/standard-text-v1\";",
+      "after": "pub const BASIS: &str = \"models.dev/2026-12-12/standard-text-v1\";",
+      "expect": ["fuel.basis"]
+    },
+    "fuel.snapshot": {
+      "path": "data/rates.json",
+      "before": "\"date\": \"2026-12-06\"",
+      "after": "\"date\": \"2026-12-12\"",
+      "expect": ["fuel.basis"],
+      "expectBroken": ["fuel.basis"]
+    },
+    "fuel.cache-example": {
+      "path": "data/rates.json",
+      "before": "\"claude-sonnet-4-6\": {\n        \"cache_read\": 0.3",
+      "after": "\"claude-sonnet-4-6\": {\n        \"cache_read\": 0.8",
+      "expect": ["fuel.basis"],
+      "expectBroken": []
+    },
+    "fuel.mission-label": {
+      "path": "src/mission.rs",
+      "before": "(\"basis\", Value::from(BASIS))",
+      "after": "(\"rate\", Value::from(BASIS))",
+      "expect": ["fuel.basis"]
+    },
+    "fuel.helper-label": {
+      "path": "src/pricing.rs",
+      "before": "\"microfuel\":microfuel,\"basis\":BASIS",
+      "after": "\"microfuel\":microfuel,\"price\":BASIS",
+      "expect": ["fuel.basis"]
+    },
+    "fuel.another-model": {
+      "path": "data/rates.json",
+      "before": "\"claude-sonnet-5\": {\n        \"cache_read\": 0.2",
+      "after": "\"claude-sonnet-5\": {\n        \"cache_read\": 0.4",
+      "expect": []
+    },
+    "fuel.json-spacing": {
+      "path": "data/rates.json",
+      "before": "\"date\": \"2026-12-06\"",
+      "after": "\"date\":\"2026-12-06\"",
+      "expect": []
+    },
+    "fuel.benchmarks": {
+      "path": "src/pricing.rs",
+      "before": "../data/benchmarks.json",
+      "after": "../data/measurements.json",
+      "expect": []
+    },
+    "privacy.flag-logic": {
+      "path": "src/cli.rs",
+      "before": "Arg::new(name).long(name).action(ArgAction::SetTrue)",
+      "after": "Arg::new(name).long(name).action(ArgAction::SetFalse)",
+      "expect": ["install.schedule", "sync.privacy"]
+    },
+    "database.path": {
+      "path": "src/cli.rs",
+      "before": "std::env::var_os(\"TRAIL_DB\")",
+      "after": "std::env::var_os(\"TRAIL_DATA\")",
+      "expect": ["sync.database"]
+    },
+    "database.override": {
+      "path": "src/cli.rs",
+      "before": "let path = s(&matches, \"db\")\n            .map",
+      "after": "let path = s(&matches, \"database\")\n            .map",
+      "expect": ["sync.database"]
+    },
+    "database.mode": {
+      "path": "src/index.rs",
+      "before": "fs::Permissions::from_mode(0o600)",
+      "after": "fs::Permissions::from_mode(0o644)",
+      "expect": ["sync.database"]
+    },
+    "database.journal": {
+      "path": "src/index.rs",
+      "before": "PRAGMA journal_mode=WAL",
+      "after": "PRAGMA journal_mode=DELETE",
+      "expect": ["sync.database"]
+    },
+    "database.other-default": {
+      "path": "src/cli.rs",
+      "before": "default_value(\"25\")",
+      "after": "default_value(\"50\")",
+      "expect": []
+    },
+    "coverage.unpriced-tiers": {
+      "path": "src/pricing.rs",
+      "before": "if is_context && context > i128::from(threshold",
+      "after": "if is_context && context >= i128::from(threshold",
+      "expect": ["fuel.coverage"]
+    },
+    "coverage.missing-prices": {
+      "path": "src/pricing.rs",
+      "before": "let base = reference_rates(provider, model)?;",
+      "after": "let base = reference_rates(provider, model).or_else(|| catalog().values().next()?.as_object())?;",
+      "expect": ["fuel.coverage"]
+    },
+    "coverage.assume-one-call": {
+      "path": "src/pricing.rs",
+      "before": "row[\"method\"] = Value::from(\"total_delta\");",
+      "after": "row[\"method\"] = Value::from(\"single\");",
+      "expect": ["fuel.coverage"]
+    },
+    "coverage.missing-model": {
+      "path": "src/parser.rs",
+      "before": "if turn == current && !model.is_empty()",
+      "after": "if !model.is_empty()",
+      "expect": ["fuel.coverage"]
+    },
+    "coverage.unknown-call": {
+      "path": "src/pricing.rs",
+      "before": "if nonzero {\"unpriced_call\"}else{\"no_usage\"}",
+      "after": "if nonzero {\"missing_rate\"}else{\"no_usage\"}",
+      "expect": ["fuel.coverage"]
+    },
+    "coverage.rounding-comment": {
+      "path": "src/pricing.rs",
+      "before": "Decimal's ROUND_HALF_UP",
+      "after": "decimal half-up",
+      "expect": []
+    },
+    "turn.lookback": {
+      "path": "src/turn_fuel.rs",
+      "before": "const LOOKBACK: usize = 256;",
+      "after": "const LOOKBACK: usize = 512;",
+      "expect": ["turn.comparison"]
+    },
+    "turn.minimum": {
+      "path": "src/turn_fuel.rs",
+      "before": "const MIN_COMPARISONS: usize = 5;",
+      "after": "const MIN_COMPARISONS: usize = 4;",
+      "expect": ["turn.comparison"]
+    },
+    "turn.finish-time": {
+      "path": "src/turn_fuel.rs",
+      "before": "if other.end >= turn.start {",
+      "after": "if other.end > turn.start {",
+      "expect": ["turn.comparison"]
+    },
+    "turn.overlap": {
+      "path": "src/turn_fuel.rs",
+      "before": "e.blocked=0 AND e.started<?",
+      "after": "e.blocked=0 AND e.started<=?",
+      "expect": ["turn.comparison"]
+    },
+    "turn.ties": {
+      "path": "src/turn_fuel.rs",
+      "before": "equal as f64 / 2.0",
+      "after": "equal as f64 / 4.0",
+      "expect": ["turn.comparison"]
+    },
+    "turn.workers": {
+      "path": "src/turn_fuel.rs",
+      "before": "if has_workers {",
+      "after": "if false {",
+      "expect": ["turn.comparison"]
+    },
+    "turn.report-basis": {
+      "path": "src/turn_fuel.rs",
+      "before": "\"granularity\":\"turn\", \"basis\":BASIS",
+      "after": "\"granularity\":\"turn\", \"basis\":\"\"",
+      "expect": ["fuel.basis"]
+    },
+    "turn.module-comment": {
+      "path": "src/turn_fuel.rs",
+      "before": "Compare observed parent turns",
+      "after": "Compare preceding parent turns",
+      "expect": []
+    },
+    "search.source-limit": {
+      "path": "src/history.rs",
+      "before": "128 * 1024 * 1024",
+      "after": "64 * 1024 * 1024",
+      "expect": ["history.prompts", "replay.source", "summary.revision", "summary.turn", "summary.verify"]
+    },
+    "search.identity": {
+      "path": "src/history.rs",
+      "before": "(live.key == s.key).then_some((tmp, matches))",
+      "after": "Some((tmp, true))",
+      "expect": ["history.prompts", "replay.source", "summary.revision", "summary.turn", "summary.verify"]
+    },
+    "search.prompt-limit": {
+      "path": "src/history.rs",
+      "before": "const MAX_PROMPT_BYTES: usize = 64 * 1024;",
+      "after": "const MAX_PROMPT_BYTES: usize = 32 * 1024;",
+      "expect": ["history.prompts"]
+    },
+    "search.id-limit": {
+      "path": "src/history.rs",
+      "before": "request.exchange_ids.len() > 64",
+      "after": "request.exchange_ids.len() > 32",
+      "expect": ["history.prompts"]
+    },
+    "search.stale": {
+      "path": "src/history.rs",
+      "before": "if !same_version {",
+      "after": "if same_version {",
+      "expect": ["history.prompts"]
+    },
+    "search.deletion": {
+      "path": "src/history.rs",
+      "before": "Action::Suppress {\n                reason: \"absent_from_verified_source\"",
+      "after": "Action::Unavailable {\n                reason: \"absent_from_verified_source\"",
+      "expect": ["history.prompts"]
+    },
+    "search.prompt-only": {
+      "path": "src/history.rs",
+      "before": "index::TextRead::Prompts,",
+      "after": "index::TextRead::Turn,",
+      "expect": ["history.prompts"]
+    },
+    "search.request-limit": {
+      "path": "src/history.rs",
+      "before": "const MAX_REQUEST_BYTES: usize = 16 * 1024;",
+      "after": "const MAX_REQUEST_BYTES: usize = 8 * 1024;",
+      "expect": ["history.prompts"]
+    },
+    "search.completion-clock": {
+      "path": "src/history.rs",
+      "before": "completion_times(exchange TEXT",
+      "after": "completion_times(event TEXT",
+      "expect": []
+    },
+    "summary.max-text": {
+      "path": "src/chapters/input.rs",
+      "before": "const MAX_TEXT: usize = 32 * 1024;",
+      "after": "const MAX_TEXT: usize = 64 * 1024;",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.max-segments": {
+      "path": "src/chapters/input.rs",
+      "before": "const MAX_SEGMENTS: usize = 32;",
+      "after": "const MAX_SEGMENTS: usize = 48;",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.metadata": {
+      "path": "src/chapters/input.rs",
+      "before": "if !metadata_only {",
+      "after": "if metadata_only {",
+      "expect": ["summary.turn"]
+    },
+    "summary.change-revision": {
+      "path": "src/chapters/input.rs",
+      "before": "if expected == revision {",
+      "after": "if expected != revision {",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.omit-reply": {
+      "path": "src/chapters/input.rs",
+      "before": "final_reply: row.get(3)?,",
+      "after": "final_reply: None,",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.ignore-status": {
+      "path": "src/chapters/input.rs",
+      "before": "if group.outcome != Some(\"Completed\") {",
+      "after": "if false {",
+      "expect": ["summary.turn"]
+    },
+    "summary.privacy": {
+      "path": "src/chapters/input.rs",
+      "before": "if live.blocked {",
+      "after": "if false {",
+      "expect": ["summary.turn"]
+    },
+    "summary.prefix-limit": {
+      "path": "src/chapters/input.rs",
+      "before": "prefix.revisions.len() > 8192",
+      "after": "prefix.revisions.len() > 4096",
+      "expect": ["summary.verify"]
+    },
+    "summary.prefix-order": {
+      "path": "src/chapters/input.rs",
+      "before": "for (group, expected) in selected.iter().zip(&prefix.revisions)",
+      "after": "for (group, expected) in selected.iter().rev().zip(&prefix.revisions)",
+      "expect": ["summary.verify"]
+    },
+    "summary.prefix-result": {
+      "path": "src/chapters/input.rs",
+      "before": "if row[\"action\"] != \"verified\" {",
+      "after": "if false {",
+      "expect": ["summary.verify"]
+    },
+    "summary.prefix-size": {
+      "path": "src/chapters/input.rs",
+      "before": "const MAX: u64 = 2 * 1024 * 1024;",
+      "after": "const MAX: u64 = 4 * 1024 * 1024;",
+      "expect": ["summary.verify"]
+    },
+    "summary.prefix-content": {
+      "path": "src/chapters/input.rs",
+      "before": "\"count\":selected.len()",
+      "after": "\"count\":live.len()",
+      "expect": ["summary.verify"]
+    },
+    "summary.other-report": {
+      "path": "src/chapters/indexed.rs",
+      "before": "let supplied = input.map(super::parse).transpose()?;",
+      "after": "let supplied = None;",
+      "expect": []
+    },
+    "summary.group-blocked": {
+      "path": "src/chapters/indexed.rs",
+      "before": "group.blocked |= row.get::<_, bool>(3)?;",
+      "after": "group.blocked = false;",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "sync.skip-replay": {
+      "path": "src/index.rs",
+      "before": "let resume = match &previous {",
+      "after": "let resume = match &None {",
+      "expect": ["sync.resume"]
+    },
+    "sync.force-new-index": {
+      "path": "src/index.rs",
+      "before": "cursor <= size",
+      "after": "cursor == size",
+      "expect": ["sync.resume"]
+    },
+    "sync.drop-anchor": {
+      "path": "src/index.rs",
+      "before": "&& db::s(p, \"anchor\").map(str::to_owned)",
+      "after": "&& db::s(p, \"head\").map(str::to_owned)",
+      "expect": ["sync.resume"]
+    },
+    "sync.explicit-roots": {
+      "path": "src/index.rs",
+      "before": "let roots: Vec<(&str, PathBuf)> = if provided.is_empty() {",
+      "after": "let roots: Vec<(&str, PathBuf)> = if true {",
+      "expect": ["sync.resume"]
+    },
+    "sync.skip-file": {
+      "path": "src/index.rs",
+      "before": "for (h, root) in roots {",
+      "after": "for (h, root) in roots.into_iter().take(1) {",
+      "expect": ["sync.resume"]
+    },
+    "sync.read-loop": {
+      "path": "src/index.rs",
+      "before": "let (status, bytes, more) = chunk()?;",
+      "after": "let (status, bytes, more) = chunk().unwrap_or((\"ignored\", 0, false));",
+      "expect": ["sync.resume"]
+    },
+    "sync.unrelated-message": {
+      "path": "src/index.rs",
+      "before": "Unknown pagination cursor",
+      "after": "Unknown exchange cursor",
+      "expect": []
+    },
+    "privacy.opt-in-bypass": {
+      "path": "src/index.rs",
+      "before": "let keep_text = opts.keep_text;",
+      "after": "let keep_text = true;",
+      "expect": ["sync.privacy"]
+    },
+    "schedule.previous-installer": {
+      "path": "src/install.rs",
+      "before": "let zipapp = data.starts_with",
+      "after": "let zipapp = false && data.starts_with",
+      "expect": ["install.schedule"]
+    },
+    "coverage.status-count": {
+      "path": "src/status.rs",
+      "before": "group_int(i(\"priced_calls\")),",
+      "after": "group_int(i(\"calls\")),",
+      "expect": ["fuel.coverage"]
+    },
+    "coverage.status-tools": {
+      "path": "src/status.rs",
+      "before": "tool calls · {} timed",
+      "after": "tool calls · {} with a duration",
+      "expect": []
+    },
+    "docs.targets.mac": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "| `aarch64-apple-darwin` |",
+      "after": "| `x86_64-apple-darwin` |",
+      "expect": ["install.targets"]
+    },
+    "docs.schedule.omitted-flag": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "leaves any previous schedule in place",
+      "after": "cancels any previous schedule",
+      "expect": ["install.schedule"]
+    },
+    "docs.revision.upgrade": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "A parser revision change can make `sync` read a source again.",
+      "after": "A parser revision change always reuses the old cursor.",
+      "expect": ["index.revision", "install.schedule"]
+    },
+    "docs.schema.compatibility": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "The schema version is 5.",
+      "after": "The schema version is 5. Readers also accept version 6.",
+      "expect": ["index.schema"]
+    },
+    "docs.resume.partial-commit": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "A sync can commit one source before it reports a failure on another.",
+      "after": "A sync rolls back all sources if any source fails.",
+      "expect": ["sync.resume"]
+    },
+    "docs.database.override": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "Set `TRAIL_DB`",
+      "after": "Set `TRAIL_PATH`",
+      "expect": ["sync.database"]
+    },
+    "docs.privacy.fresh-only": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "stores only metadata for new exchanges.",
+      "after": "stores only metadata for all exchanges.",
+      "expect": ["sync.privacy"]
+    },
+    "docs.privacy.on-demand": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "in memory without writing it to SQLite",
+      "after": "in memory and save it to SQLite",
+      "expect": ["sync.privacy"]
+    },
+    "docs.privacy.rebuild": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "Later metadata-only runs can preserve those fields, even with `--rebuild`.",
+      "after": "A later `--rebuild` clears those fields.",
+      "expect": ["sync.privacy"]
+    },
+    "docs.privacy.adjacent-bullet": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "Keep private databases and `exchanges` exports outside shared repositories.",
+      "after": "Keep private databases and `exchanges` exports out of shared repositories.",
+      "expect": []
+    },
+    "docs.privacy.faq": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "can preserve text you saved earlier",
+      "after": "deletes all saved text",
+      "expect": ["sync.database", "sync.privacy"]
+    },
+    "docs.privacy.agent-storage": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "Sync can preserve text saved by an earlier opt-in.",
+      "after": "Sync erases text saved by an earlier opt-in.",
+      "expect": ["sync.privacy"]
+    },
+    "docs.coverage.agent-null": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "unpriced (`None`)",
+      "after": "priced at zero (`Some(0)`)",
+      "expect": ["fuel.coverage"]
+    },
+    "docs.privacy.adjacent-agent-rule": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "Keep unverified native quota observations",
+      "after": "Keep unverified quota observations",
+      "expect": []
+    },
+    "docs.privacy.skill-opt-in": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "   trail sync\n",
+      "after": "   trail sync --include-text\n",
+      "expect": ["sync.privacy"]
+    },
+    "docs.privacy.skill-history": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "Text you saved earlier can persist.",
+      "after": "This clears earlier text.",
+      "expect": ["sync.database", "sync.privacy"]
+    },
+    "docs.privacy.adjacent-command": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "   trail status --json",
+      "after": "   trail status",
+      "expect": []
+    },
+    "docs.scale.skill-unit": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "`1 fuel = $0.01` at the bundled",
+      "after": "`1 fuel = $1.00` at the bundled",
+      "expect": ["fuel.scale"]
+    },
+    "docs.basis.snapshot": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "`models.dev/2026-12-06/standard-text-v1`",
+      "after": "`models.dev/2026-12-07/standard-text-v1`",
+      "expect": ["fuel.basis"]
+    },
+    "docs.coverage.helper-null": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "leaves the amount unknown",
+      "after": "sets the amount to zero",
+      "expect": ["fuel.basis", "fuel.coverage", "fuel.scale"]
+    },
+    "docs.coverage.missing-model": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "when it carries that turn's ID. Any other record",
+      "after": "even without that turn's ID. Any other record",
+      "expect": ["fuel.coverage"]
+    },
+    "docs.comparison.tie": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "a tie as half",
+      "after": "a tie as one",
+      "expect": ["fuel.basis", "turn.comparison"]
+    },
+    "docs.comparison.minimum": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "below five examples",
+      "after": "below two examples",
+      "expect": ["turn.comparison"]
+    },
+    "docs.history.unavailable": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "keep the previous document when the source is missing",
+      "after": "remove the previous document when the source is missing",
+      "expect": ["history.prompts"]
+    },
+    "docs.summary.text-permission": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "An import of prompts for search does not grant that permission.",
+      "after": "An import of prompts for search grants that permission.",
+      "expect": ["summary.turn"]
+    },
+    "docs.summary.verify-output": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "The response contains no transcript text.",
+      "after": "The response includes transcript text.",
+      "expect": ["summary.verify"]
+    },
+    "docs.privacy.quickstart": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "\ntrail sync\ntrail status",
+      "after": "\ntrail sync --include-text\ntrail status",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.retention": {
+      "path": "src/parser.rs",
+      "before": "Ok(self.retained_text.get(id).copied().unwrap_or_default())",
+      "after": "Ok(self.retained_text.get(id).copied().unwrap_or((true,true)))",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.unretained": {
+      "path": "src/parser.rs",
+      "before": "if keep_prompt && !blocked {\n                opt_text(words_present)\n            } else {\n                Sql::Null",
+      "after": "if keep_prompt && !blocked {\n                opt_text(words_present)\n            } else {\n                opt_text(words_present)",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.final-persistence": {
+      "path": "src/parser.rs",
+      "before": "final=CASE WHEN blocked=0 THEN coalesce(?,final) END",
+      "after": "final=CASE WHEN blocked=0 THEN final END",
+      "expect": ["sync.privacy"]
+    },
+    "fuel.count-rate": {
+      "path": "src/pricing.rs",
+      "before": "cost += i128::from(n) * get_rate(&rates, k)?;",
+      "after": "cost += i128::from(n) * get_rate(&rates, k)? * 2;",
+      "expect": ["fuel.scale"]
+    },
+    "fuel.fractional-rate": {
+      "path": "src/pricing.rs",
+      "before": "let mut scale = exponent - fraction.len() as i32 + 12;",
+      "after": "let mut scale = exponent - fraction.len() as i32 + 10;",
+      "expect": ["fuel.scale"]
+    },
+    "history.limit-overshoot": {
+      "path": "src/history.rs",
+      "before": "(MAX_REQUEST_BYTES + 1) as u64",
+      "after": "MAX_REQUEST_BYTES as u64",
+      "expect": ["history.prompts"]
+    },
+    "quota.reading-reset": {
+      "path": "src/quota.rs",
+      "before": "last.get(\"reset\").clone()",
+      "after": "last.get(\"at\").clone()",
+      "expect": ["quota.runway"]
+    },
+    "quota.hours": {
+      "path": "src/quota.rs",
+      "before": "then(|| remaining / median",
+      "after": "then(|| 100.0 / median",
+      "expect": ["quota.runway"]
+    },
+    "quota.expiry": {
+      "path": "src/quota.rs",
+      "before": "now_f >= reset",
+      "after": "now_f > reset",
+      "expect": ["quota.runway"]
+    },
+    "quota.pace-expiry": {
+      "path": "src/quota.rs",
+      "before": "now_f - last.at > 3600.0",
+      "after": "now_f - last.at > 7200.0",
+      "expect": ["quota.runway"]
+    },
+    "quota.comparison": {
+      "path": "src/quota.rs",
+      "before": "last.at + 3600.0 * h >= reset",
+      "after": "last.at + 3600.0 * h < reset",
+      "expect": ["quota.runway"]
+    },
+    "quota.single": {
+      "path": "src/quota.rs",
+      "before": "(!trend.is_empty()).then",
+      "after": "true.then",
+      "expect": ["quota.runway"]
+    },
+    "quota.plans": {
+      "path": "src/quota.rs",
+      "before": "if row.get(\"plan\") != last.get(\"plan\")",
+      "after": "if row.get(\"plan\") == last.get(\"plan\")",
+      "expect": ["quota.runway"]
+    },
+    "quota.reset-input": {
+      "path": "src/cli.rs",
+      "before": "m.get_one::<i64>(\"reset\").unwrap()",
+      "after": "m.get_one::<i64>(\"at\").unwrap()",
+      "expect": ["quota.runway"]
+    },
+    "quota.after-window": {
+      "path": "src/quota.rs",
+      "before": "let mut entry = Map::new();\n            entry.insert(\"provider\"",
+      "after": "let mut entry = Map::new();\n            entry.insert(\"vendor\"",
+      "expect": ["quota.runway"]
+    },
+    "quota.dated-control": {
+      "path": "src/quota.rs",
+      "before": "(\"spans\", Value::from(validation.spans))",
+      "after": "(\"spanCount\", Value::from(validation.spans))",
+      "expect": []
+    },
+    "docs.runway": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "seven hours before exhaustion",
+      "after": "seven hours before reset",
+      "expect": ["quota.runway"]
+    },
+    "docs.runway-table": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "forecasts remaining work in 5-hour and weekly quota windows",
+      "after": "forecasts 5-hour and weekly resets",
+      "expect": ["quota.runway"]
+    },
+    "docs.runway-stale": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "Readings older than one hour",
+      "after": "Readings older than one day",
+      "expect": ["quota.runway"]
+    },
+    "docs.runway-skill": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "claude-opus-5-5 --fuel 120",
+      "after": "claude-opus-5-5 --hours 120",
+      "expect": ["quota.runway"]
+    },
+    "group.exchange-flag": {
+      "path": "src/cli.rs",
+      "before": ".arg(many(\"exchange\"))",
+      "after": ".arg(many(\"exchange-id\"))",
+      "expect": ["group.exchange"]
+    },
+    "group.exchange-id": {
+      "path": "src/tasks.rs",
+      "before": "if known.is_none() {",
+      "after": "if known.is_some() {",
+      "expect": ["group.exchange"]
+    },
+    "group.open-outcome": {
+      "path": "src/cli.rs",
+      "before": "[\"open\", \"accepted\", \"failed\", \"abandoned\"]",
+      "after": "[\"open\", \"failed\", \"abandoned\"]",
+      "expect": ["group.exchange"]
+    },
+    "docs.group-syntax": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "feature --budget 150 --exchange EXCHANGE_ID",
+      "after": "feature --budget 150 --exchange <exchange-id>",
+      "expect": ["group.exchange"]
+    },
+    "docs.group-outcome": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "docs-fix --outcome accepted",
+      "after": "docs-fix --outcome done",
+      "expect": ["group.exchange"]
+    },
+    "fuel.report-calls": {
+      "path": "src/tasks.rs",
+      "before": "if let Some(price) = report_price(row) {",
+      "after": "if let Some(price) = report_price(row).filter(|p| i64::try_from(*p).is_ok()) {",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "fuel.total-width": {
+      "path": "src/tasks.rs",
+      "before": "let total: i128 = entries.iter()",
+      "after": "let total: i64 = entries.iter()",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "fuel.total-amount": {
+      "path": "src/tasks.rs",
+      "before": "report_fuel(total)",
+      "after": "report_fuel(0)",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "fuel.tally": {
+      "path": "src/tasks.rs",
+      "before": "item.microfuel += price;",
+      "after": "item.microfuel += price * 2;",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "fuel.cohort-price": {
+      "path": "src/tasks.rs",
+      "before": "microfuel += cost,",
+      "after": "microfuel -= cost,",
+      "expect": ["fuel.scale"],
+      "expectBroken": []
+    },
+    "fuel.magnitude": {
+      "path": "src/pricing.rs",
+      "before": "microfuel.unsigned_abs() <= 1 << f64::MANTISSA_DIGITS",
+      "after": "microfuel.unsigned_abs() <= 1 << 64",
+      "expect": ["fuel.scale"],
+      "expectBroken": []
+    },
+    "fuel.report-rounding": {
+      "path": "src/pricing.rs",
+      "before": "format!(\"{microfuel}e-6\")",
+      "after": "format!(\"{microfuel}e-3\")",
+      "expect": ["fuel.scale"],
+      "expectBroken": []
+    },
+    "fuel.report-order": {
+      "path": "src/tasks.rs",
+      "before": "Reverse(e.microfuel)",
+      "after": "Reverse(e.calls)",
+      "expect": []
+    },
+    "docs.aggregate-precision": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "integer microfuel before converting",
+      "after": "floating point cents before converting",
+      "expect": ["fuel.scale"]
+    },
+    "fuel.command": {
+      "path": "src/tasks.rs",
+      "before": "let mut result = totals(&rows);",
+      "after": "let mut result = totals(&[]);",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "fuel.summary": {
+      "path": "src/status.rs",
+      "before": "let mut result = totals(&usage);",
+      "after": "let mut result = totals(&[]);",
+      "expect": ["fuel.coverage", "fuel.scale"]
+    },
+    "fuel.helper-withheld": {
+      "path": "src/pricing.rs",
+      "before": "\"microfuel\":null,\"reason\":if nonzero",
+      "after": "\"microfuel\":0,\"reason\":if nonzero",
+      "expect": ["fuel.coverage"]
+    }
+  }
+}

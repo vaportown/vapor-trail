@@ -9,11 +9,14 @@ use serde_json::{Map, Value};
 
 pub const TOKEN_FIELDS: [&str; 4] = ["input", "cache_read", "cache_write", "output"];
 
-/// One priced call: timestamp, microfuel (if priced), model, and four token counts.
+/// A call with an optional signed 64-bit price in microfuel.
+pub type Call = PricedCall<i64>;
+
+/// The report path uses a wider price for the same call fields.
 #[derive(Clone, Debug)]
-pub struct Call {
+pub struct PricedCall<P> {
     pub at: f64,
-    pub price: Option<i64>,
+    pub price: Option<P>,
     pub model: Value,
     pub tokens: [Value; 4],
 }
@@ -43,15 +46,20 @@ fn independent(columns: &[Vec<f64>]) -> bool {
 
 /// One training sample: token mix, meter delta in percentage points, and fuel.
 pub type Sample = ([i64; 4], f64, f64);
+type ReportSample = ([i128; 4], f64, f64);
 
 pub fn coefficients(samples: &[Sample]) -> Option<IndexMap<&'static str, f64>> {
-    let active: Vec<usize> = (0..4).filter(|k| samples.iter().any(|row| row.0[*k] != 0)).collect();
+    fit_coefficients(samples)
+}
+
+fn fit_coefficients<T: Copy + Into<i128>>(samples: &[([T; 4], f64, f64)]) -> Option<IndexMap<&'static str, f64>> {
+    let active: Vec<usize> = (0..4).filter(|k| samples.iter().any(|row| row.0[*k].into() != 0)).collect();
     if active.is_empty() {
         return None;
     }
     let columns: Vec<Vec<f64>> = active
         .iter()
-        .map(|k| samples.iter().map(|row| row.0[*k] as f64 / 1_000_000.0).collect())
+        .map(|k| samples.iter().map(|row| row.0[*k].into() as f64 / 1_000_000.0).collect())
         .collect();
     if !independent(&columns) {
         return None;
@@ -77,6 +85,10 @@ pub fn coefficients(samples: &[Sample]) -> Option<IndexMap<&'static str, f64>> {
 }
 
 pub fn predict(weights: &IndexMap<&'static str, f64>, mix: &[i64; 4]) -> Option<Num> {
+    predict_total(weights, &mix.map(i128::from))
+}
+
+fn predict_total(weights: &IndexMap<&'static str, f64>, mix: &[i128; 4]) -> Option<Num> {
     if TOKEN_FIELDS
         .iter()
         .enumerate()
@@ -128,7 +140,14 @@ fn model_key(v: &Value) -> String {
 
 /// Single-model spans only; the final third is held out against the simpler fuel-rate estimate.
 pub fn learn(observations: &[(f64, f64, f64)], calls: &[Call]) -> IndexMap<String, (Value, Fit)> {
-    let mut groups: IndexMap<String, (Value, Vec<Sample>)> = IndexMap::new();
+    learn_totals(observations, calls)
+}
+
+pub(crate) fn learn_totals<P: Copy + Into<i128>>(
+    observations: &[(f64, f64, f64)],
+    calls: &[PricedCall<P>],
+) -> IndexMap<String, (Value, Fit)> {
+    let mut groups: IndexMap<String, (Value, Vec<ReportSample>)> = IndexMap::new();
     let mut cursor = 0;
     for (left, right, delta) in observations {
         while cursor < calls.len() && calls[cursor].at <= *left {
@@ -148,14 +167,14 @@ pub fn learn(observations: &[(f64, f64, f64)], calls: &[Call]) -> IndexMap<Strin
                 models.push(&r.model);
             }
         }
-        let total_micro: i64 = included.iter().map(|r| r.price.unwrap()).sum();
-        let total = total_micro as f64 / 1_000_000.0;
+        let total_micro: i128 = included.iter().map(|r| r.price.unwrap().into()).sum();
+        let total = crate::pricing::report_fuel(total_micro);
         if models.len() != 1 || total == 0.0 {
             continue;
         }
-        let mut mix = [0i64; 4];
+        let mut mix = [0i128; 4];
         for (k, slot) in mix.iter_mut().enumerate() {
-            *slot = included.iter().map(|r| r.tokens[k].as_i64().unwrap_or(0)).sum();
+            *slot = included.iter().map(|r| i128::from(r.tokens[k].as_i64().unwrap_or(0))).sum();
         }
         let model = models[0].clone();
         groups
@@ -166,25 +185,25 @@ pub fn learn(observations: &[(f64, f64, f64)], calls: &[Call]) -> IndexMap<Strin
     }
     let mut result = IndexMap::new();
     for (k, (model, samples)) in groups {
-        let samples: Vec<Sample> = samples[samples.len().saturating_sub(60)..].to_vec();
+        let samples: Vec<ReportSample> = samples[samples.len().saturating_sub(60)..].to_vec();
         if samples.len() < 12 {
             continue;
         }
         let cut = samples.len() * 2 / 3;
         let (train, test) = samples.split_at(cut);
-        let Some(weights) = coefficients(train) else { continue };
+        let Some(weights) = fit_coefficients(train) else { continue };
         let prior = median(&train.iter().map(|(_, y, cost)| y / cost).collect::<Vec<_>>());
         let mut errors = Vec::new();
         let mut naive = Vec::new();
         for (mix, target, cost) in test {
-            let Some(prediction) = predict(&weights, mix) else { break };
+            let Some(prediction) = predict_total(&weights, mix) else { break };
             errors.push((target - prediction.as_f64()).abs());
             naive.push((target - prior * cost).abs());
         }
         if errors.len() != test.len() || sum(errors.iter().copied()) > sum(naive.iter().copied()) + 1e-8 {
             continue;
         }
-        if let Some(final_weights) = coefficients(&samples) {
+        if let Some(final_weights) = fit_coefficients(&samples) {
             let fit = Fit {
                 weights: final_weights,
                 spans: samples.len(),
@@ -197,4 +216,42 @@ pub fn learn(observations: &[(f64, f64, f64)], calls: &[Call]) -> IndexMap<Strin
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unpriced_call_needs_no_type_annotation() {
+        let call = Call {
+            at: 0.0,
+            price: None,
+            model: "sample".into(),
+            tokens: [0; 4].map(Into::into),
+        };
+        assert!(call.price.is_none());
+    }
+
+    #[test]
+    fn wide_training_data_preserves_positive_token_weights() {
+        let mut spans = Vec::new();
+        let mut calls = Vec::new();
+        for i in 0..12 {
+            let start = f64::from(i);
+            spans.push((start, start + 1.0, 5.0));
+            for _ in 0..1025 {
+                calls.push(Call {
+                    at: start + 0.5,
+                    price: Some(1 << 54),
+                    model: Value::from("m"),
+                    tokens: [0, 0, 0, crate::parser::TOKEN_LIMIT].map(Value::from),
+                });
+            }
+        }
+        let result = learn(&spans, &calls);
+        let fit = &result.values().next().unwrap().1;
+        assert_eq!((fit.spans, fit.held_out), (12, 4));
+        assert!((fit.weights["output"] * (1025 * crate::parser::TOKEN_LIMIT as i128) as f64 / 1e6 - 5.0).abs() < 1e-10);
+    }
 }

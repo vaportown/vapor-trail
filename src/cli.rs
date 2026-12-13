@@ -367,7 +367,7 @@ fn now() -> i64 {
 }
 
 fn print(out: &mut dyn Write, v: &Value) -> Result<()> {
-    writeln!(out, "{}", py::dumps(v, py::DEFAULT))?;
+    writeln!(out, "{}", py::report_json(v))?;
     Ok(())
 }
 
@@ -525,9 +525,8 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
             )?;
             print(out, &result)
         }
-        "fuel" => print(
-            out,
-            &tasks::report(
+        "fuel" => {
+            let report = tasks::report(
                 db,
                 &tasks::ReportArgs {
                     account: s(m, "account"),
@@ -536,8 +535,10 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
                     month: s(m, "month"),
                     fee: m.get_one::<f64>("fee").copied(),
                 },
-            )?,
-        ),
+            )?;
+            writeln!(out, "{}", py::usage_json(&report))?;
+            Ok(())
+        }
         "task" => print(
             out,
             &tasks::assign(
@@ -776,7 +777,12 @@ fn parity_call(path: &str, function: &str, out: &mut dyn Write) -> Result<()> {
         "summary" => Value::Object(status::summary(&db, a["since"].as_f64().unwrap_or(0.0))?),
         other => return value(format!("unknown parity function: {other}")),
     };
-    writeln!(out, "{}", py::dumps(&result, py::DEFAULT))?;
+    let body = if function == "summary" {
+        py::usage_json(&result)
+    } else {
+        py::report_json(&result)
+    };
+    writeln!(out, "{body}")?;
     out.flush()?;
     if !db.is_autocommit() {
         db.execute_batch("COMMIT")?;
