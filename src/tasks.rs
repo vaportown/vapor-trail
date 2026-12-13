@@ -5,7 +5,7 @@
 
 use crate::db;
 use crate::error::{value, Error, Result};
-use crate::pricing::{fuel, price_call, BASIS};
+use crate::pricing::{report_fuel, report_price, BASIS};
 use crate::py::{self, object, round_to, sum_floats};
 use crate::quota::quantile;
 use indexmap::IndexMap;
@@ -38,7 +38,7 @@ pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
         model: Value,
         calls: i64,
         priced: i64,
-        microfuel: i64,
+        microfuel: i128,
         tokens: [i64; 4],
     }
     let mut grouped: IndexMap<String, Entry> = IndexMap::new();
@@ -58,7 +58,7 @@ pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
         for (i, k) in TOKEN_CLASSES.iter().enumerate() {
             item.tokens[i] += row.get(*k).and_then(Value::as_i64).unwrap_or(0);
         }
-        if let Some(price) = price_call(row) {
+        if let Some(price) = report_price(row) {
             item.priced += 1;
             item.microfuel += price;
         }
@@ -66,7 +66,7 @@ pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
     let mut entries: Vec<Entry> = grouped.into_values().collect();
     // sorted(key=lambda g: -g["microfuel"]) is stable.
     entries.sort_by_key(|e| std::cmp::Reverse(e.microfuel));
-    let total: i64 = entries.iter().map(|e| e.microfuel).sum();
+    let total: i128 = entries.iter().map(|e| e.microfuel).sum();
     let calls: i64 = entries.iter().map(|e| e.calls).sum();
     let priced: i64 = entries.iter().map(|e| e.priced).sum();
     let models: Vec<Value> = entries
@@ -81,13 +81,13 @@ pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
                 ("cache_read", Value::from(e.tokens[1])),
                 ("cache_write", Value::from(e.tokens[2])),
                 ("output", Value::from(e.tokens[3])),
-                ("fuel", py::float_value(fuel(e.microfuel))),
+                ("fuel", py::float_value(report_fuel(e.microfuel))),
             ])
         })
         .collect();
     let mut result = Map::new();
     result.insert("basis".into(), Value::String(BASIS.into()));
-    result.insert("priced_fuel".into(), py::float_value(fuel(total)));
+    result.insert("priced_fuel".into(), py::float_value(report_fuel(total)));
     result.insert("calls".into(), Value::from(calls));
     result.insert("priced_calls".into(), Value::from(priced));
     result.insert("models".into(), Value::Array(models));
@@ -250,7 +250,7 @@ struct TaskSample {
     exchanges: HashSet<String>,
     models: BTreeSet<String>,
     tokens: [i64; 4],
-    microfuel: i64,
+    microfuel: i128,
     unpriced: bool,
     timed_exchanges: usize,
     first: Option<f64>,
@@ -321,7 +321,7 @@ pub(crate) fn estimate_with_validation(db: &Connection, kind: &str, limit: Optio
             for (i, k) in TOKEN_CLASSES.iter().enumerate() {
                 task.tokens[i] += db::i(&row, k).unwrap_or(0);
             }
-            match price_call(&row) {
+            match report_price(&row) {
                 None => task.unpriced = true,
                 Some(cost) => task.microfuel += cost,
             }
@@ -359,7 +359,7 @@ pub(crate) fn estimate_with_validation(db: &Connection, kind: &str, limit: Optio
     let mut cohorts = Vec::new();
     let mut unpriced_tasks = 0usize;
     for (models, cohort) in &groups {
-        let costs: Vec<f64> = cohort.iter().filter(|t| !t.unpriced).map(|t| fuel(t.microfuel)).collect();
+        let costs: Vec<f64> = cohort.iter().filter(|t| !t.unpriced).map(|t| report_fuel(t.microfuel)).collect();
         let accepted = cohort.iter().filter(|t| t.outcome == "accepted").count();
         let fully_priced = costs.len() == cohort.len();
         unpriced_tasks += cohort.len() - costs.len();
@@ -434,7 +434,7 @@ fn validate_fuel(tasks: &IndexMap<String, TaskSample>, measured: &HashSet<String
                 && !task.unpriced
                 && task.timed_exchanges == task.exchanges.len()
                 && task.exchanges.is_subset(measured))
-            .then(|| (start, end, fuel(task.microfuel)))
+            .then(|| (start, end, report_fuel(task.microfuel)))
         })
         .collect::<Vec<_>>();
     samples.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -481,6 +481,41 @@ fn validate_fuel(tasks: &IndexMap<String, TaskSample>, measured: &HashSet<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn google_call(output: i64) -> Map<String, Value> {
+        serde_json::json!({
+            "provider":"google", "model":"gemini-4-carbon-medium",
+            "input":300_000, "cache_read":7, "cache_write":0, "output":output
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
+    #[test]
+    fn totals_price_the_largest_accepted_call_without_rounding_twice() {
+        // Differential seed 207, case 60. Casting the numerator to f64 first gives 18014398509601.984.
+        let row = google_call(crate::parser::TOKEN_LIMIT);
+        assert_eq!(crate::pricing::price_call(&row), None);
+        let report = totals(&[row]);
+        assert_eq!(report["priced_calls"], 1);
+        assert_eq!(report["priced_fuel"], 18_014_398_509_601.98);
+        assert_eq!(report["models"][0]["fuel"], report["priced_fuel"]);
+    }
+
+    #[test]
+    fn totals_preserve_sums_above_the_receipt_limit_within_and_across_models() {
+        let row = google_call(1 << 51);
+        assert!(crate::pricing::price_call(&row).is_some());
+        let mut rows = vec![row; 3];
+        let combined = totals(&rows);
+        assert_eq!(combined["priced_fuel"], 13_510_798_882_471.488);
+        rows[0].insert("model".into(), Value::from("gemini-4-carbon"));
+        let split = totals(&rows);
+        assert_eq!(split["priced_calls"], 3);
+        assert_eq!(split["priced_fuel"], combined["priced_fuel"]);
+        assert_eq!(split["models"][0]["priced_calls"], 2);
+    }
 
     #[test]
     fn fuel_validation_replays_earlier_tasks_across_model_choices() {

@@ -91,7 +91,7 @@ fn get_rate(rates: &Map<String, Value>, k: &str) -> Option<i128> {
 ///
 /// Count mutually exclusive tokens only. A reference price uses standard service,
 /// independently of the account's private plan, priority mode, or actual invoice.
-pub fn price_call(row: &Map<String, Value>) -> Option<i64> {
+pub(crate) fn report_price(row: &Map<String, Value>) -> Option<i128> {
     let provider = row.get("provider").and_then(Value::as_str);
     let model = row.get("model").and_then(Value::as_str);
     let base = reference_rates(provider, model)?;
@@ -186,6 +186,12 @@ pub fn price_call(row: &Map<String, Value>) -> Option<i64> {
     } else {
         quotient
     };
+    Some(rounded)
+}
+
+/// A receipt has room for a signed 64-bit microfuel amount. Reports can exceed it.
+pub fn price_call(row: &Map<String, Value>) -> Option<i64> {
+    let rounded = report_price(row)?;
     i64::try_from(rounded).ok()
 }
 
@@ -240,12 +246,40 @@ pub fn helper_receipt(input: impl std::io::Read, mut out: impl std::io::Write) -
 
 /// Microfuel as Fuel, rounded to six decimal places.
 pub fn fuel(microfuel: i64) -> f64 {
-    py::round_to(microfuel as f64 / SCALE as f64, 6)
+    report_fuel(i128::from(microfuel))
+}
+
+pub(crate) fn report_fuel(microfuel: i128) -> f64 {
+    if microfuel.unsigned_abs() <= 1 << f64::MANTISSA_DIGITS {
+        py::round_to(microfuel as f64 / SCALE as f64, 6)
+    } else {
+        // Python divides two integers before rounding to f64. Casting a large numerator
+        // first can lose a bit, so parse the exact decimal quotient in one conversion.
+        let scaled = format!("{microfuel}e-6").parse().expect("decimal microfuel");
+        py::round_to(scaled, 6)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_conversion_rounds_once_across_numeric_boundaries() {
+        // Construct an independent fixed-point string as the decimal oracle.
+        // Include every integer-width boundary a call or a group can cross.
+        for shift in 0..=126 {
+            let center = 1_i128 << shift;
+            for delta in -32..=32 {
+                let n = center + delta;
+                let mag = n.unsigned_abs();
+                let decimal = format!("{}.{:06}", mag / 1_000_000, mag % 1_000_000);
+                let expected = decimal.parse::<f64>().unwrap().copysign(n as f64);
+                assert_eq!(report_fuel(n), expected, "{n}");
+                assert_eq!(report_fuel(-n), -expected, "-({n})");
+            }
+        }
+    }
     use serde_json::json;
 
     fn row(v: Value) -> Map<String, Value> {

@@ -790,6 +790,250 @@
       "before": "The response contains no transcript text.",
       "after": "The response includes transcript text.",
       "expect": ["summary.verify"]
+    },
+    "docs.privacy.quickstart": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "\ntrail sync\ntrail status",
+      "after": "\ntrail sync --include-text\ntrail status",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.retention": {
+      "path": "src/parser.rs",
+      "before": "Ok(self.retained_text.get(id).copied().unwrap_or_default())",
+      "after": "Ok(self.retained_text.get(id).copied().unwrap_or((true,true)))",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.unretained": {
+      "path": "src/parser.rs",
+      "before": "if keep_prompt && !blocked {\n                opt_text(words_present)\n            } else {\n                Sql::Null",
+      "after": "if keep_prompt && !blocked {\n                opt_text(words_present)\n            } else {\n                opt_text(words_present)",
+      "expect": ["sync.privacy"]
+    },
+    "privacy.final-persistence": {
+      "path": "src/parser.rs",
+      "before": "final=CASE WHEN blocked=0 THEN coalesce(?,final) END",
+      "after": "final=CASE WHEN blocked=0 THEN final END",
+      "expect": ["sync.privacy"]
+    },
+    "fuel.count-rate": {
+      "path": "src/pricing.rs",
+      "before": "cost += i128::from(n) * get_rate(&rates, k)?;",
+      "after": "cost += i128::from(n) * get_rate(&rates, k)? * 2;",
+      "expect": ["fuel.scale"]
+    },
+    "fuel.fractional-rate": {
+      "path": "src/pricing.rs",
+      "before": "let mut scale = exponent - fraction.len() as i32 + 12;",
+      "after": "let mut scale = exponent - fraction.len() as i32 + 10;",
+      "expect": ["fuel.scale"]
+    },
+    "history.limit-overshoot": {
+      "path": "src/history.rs",
+      "before": "(MAX_REQUEST_BYTES + 1) as u64",
+      "after": "MAX_REQUEST_BYTES as u64",
+      "expect": ["history.prompts"]
+    },
+    "quota.reading-reset": {
+      "path": "src/quota.rs",
+      "before": "last.get(\"reset\").clone()",
+      "after": "last.get(\"at\").clone()",
+      "expect": ["quota.runway"]
+    },
+    "quota.hours": {
+      "path": "src/quota.rs",
+      "before": "then(|| remaining / median",
+      "after": "then(|| 100.0 / median",
+      "expect": ["quota.runway"]
+    },
+    "quota.expiry": {
+      "path": "src/quota.rs",
+      "before": "now_f >= reset",
+      "after": "now_f > reset",
+      "expect": ["quota.runway"]
+    },
+    "quota.pace-expiry": {
+      "path": "src/quota.rs",
+      "before": "now_f - last.at > 3600.0",
+      "after": "now_f - last.at > 7200.0",
+      "expect": ["quota.runway"]
+    },
+    "quota.comparison": {
+      "path": "src/quota.rs",
+      "before": "last.at + 3600.0 * h >= reset",
+      "after": "last.at + 3600.0 * h < reset",
+      "expect": ["quota.runway"]
+    },
+    "quota.single": {
+      "path": "src/quota.rs",
+      "before": "(!trend.is_empty()).then",
+      "after": "true.then",
+      "expect": ["quota.runway"]
+    },
+    "quota.plans": {
+      "path": "src/quota.rs",
+      "before": "if row.get(\"plan\") != last.get(\"plan\")",
+      "after": "if row.get(\"plan\") == last.get(\"plan\")",
+      "expect": ["quota.runway"]
+    },
+    "quota.reset-input": {
+      "path": "src/cli.rs",
+      "before": "m.get_one::<i64>(\"reset\").unwrap()",
+      "after": "m.get_one::<i64>(\"at\").unwrap()",
+      "expect": ["quota.runway"]
+    },
+    "quota.after-window": {
+      "path": "src/quota.rs",
+      "before": "let mut entry = Map::new();\n            entry.insert(\"provider\"",
+      "after": "let mut entry = Map::new();\n            entry.insert(\"vendor\"",
+      "expect": ["quota.runway"]
+    },
+    "quota.dated-control": {
+      "path": "src/quota.rs",
+      "before": "(\"spans\", Value::from(validation.spans))",
+      "after": "(\"spanCount\", Value::from(validation.spans))",
+      "expect": []
+    },
+    "docs.runway": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "seven hours before exhaustion",
+      "after": "seven hours before reset",
+      "expect": ["quota.runway"]
+    },
+    "docs.runway-table": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "forecasts remaining work in 5-hour and weekly quota windows",
+      "after": "forecasts 5-hour and weekly resets",
+      "expect": ["quota.runway"]
+    },
+    "docs.runway-stale": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "Readings older than one hour",
+      "after": "Readings older than one day",
+      "expect": ["quota.runway"]
+    },
+    "docs.runway-skill": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "claude-opus-5-5 --fuel 120",
+      "after": "claude-opus-5-5 --hours 120",
+      "expect": ["quota.runway"]
+    },
+    "group.exchange-flag": {
+      "path": "src/cli.rs",
+      "before": ".arg(many(\"exchange\"))",
+      "after": ".arg(many(\"exchange-id\"))",
+      "expect": ["group.exchange"]
+    },
+    "group.exchange-id": {
+      "path": "src/tasks.rs",
+      "before": "if known.is_none() {",
+      "after": "if known.is_some() {",
+      "expect": ["group.exchange"]
+    },
+    "group.open-outcome": {
+      "path": "src/cli.rs",
+      "before": "[\"open\", \"accepted\", \"failed\", \"abandoned\"]",
+      "after": "[\"open\", \"failed\", \"abandoned\"]",
+      "expect": ["group.exchange"]
+    },
+    "docs.group-syntax": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "feature --budget 150 --exchange EXCHANGE_ID",
+      "after": "feature --budget 150 --exchange <exchange-id>",
+      "expect": ["group.exchange"]
+    },
+    "docs.group-outcome": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "docs-fix --outcome accepted",
+      "after": "docs-fix --outcome done",
+      "expect": ["group.exchange"]
+    },
+    "fuel.report-calls": {
+      "path": "src/tasks.rs",
+      "before": "if let Some(price) = report_price(row) {",
+      "after": "if let Some(price) = report_price(row).filter(|p| i64::try_from(*p).is_ok()) {",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "fuel.total-width": {
+      "path": "src/tasks.rs",
+      "before": "let total: i128 = entries.iter()",
+      "after": "let total: i64 = entries.iter()",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "fuel.total-amount": {
+      "path": "src/tasks.rs",
+      "before": "report_fuel(total)",
+      "after": "report_fuel(0)",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "fuel.tally": {
+      "path": "src/tasks.rs",
+      "before": "item.microfuel += price;",
+      "after": "item.microfuel += price * 2;",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "fuel.cohort-price": {
+      "path": "src/tasks.rs",
+      "before": "microfuel += cost,",
+      "after": "microfuel -= cost,",
+      "expect": ["fuel.scale"],
+      "expectBroken": []
+    },
+    "fuel.magnitude": {
+      "path": "src/pricing.rs",
+      "before": "microfuel.unsigned_abs() <= 1 << f64::MANTISSA_DIGITS",
+      "after": "microfuel.unsigned_abs() <= 1 << 64",
+      "expect": ["fuel.scale"],
+      "expectBroken": []
+    },
+    "fuel.report-rounding": {
+      "path": "src/pricing.rs",
+      "before": "format!(\"{microfuel}e-6\")",
+      "after": "format!(\"{microfuel}e-3\")",
+      "expect": ["fuel.scale"],
+      "expectBroken": []
+    },
+    "fuel.report-order": {
+      "path": "src/tasks.rs",
+      "before": "Reverse(e.microfuel)",
+      "after": "Reverse(e.calls)",
+      "expect": []
+    },
+    "docs.aggregate-precision": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "integer microfuel before converting",
+      "after": "floating point cents before converting",
+      "expect": ["fuel.scale"]
+    },
+    "fuel.command": {
+      "path": "src/tasks.rs",
+      "before": "let mut result = totals(&rows);",
+      "after": "let mut result = totals(&[]);",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "fuel.summary": {
+      "path": "src/status.rs",
+      "before": "let mut result = totals(&usage);",
+      "after": "let mut result = totals(&[]);",
+      "expect": ["fuel.coverage", "fuel.scale"]
+    },
+    "fuel.helper-withheld": {
+      "path": "src/pricing.rs",
+      "before": "\"microfuel\":null,\"reason\":if nonzero",
+      "after": "\"microfuel\":0,\"reason\":if nonzero",
+      "expect": ["fuel.coverage"]
     }
   }
 }

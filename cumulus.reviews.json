@@ -14,14 +14,20 @@
   "fuel.scale": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "At 822d403 pricing.rs scales dollars by 100 and converts one million microfuel to one fuel. The decimal arithmetic test passed. Trail 0.6.6 priced 1,000 fresh claude-sonnet-4-6 input tokens at 300,000 microfuel and the same count of cache reads at 30,000.",
-    "fingerprint": "65205289acab70b663c473c0a30399f9b1a1b279c95fa2f928fa46fd52c66ed9"
+    "evidence": "At 822d403 pricing.rs scales dollars by 100 and converts one million microfuel to one fuel. The decimal arithmetic test passed. Trail 0.6.6 priced 1,000 fresh claude-sonnet-4-6 input tokens at 300,000 microfuel and the same count of cache reads at 30,000. The report tests priced a maximum-size output and added three large calls above the receipt limit. The fixed-point conversion matched the decimal reference at 16,510 values. A signed 64-bit receipt could not represent the largest amount. The README helper request returned 450000 microfuel.",
+    "fingerprint": "bce456779d91499f2961d8baa77e82f6b436eb5041355dfe8ff8c1de270fc51b"
+  },
+  "group.exchange": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "The skill commands parsed in Bash. A made-up ID failed. A local Codex fixture supplied a valid ID, both assignment commands succeeded, and the feature estimate reported one accepted outcome.",
+    "fingerprint": "af8e9d95222cab1a526a0276c6d030ecefffcb9611bdc88171fb4c196a485d0d"
   },
   "history.prompts": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "A Trail 0.6.6 request for 64 IDs returned one upsert without assistant text and 63 suppressions. Duplicate IDs and 65 IDs failed. The CLI accepted a 16 KiB request and rejected one extra byte. A 65536-byte prompt passed and 65537 bytes yielded unavailable.",
-    "fingerprint": "36d55f1121e8056a3a0a4f809a2ef072be6ddecb15409685f89fb50cf0c61a95"
+    "evidence": "A Trail 0.6.6 request for 64 IDs returned one upsert without assistant text and 63 suppressions. Duplicate IDs and 65 IDs failed. The CLI accepted a 16 KiB request and rejected one extra byte. A 65536-byte prompt passed and 65537 bytes yielded unavailable. A padded valid request succeeded at 16384 bytes and failed at 16385. Removing the extra byte read reopened this claim.",
+    "fingerprint": "3ae09836898378c8baa3b405bcffb4801ff14bd723f63d6aceed67d5bc9fd482"
   },
   "index.revision": {
     "assessment": "supported",
@@ -46,6 +52,12 @@
     "date": "2026-12-13",
     "evidence": "The prior v0.6.6 GitHub verification covered the Apple silicon binary and SHA256SUMS. All four release hashes in that list match Vapor 8a742f1. The Apple silicon file matched SHA-256 d910b2ac3beef7bedc6b5d975d8a636dc26465b816f137a649add0d05ed55a2a and ran under temporary prefixes. At 822d403 release.yml runs the static and container checks on both musl builds. This review ran no Linux binaries.",
     "fingerprint": "d1fd01cafeafe33e18e885b604ecafaca9df45266447c1a6931f4fdf2c50e6f5"
+  },
+  "quota.runway": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "Synthetic weekly readings rose from 20 to 30 percent in an hour. At the last reading, exhaustion was seven hours away. Resets in two, seven, and 26.8 hours gave true, true, and false. One reading, 3601 seconds of delay, or reaching the reset returned no estimate.",
+    "fingerprint": "4b8886eed00c99c19bff01220c78085e788691b1629e92ae566de9b02636c232"
   },
   "replay.source": {
     "assessment": "supported",
@@ -80,8 +92,8 @@
   "sync.privacy": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "A fresh Trail 0.6.6 sync left both text fields null. On-demand show returned both without saving them. After --include-text, show reported retained. Appending a second exchange and rebuilding without opt-in preserved only the first pair. At 822d403 the parser replay and on-demand tests passed. Adding --include-text in the skill reopened this claim. Editing the adjacent status command left it unchanged.",
-    "fingerprint": "12a22a49305687a5ab275e697ef310503bf5396ce902c0c1730e3ffc46208114"
+    "evidence": "A fresh Trail 0.6.6 sync left both text fields null. On-demand show returned both without saving them. After --include-text, show reported retained. Appending a second exchange and rebuilding without opt-in preserved only the first pair. At 822d403 the parser replay and on-demand tests passed. Adding --include-text in the skill reopened this claim. Editing the adjacent status command left it unchanged. The README quickstart also reopened on opt-in. The synthetic default kept both database fields null. The cases cover first-import fallback, prompt insertion, and final text retention.",
+    "fingerprint": "d9dbbad793a7b68bfcbb8c1fa9642b9a54240ef9f1540e902658493c66584e0c"
   },
   "sync.resume": {
     "assessment": "supported",

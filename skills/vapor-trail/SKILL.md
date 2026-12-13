@@ -22,9 +22,9 @@ Use `trail` to price fresh input, cache reads, cache writes, and output without 
    trail fuel --account work --month 2026-12 --fee 200
    ```
 
-3. **Group related exchanges and estimate the fuel for similar work.**
+3. **Group related exchanges and estimate the fuel for similar work.** Replace `EXCHANGE_ID` with an ID from `trail list`.
    ```bash
-   trail task auth-refactor --kind feature --budget 150 --exchange <exchange-id>
+   trail task auth-refactor --kind feature --budget 150 --exchange EXCHANGE_ID
    trail task auth-refactor --outcome accepted --evidence https://github.com/ORG/REPO/pull/42
    trail estimate --kind feature --budget 150
    ```

@@ -113,12 +113,15 @@
         {"path": "src/index.rs", "range": {"start": "let mut record = exchange_detail(db, id, include_text)?;", "end": "record.insert(\"text_source\".into(), Value::String(\"retained\".into()));"}},
         {"path": "src/parser.rs", "line": "capture_all: keep_text,"},
         {"path": "src/parser.rs", "range": {"start": "let (retained_prompt, retained_final) = self.retention(&eid)?;", "end": "let keep_prompt = self.capture_all || retained_prompt;"}},
-        {"path": "src/parser.rs", "line": "if keep_prompt && !blocked {"},
         {"path": "src/parser.rs", "line": "let keep = self.keep_text && !truthy_opt(self.s.get(\"mail\"));"},
         {"path": "src/parser.rs", "line": "if keep { opt_text(final_text) } else { Sql::Null },"},
         {"path": "src/index.rs", "line": "let keep_text = opts.keep_text;"},
         {"path": "src/index.rs", "line": "let mut dec = Decoder::new(db, src.clone(), state, keep_text, retained);"},
-        {"path": "src/index.rs", "line": "return value(\"On-demand transcript text requires a memory-only database\");"}
+        {"path": "src/index.rs", "line": "return value(\"On-demand transcript text requires a memory-only database\");"},
+        {"path": "src/parser.rs", "range": {"start": "fn retention(&self, id: &str) -> Result<(bool, bool)> {", "end": "Ok(self.retained_text.get(id).copied().unwrap_or_default())"}},
+        {"path": "src/parser.rs", "line": "let keep = keep_text || current.and_then(|e| retained_text.get(e)).is_some_and(|r| r.1);"},
+        {"path": "src/parser.rs", "line": "final=CASE WHEN blocked=0 THEN coalesce(?,final) END WHERE src=? AND id=?\","},
+        {"path": "src/parser.rs", "range": {"start": "if keep_prompt && !blocked {", "end": "Some(w) if !blocked => py::word_count(w),"}}
       ],
       "targets": [
         {"path": "README.md", "quote": "By default, `trail sync` stores only metadata"},
@@ -140,11 +143,22 @@
     },
     "fuel.scale": {
       "maxAgeDays": 365,
-      "statement": "One fuel represents one US cent and one million microfuel.",
+      "statement": "One fuel represents one US cent and one million microfuel. Reports add prices in a wider integer than the signed 64-bit receipt amount.",
       "sources": [
         {"path": "src/pricing.rs", "line": "pub const SCALE: i64 = 1_000_000;"},
         {"path": "src/pricing.rs", "range": {"start": "let scaled = cost * 100;", "end": "i64::try_from(rounded).ok()"}},
-        {"path": "src/pricing.rs", "line": "py::round_to(microfuel as f64 / SCALE as f64, 6)"}
+        {"path": "src/pricing.rs", "range": {"start": "pub(crate) fn report_fuel(microfuel: i128) -> f64 {", "end": "py::round_to(scaled, 6)"}},
+        {"path": "src/pricing.rs", "line": "const RATE_SCALE: i128 = 1_000_000_000_000;"},
+        {"path": "src/pricing.rs", "range": {"start": "fn decimal(v: &Value) -> Option<i128> {", "end": "Some(v) => decimal(v),"}},
+        {"path": "src/pricing.rs", "line": "cost += i128::from(n) * get_rate(&rates, k)?;"},
+        {"path": "src/tasks.rs", "range": {"start": "if let Some(price) = report_price(row) {", "end": "item.microfuel += price;"}},
+        {"path": "src/tasks.rs", "line": "let total: i128 = entries.iter().map(|e| e.microfuel).sum();"},
+        {"path": "src/tasks.rs", "line": "(\"fuel\", py::float_value(report_fuel(e.microfuel))),"},
+        {"path": "src/tasks.rs", "line": "result.insert(\"priced_fuel\".into(), py::float_value(report_fuel(total)));"},
+        {"path": "src/tasks.rs", "range": {"start": "match report_price(&row) {", "end": "let spans: Vec<(String, Option<f64>, Option<f64>, Option<String>)> = db"}},
+        {"path": "src/tasks.rs", "line": "let mut result = totals(&rows);"},
+        {"path": "src/status.rs", "line": "let mut result = totals(&usage);"},
+        {"path": "src/pricing.rs", "line": "let amount = nonzero.then(|| price_call(row.as_object().unwrap())).flatten();"}
       ],
       "targets": [
         {"path": "README.md", "quote": "It prices them in **fuel**"},
@@ -160,7 +174,7 @@
         {"path": "skills/vapor-trail/SKILL.md", "quote": "Price local Claude Code", "context": "line"}
       ],
       "terms": ["$0.01", "1,000,000 microfuel"],
-      "review": "Check the integer conversion and compare a synthetic receipt with the CLI output."
+      "review": "Check the integer conversion, run the report tests at the largest accepted output count, and compare a synthetic receipt with the CLI output."
     },
     "fuel.basis": {
       "maxAgeDays": 365,
@@ -278,14 +292,15 @@
     },
     "history.prompts": {
       "maxAgeDays": 365,
-      "statement": "Search requests return prompts, suppressions, or unavailable results for up to 64 distinct exchanges.",
+      "statement": "Search requests accept up to 16 KiB and 64 distinct exchanges. They return prompts, suppressions, or unavailable results.",
       "sources": [
         {"path": "src/cli.rs", "line": "\"history-documents\" => crate::history::read(db, std::io::stdin().lock(), out),"},
         {"path": "src/history.rs", "line": "const MAX_PROMPT_BYTES: usize = 64 * 1024;"},
         {"path": "src/history.rs", "line": "const MAX_REQUEST_BYTES: usize = 16 * 1024;"},
         {"path": "src/history.rs", "range": {"start": "fn exchange(db: &Connection, src: &str, id: &str) -> Result<Option<Exchange>> {", "end": "reason: \"prompt_unavailable_or_too_large\","}},
         {"path": "src/history.rs", "range": {"start": "if request.exchange_ids.is_empty()", "end": "source_kind: \"human_prompt\","}},
-        {"path": "src/history.rs", "line": "if bytes.len() > MAX_REQUEST_BYTES {"}
+        {"path": "src/history.rs", "line": "if bytes.len() > MAX_REQUEST_BYTES {"},
+        {"path": "src/history.rs", "line": "input.take((MAX_REQUEST_BYTES + 1) as u64).read_to_end(&mut bytes)?;"}
       ],
       "targets": [
         {"path": "README.md", "quote": "\"exchange_ids\":[\"e_"},
@@ -346,6 +361,59 @@
       "review": "Try a valid prefix, swap two turns, and change the indexed source. Check the request size and count limits and inspect the output for text.",
       "terms": ["summary-verify", "8,192 revisions"],
       "dependsOn": ["summary.revision"]
+    },
+    "quota.runway": {
+      "maxAgeDays": 365,
+      "statement": "A meter supplies the reset time. Trail projects exhaustion from recent usage and compares the result with that time. One reading cannot give a pace.",
+      "sources": [
+        {"path": "src/cli.rs", "range": {"start": "sub(\"meter\", \"record a provider quota observation\")", "end": ".arg(opt(\"plan\")),"}},
+        {"path": "src/cli.rs", "range": {"start": "sub(\"forecast\", \"estimate quota runway and test a proposed budget\")", "end": ".value_names([\"INPUT\", \"READ\", \"WRITE\", \"OUTPUT\"]),"}},
+        {"path": "src/cli.rs", "range": {"start": "let mix: Option<Vec<i64>> = m.get_many::<i64>(\"mix\").map(|v| v.copied().collect());", "end": "model.as_deref(),"}},
+        {"path": "src/quota.rs", "range": {"start": "if let Some(f) = first {", "end": "first = Some(current);"}},
+        {"path": "src/quota.rs", "range": {"start": "let last = &readings[readings.len() - 1];", "end": "let spans: Vec<(f64, f64, f64)> = samples.iter().filter(|s| s.3 == 0).map(|s| (s.4, s.5, s.0)).collect();"}},
+        {"path": "src/quota.rs", "range": {"start": "let trend: Vec<f64> = samples.iter().filter(|s| s.1 > 0.0).map(|s| s.0 * 3600.0 / s.1).collect();", "end": "let mut fit = \"unknown\";"}},
+        {"path": "src/quota.rs", "line": "report.insert(\"resets_at\".into(), last.get(\"reset\").clone());"},
+        {"path": "src/quota.rs", "range": {"start": "let live = hours.filter(|_| !stale);", "end": "live.map(|h| Value::Bool(last.at + 3600.0 * h >= reset)).unwrap_or(Value::Null),"}},
+        {"path": "src/quota.rs", "range": {"start": "if let Some(previous) = moments.get(&k) {", "end": "let replace = match moments.get(&k) {"}},
+        {"path": "src/quota.rs", "range": {"start": "for ((provider, name), at) in &latest {", "end": "reports.push(entry);"}},
+        {"path": "src/cli.rs", "range": {"start": "\"meter\" => {", "end": "print(out, &object([(\"recorded\", Value::Bool(true))]))"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "| Subscription value & runway |", "context": "line"},
+        {"path": "README.md", "quote": "Within each active quota window", "context": "line"},
+        {"path": "README.md", "quote": "**Forecasts require live window evidence.", "context": "line"},
+        {"path": "README.md", "quote": "Keep a priced record of", "context": "line"},
+        {"path": "README.md", "quote": "meter reading `35% used`", "context": "line"},
+        {"path": "README.md", "quote": "trail meter --", "context": "line"},
+        {"path": "README.md", "quote": "--fuel 100 --as-of", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "Forecast whether a planned run fits", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "trail forecast --", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "Price local Claude Code", "context": "line"}
+      ],
+      "terms": ["before quotas reset", "5-hour or weekly quota", "quota runway", "forecasts remaining work", "resets_at"],
+      "review": "Use a disposable database. Record a weekly reading of 20% and another of 30% an hour later. Compare resets two and 27 hours away. Repeat with one reading, an expired window, and a delay of 3,601 seconds. Compare the reset timestamp, hours to exhaustion, and which event comes first."
+    },
+    "group.exchange": {
+      "maxAgeDays": 365,
+      "statement": "Use an ID from the local exchange list to group work under one budget and record its outcome. The estimate command accepts the same kind and budget.",
+      "sources": [
+        {"path": "src/cli.rs", "range": {"start": ".arg(many(\"exchange\"))", "end": ".arg(opt(\"evidence\").help(\"private receipt, e.g. a merged PR URL\")),"}},
+        {"path": "src/cli.rs", "range": {"start": "id: s(m, \"id\").unwrap(),", "end": "evidence: s(m, \"evidence\"),"}},
+        {"path": "src/cli.rs", "range": {"start": "\"estimate\" => {", "end": "m.get_flag(\"validate-fuel\"),"}},
+        {"path": "src/tasks.rs", "range": {"start": "pub fn assign(db: &Connection, a: &AssignArgs) -> Result<Value> {", "end": "return value(format!(\"unknown exchange: {exchange}\"));"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "--kind docs --budget 100 --exchange", "context": "line"},
+        {"path": "README.md", "quote": "docs-fix --outcome", "context": "line"},
+        {"path": "README.md", "quote": "trail estimate --kind docs --budget 100", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "Group related exchanges and estimate", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "--kind feature --budget 150 --exchange", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "auth-refactor --outcome", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "trail estimate --kind feature", "context": "line"},
+        {"path": "README.md", "quote": "Group the exchanges for one outcome", "context": "line"}
+      ],
+      "terms": ["--exchange EXCHANGE_ID", "--outcome accepted"],
+      "review": "Sync one synthetic transcript into an empty scratch database. Use an ID from the list and compare a made-up ID. Substitute the valid one in both command blocks. Check the assigned group, budget, and accepted outcome."
     }
   }
 }

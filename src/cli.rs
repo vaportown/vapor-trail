@@ -367,7 +367,7 @@ fn now() -> i64 {
 }
 
 fn print(out: &mut dyn Write, v: &Value) -> Result<()> {
-    writeln!(out, "{}", py::dumps(v, py::DEFAULT))?;
+    writeln!(out, "{}", py::report_json(v))?;
     Ok(())
 }
 
@@ -776,7 +776,7 @@ fn parity_call(path: &str, function: &str, out: &mut dyn Write) -> Result<()> {
         "summary" => Value::Object(status::summary(&db, a["since"].as_f64().unwrap_or(0.0))?),
         other => return value(format!("unknown parity function: {other}")),
     };
-    writeln!(out, "{}", py::dumps(&result, py::DEFAULT))?;
+    writeln!(out, "{}", py::report_json(&result))?;
     out.flush()?;
     if !db.is_autocommit() {
         db.execute_batch("COMMIT")?;

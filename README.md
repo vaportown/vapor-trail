@@ -71,6 +71,7 @@ To give Claude Code, Codex, or Antigravity the [Trail skill](skills/vapor-trail/
 2. Print a seven-day summary of exchanges, tool calls, and priced fuel.
 3. List your five most recent exchanges.
 
+<!-- watch[sync.privacy] -->
 ```sh
 trail sync
 trail status
@@ -112,7 +113,7 @@ trail export --format exchanges --output exchanges.jsonl
 - **Explicit local opt-in.** `trail sync --include-text` saves prompts and final answers locally for selected sources. Later metadata-only runs can preserve those fields, even with `--rebuild`.
 - **Excluded fields.** Tool arguments, file diffs, tool outputs, reasoning traces, and recognized inbound-mail paths stay out of the exported summary. Keep private databases and `exchanges` exports outside shared repositories.
 
-## Fuel, task budgets, and subscription value
+## Fuel, budgets, and subscription value
 
 One fuel equals one US cent (`$0.01`) of API-equivalent usage (`1,000,000 microfuel`). Trail prices fresh input, cache hits, cache writes, and output at standard text rates, applying reported long cache-write lifetimes where logged and short write rates when omitted. Individual requests above a long-context threshold use the long-context rate. A Codex usage record without a model takes the model its turn context named when the record carries that turn's ID. Otherwise the call is unpriced. If a cumulative transcript delta crosses a pricing boundary and per-call size is ambiguous, that call stays unpriced in coverage counts.
 
@@ -124,7 +125,7 @@ Trail considers up to 256 preceding visible parent exchanges and joins segments 
 Only fully priced, finished turns ending before the selected turn began enter the comparison.
 Trail withholds the percentile below five examples and explains missing measurements, including worker usage it cannot attribute.
 
-Group exchanges (including subagent worker runs, retries, and abandoned attempts) into tasks to estimate how much similar work costs and compare monthly output against subscription fees:
+Group the exchanges for one outcome, including worker runs, retries, and abandoned attempts. Use an ID from `trail list` for `EXCHANGE_ID`. Estimate the cost of similar work and compare monthly output with your subscription fee.
 
 ```sh
 trail fuel
@@ -135,7 +136,7 @@ trail estimate --kind docs --budget 100
 trail fuel --account PAYER_ALIAS --month 2026-12 --fee 200
 ```
 
-`trail estimate` reports sample size, observed fuel, token-class and elapsed-time percentiles, priced fuel per accepted task, and incomplete task counts. `trail fuel --month YYYY-MM --fee USD` divides priced API-equivalent output by the subscription fee you paid.
+`trail estimate` reports sample size, observed fuel, token-class and elapsed-time percentiles, priced fuel per accepted outcome, and counts of unfinished work. `trail fuel --month YYYY-MM --fee USD` divides priced API-equivalent output by the subscription fee you paid.
 
 Run `trail estimate --kind docs --validate-fuel` to see how earlier costs predicted later work of the same kind.
 Trail pools model choices and includes failed and abandoned attempts.
@@ -166,6 +167,9 @@ trail forecast --account sample --model gpt-6.2-sol --fuel 100 --as-of 180000003
 ```
 
 Codex transcripts also include native quota readings, which Trail preserves during `sync`. Sessions without a verified account match appear as unassigned historical sessions in `trail accounts`. Only account-verified intervals train a forecast (`trail bind-window` links a verified session window to its payer).
+
+<!-- claim[quota.runway] -->
+Read `resets_at` as the deadline supplied by the meter. Trail estimates when you will run out of quota. For example, take two readings in one window. If usage rises from 20% to 30% in one hour, that pace leaves seven hours before exhaustion. A reset in two hours arrives first. One reading alone gives no pace.
 
 Within each active quota window, Trail fits quota drawdown against observed fuel. It reports measured intervals, unattributed bar movement, held-out error, remaining fuel range, active and wall-clock runway, and whether reset arrives first. Pass `trail forecast --account ACCOUNT --model MODEL --mix INPUT READ WRITE OUTPUT` to evaluate a four-class token mix. Confirming `'ChatGPT Pro 200'`, `'Claude Ultra'`, or `'Google AI Ultra 20x'` via `trail plan` adds dated ceiling comparisons (365.25-day year, linear weekly drawdown). Other confirmed tier names are recorded on the account without a published reference ceiling.
 
@@ -336,12 +340,15 @@ This produces a scoped public export containing only approved event IDs, numeric
 ## Limits
 
 - **Local files only.** Trail reads transcripts already written by Claude Code, Codex, and Antigravity on local disk; it never intercepts API traffic or uploads transcripts.
-- **Forecasts require live window evidence.** Stale, expired, conflicting, or single-point meter readings return an unknown runway instead of a guess. `forecast` never buys credits or switches accounts.
+- **Forecasts require live window evidence.** Trail withholds the pace estimate after a reset, with conflicting latest readings, or without a usable interval. Readings older than one hour are stale. `forecast` never buys credits or switches accounts.
 - **Ambiguous cumulative deltas stay unpriced.** If a log records only cumulative totals across a long-context boundary, Trail leaves that call unpriced and reports exact coverage (`priced_calls / calls`).
 - **Antigravity account attribution.** Linking Antigravity usage to a quota forecast requires a provider account ID and a single local Antigravity enrollment.
 
 <a id="verification--architecture"></a>
 ## Verification & architecture
+
+<!-- watch[fuel.scale] -->
+`trail fuel` and `trail status` add prices in integer microfuel before converting the total to cents for display. Reports can include a priced call larger than a 64-bit receipt. A receipt that cannot represent a price keeps its amount unknown.
 
 Vapor Trail is a Rust crate (`vapor-trail`, library `vapor_trail`) that builds the `trail` binary, with SQLite compiled in. The database runs in `WAL` mode with owner-only `0600` permissions (`umask 0077`). Other programs can query the SQLite views `trail_exchanges`, `trail_usage`, and `trail_tools` directly. Rust callers can open a database with `vapor_trail::index::open_db(path)` and price individual usage rows in integer microfuel via `vapor_trail::pricing::price_call(&row)`.
 
@@ -383,7 +390,7 @@ python3 -I parity/fuzz.py /tmp/trail-reference target/release/trail --cases 80
 | --- | --- | --- | --- |
 | Scope | Current terminal session only | Traffic routed through an API proxy | All local Claude Code, Codex, and Antigravity transcripts |
 | Prompt-cache normalization | Vendor-specific token sums | Depends on proxy parser | Disjoint fresh input, cache read, cache write, and output priced in cents (`fuel`) |
-| Subscription value & runway | No subscription multiple or runway | API billing only | Compares API-equivalent output against monthly fees and forecasts 5-hour and weekly resets |
+| Subscription value & runway | No subscription multiple or runway | API billing only | Compares API-equivalent output against monthly fees and forecasts remaining work in 5-hour and weekly quota windows |
 | Network & privacy | Vendor CLI telemetry | Inspects live API traffic | New exchanges use metadata only by default. Text saved during opt-in can persist. |
 | Historical reproducibility | Overwritten by vendor rate changes | Varies | Retains raw per-call counters beside dated price snapshots (`models.dev`) |
 
@@ -407,13 +414,13 @@ No. `trail` reads local transcripts and writes metadata to a `0600` SQLite datab
 
 ## Vapor suite
 
-- **[vapor](https://github.com/vaportown/vapor)**: pools your coding subscriptions and rotates sessions in place at a quota limit
-- **[vapor-mac](https://github.com/vaportown/vapor-mac)**: macOS menu bar app (`⌘⇧V`), desktop session window (`⌘O`), and iOS companion
-- **[vapor-browser](https://github.com/vaportown/vapor-browser)**: shared, isolated WebKit browser profiles for coding agents on macOS
-- **[Reset claiming](https://vapor.town/docs/reset-claiming)**: automated Codex reset redemption and isolated macOS Claude reset claiming
-- **[vapor-diagrams](https://github.com/vaportown/vapor-diagrams)**: renders matching light and dark architecture SVGs from JSON specs
-- **[vapor-music](https://github.com/vaportown/vapor-music)**: text music scores that fit in a shareable URL, with a zero-dependency synthesizer and composer
-- **[vapor-forum](https://github.com/vaportown/vapor-forum)**: architecture blueprints for shared agent project threads, task claims, and saved decisions
+- **[Vapor](https://github.com/vaportown/vapor)** can switch harnesses in the same terminal when Claude Code or Codex hits a quota limit.
+- **[Vapor for Mac](https://github.com/vaportown/vapor-mac)** opens the menu with `⌘⇧V` by default. Press `⌘O` in the menu to open the session window.
+- **[Vapor Browser](https://github.com/vaportown/vapor-browser)** gives coding agents separate WebKit profiles on macOS.
+- **[Reset claiming](https://vapor.town/docs/reset-claiming)** explains how Codex credits and Claude reset offers work.
+- **[Vapor Diagrams](https://github.com/vaportown/vapor-diagrams)** renders light and dark SVGs from the same diagram.
+- **[Vapor Music](https://github.com/vaportown/vapor-music)** plays a score encoded in a URL.
+- **[Vapor Forum](https://github.com/vaportown/vapor-forum)** keeps project threads, open questions, and saved decisions together.
 
 ## License
 

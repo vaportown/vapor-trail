@@ -142,6 +142,28 @@ fn version_and_default_status() {
 }
 
 #[test]
+fn status_and_fuel_print_the_even_decimal_at_a_tie() {
+    let s = Scratch::new();
+    let db = s.db();
+    assert!(trail(&s.0, &["--db", &db, "fuel"], b"").status.success());
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "INSERT INTO sources(src,harness,active) VALUES ('s','antigravity',1);
+         INSERT INTO exchanges(src,id,started,ended,status) VALUES ('s','e',1800000000,1800000001,'completed');
+         INSERT INTO calls(src,exchange_id,call_id,model,timestamp,input,cache_read,cache_write,output,method)
+         VALUES ('s','e','c','gemini-4-carbon-medium',1800000000,0,0,0,4503599627370406,'step');",
+    )
+    .unwrap();
+    for command in [&["fuel"][..], &["status", "--json", "--since", "2026-01-01"]] {
+        let args = [&["--db", &db][..], command].concat();
+        let out = trail(&s.0, &args, b"");
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let body = text(&out.stdout);
+        assert!(body.contains(r#""priced_fuel": 9007199254740.812,"#), "{body}");
+    }
+}
+
+#[test]
 fn usage_errors_exit_2_and_failures_exit_1() {
     let s = Scratch::new();
     assert_eq!(trail(&s.0, &["--db", &s.db(), "forecast"], b"").status.code(), Some(2));

@@ -155,7 +155,7 @@ pub fn display(db: &Connection, since: Option<&str>, json: bool, out: &mut dyn W
     };
     let data = summary(db, since)?;
     if json {
-        writeln!(out, "{}", py::dumps(&Value::Object(data), py::DEFAULT))?;
+        writeln!(out, "{}", py::report_json(&Value::Object(data)))?;
         return Ok(());
     }
     let i = |k: &str| data.get(k).and_then(Value::as_i64).unwrap_or(0);
