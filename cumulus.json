@@ -2,6 +2,58 @@
   "version": 1,
   "documents": ["CITATION.cff", "README.md", "AGENTS.md", "skills/vapor-trail/SKILL.md"],
   "claims": {
+    "review.passages": {
+      "maxAgeDays": 365,
+      "statement": "An edit to a tracked passage can reopen a review while every simulated edit passes. The default affected list includes that review, and CI requires current evidence.",
+      "sources": [
+        {"path": ".github/workflows/check.yml", "range": {"start": "- name: Install Cumulus", "end": "run: cumulus check --require-reviews --summary"}}
+      ],
+      "review": "Use the pinned CLI in a disposable checkout. Make the README edit described in AGENTS.md. Check that only the full affected list flags sync.privacy. Run both CI commands. Restore the text and edit the next bullet as a control. Change the retention logic alone and compare both lists again."
+    },
+    "approval.text": {
+      "maxAgeDays": 365,
+      "statement": "Trail records the command summary, client reason, folder, and judge’s reason only with --include-text. It keeps the judge’s provider and model when supplied. Vapor 0.7.27 passes that flag when writing each approval.",
+      "sources": [
+        {"path": "src/cli.rs", "line": "Arg::new(name).long(name).action(ArgAction::SetTrue)"},
+        {"path": "src/cli.rs", "range": {"start": "sub(\"record-approvals\", \"record a JSON array of Vapor approval records from stdin\")", "end": ".arg(flag(\"include-text\").help(\"keep the command, reasons, and folder; metadata only without it\")),"}},
+        {"path": "src/cli.rs", "range": {"start": "\"record-approvals\" => {", "end": "print(out, &approvals::record(db, &payload, m.get_flag(\"include-text\"))?)"}, "url": "https://github.com/vaportown/vapor/blob/v0.7.27/crates/vapord/src/approvals.rs#L246-L276"},
+        {"path": "src/approvals.rs", "line": "Some(Value::String(s)) => Ok(keep.then(|| s.chars().filter(|c| !c.is_control()).take(MAX_TEXT).collect())),"},
+        {"path": "src/approvals.rs", "range": {"start": "CREATE TABLE IF NOT EXISTS vapor_approvals (", "end": "requested_at INTEGER NOT NULL, decided_at INTEGER,"}},
+        {"path": "src/approvals.rs", "range": {"start": "let judge = match m.get(\"judge\") {", "end": "Some(_) => return value(\"invalid judge\"),"}},
+        {"path": "src/approvals.rs", "range": {"start": "kind: one_of(m, \"kind\", &KINDS)?,", "end": "decided_at,"}},
+        {"path": "src/approvals.rs", "line": "let rows = rows.iter().map(|r| parse(r, include_text)).collect::<Result<Vec<_>>>()?;"},
+        {"path": "src/approvals.rs", "range": {"start": "let (jp, jm, ja) = match &r.judge {", "end": "None => (None, None, None),"}},
+        {"path": "src/approvals.rs", "range": {"start": "r.kind,", "end": "r.decided_at.map(|d| d as i64),"}},
+        {"path": "src/approvals.rs", "range": {"start": "let mut sql = format!(", "end": "let mut args: Vec<Sql> = Vec::new();"}},
+        {"path": "src/approvals.rs", "range": {"start": "let opt = |i: usize| -> rusqlite::Result<Value> { Ok(r.get::<_, Option<String>>(i)?.map_or(Value::Null, Value::String)) };", "end": "(\"event\", Value::String(EVENT_KIND.to_owned())),"}},
+        {"path": "src/approvals.rs", "range": {"start": "(\"kind\", Value::String(r.get(5)?)),", "end": "(\"decided_at_secs\", r.get::<_, Option<i64>>(14)?.map_or(Value::Null, Value::from)),"}},
+        {"path": "src/approvals.rs", "range": {"start": "fn text_is_stored_only_when_included() {", "end": "assert_eq!(row[\"kind\"], \"command\");"}}
+      ],
+      "terms": ["record-approvals", "judge's reason"],
+      "review": "Compare the linked Vapor writer with the array format, command, flag, and failure paths in the README. In separate temporary databases, record synthetic approvals with and without --include-text. Compare all four fields, the judge provider, and the model in SQLite and in trail approvals. Try a record without a judge. Use a mixed invalid batch to check for partial writes."
+    },
+    "approval.states": {
+      "maxAgeDays": 365,
+      "statement": "Trail keeps one row per approval ID and state. It shows the first recorded answer and lists every stored state with --all.",
+      "sources": [
+        {"path": "src/cli.rs", "line": "Arg::new(name).long(name).action(ArgAction::SetTrue)"},
+        {"path": "src/cli.rs", "range": {"start": "sub(\"approvals\", \"list Vapor approval requests as vapor.approval trail events\")", "end": ".arg(flag(\"all\").help(\"every recorded state, not only the latest\")),"}},
+        {"path": "src/cli.rs", "line": "\"approvals\" => print(out, &approvals::list(db, s(m, \"session\").as_deref(), m.get_flag(\"all\"))?),"},
+        {"path": "src/approvals.rs", "line": "pub const EVENT_KIND: &str = \"vapor.approval\";"},
+        {"path": "src/approvals.rs", "line": "const STATES: [&str; 5] = [\"reviewing\", \"approved\", \"escalated\", \"answered\", \"withdrawn\"];"},
+        {"path": "src/approvals.rs", "range": {"start": "const CURRENT_APPROVALS: &str = \"SELECT a.rowid AS seq,a.* FROM vapor_approvals a WHERE a.rowid=(", "end": "b.rowid ASC LIMIT 1)\";"}, "url": "https://github.com/vaportown/vapor/blob/v0.7.27/crates/vapord/src/approvals.rs#L99-L127"},
+        {"path": "src/approvals.rs", "line": "PRIMARY KEY(approval_id,state));"},
+        {"path": "src/approvals.rs", "line": "let mut stmt = db.prepare_cached(\"INSERT OR IGNORE INTO vapor_approvals VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)\")?;"},
+        {"path": "src/approvals.rs", "range": {"start": "let projection = if all {", "end": "args.push(Sql::Text(s.to_owned()));"}},
+        {"path": "src/approvals.rs", "range": {"start": "(\"event\", Value::String(EVENT_KIND.to_owned())),", "end": "(\"session_id\", Value::String(r.get(2)?)),"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "trail approvals --session SESSION_ID", "context": "line"},
+        {"path": "README.md", "quote": "Read the recorded decisions for a session"}
+      ],
+      "terms": ["trail approvals", "vapor.approval"],
+      "review": "Use synthetic histories in a temporary database. Compare Vapor’s handling of a late answer after closure. Record states in different orders, including conflicting answers and a withdrawal. Reverse the order and change the text setting on replay. Compare stored counts, session filtering, and the results with and without --all."
+    },
     "release.citation": {
       "maxAgeDays": 365,
       "statement": "The citation names the package version and the release date in UTC.",

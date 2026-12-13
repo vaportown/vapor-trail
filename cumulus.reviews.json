@@ -1,4 +1,16 @@
 {
+  "approval.states": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "Vapor 0.7.27 accepts an answer after a withdrawal. On Trail 0.6.7 and af1bc34, all 240 synthetic histories per binary kept the first answer. Session filtering and --all agreed with SQLite. Replaying 1,200 rows in reverse order with the opposite text setting changed none. All 11 Rust approval tests passed.",
+    "fingerprint": "def291fec1de2a238ed5d872f520204d0892ff55a7aaf01ade9b5dff185e5fb9"
+  },
+  "approval.text": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "At 9cbb130, Vapor 0.7.27 writes one ApprovalRecord per JSON array with --include-text. The Trail 0.6.7 release and af1bc34 each matched 4,800 text and 3,600 judge fields in SQLite and CLI output across 1,200 rows, including 240 without a judge. Four invalid batches per binary wrote zero rows.",
+    "fingerprint": "1f513734fda42950601308e943d6abaace2b6b5b8c7851aa3b89fb5f37a6f3c3"
+  },
   "fuel.basis": {
     "assessment": "supported",
     "date": "2026-12-13",
@@ -82,6 +94,12 @@
     "date": "2026-12-13",
     "evidence": "The 0.6.6 history and summary commands returned text from a complete 128 MiB synthetic source. After adding three bytes and syncing again, both returned unavailable. Both withheld text after an unsynced append. At 822d403 the source identity test also rejected a replacement and a symlink.",
     "fingerprint": "cce049ff04288f15c75cd1d1974addd919e0e0ce51f9619a9e3e2ad541f68e9a"
+  },
+  "review.passages": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "On Cumulus 0.7.0 and 0.9.1, adding the folder qualifier flagged sync.privacy only in the full affected list. The cases passed and the required check rejected the edit. The next bullet affected neither list. A retention change affected both. A paraphrase that removed the example broke the cases even after review.",
+    "fingerprint": "df7b8f76603f0898540fb1aafaa0d66817bbcbefe67649eb83c18878a63df1b6"
   },
   "summary.revision": {
     "assessment": "supported",
