@@ -56,7 +56,7 @@ cargo run --example refresh_prices -- reference/models.dev-2026-12-13.json.gz --
 
 ## Check the README and agent instructions
 
-From the repository root, use [Cumulus](https://github.com/vaportown/cumulus) 0.7 or later to find edits to instructions and their sources.
+From the repository root, use [Cumulus](https://github.com/vaportown/cumulus) 0.10 or later to find edits to instructions and their sources.
 
 <!-- watch[review.passages] -->
 ```sh
@@ -70,8 +70,16 @@ cumulus check --require-reviews --summary
 <!-- claim[review.passages] -->
 Start with the full `affected` list. Use `--changes-only` to isolate changed sources and their dependents. The filter can hide edits to instructions and reviews due by age.
 
+Try limiting the opt-in to one folder.
+
 <!-- watch[review.passages] -->
-In a disposable checkout, add `in this folder` after `locally for selected sources` in the README. The first command flags `sync.privacy` even though `cumulus test` passes. The final command matches CI and rejects the unreviewed edit. After review, `affected` can keep listing source changes since the base.
+```sh
+cumulus probe README.md --before 'locally for selected sources' \
+  --after 'locally for selected sources in this folder' --json
+```
+
+<!-- watch[review.passages] -->
+`probe` leaves the README untouched and exits 0. Expect only `sync.privacy` in `document` and `affected`. If you save this edit, `cumulus affected` flags `sync.privacy` even though `cumulus test` passes. CI rejects the unreviewed edit. After review, `affected` can keep listing source changes since the base.
 
 Inspect the [source selectors](cumulus.json) and compare every affected passage with the command or test it cites. Keep dated migration history distinct from installation advice. Use synthetic transcripts and a temporary database. Never run a sync or background installer against a person's home directory for these checks.
 
