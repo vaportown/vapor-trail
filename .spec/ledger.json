@@ -1,7 +1,12 @@
 {
   "names": {
     "account": 20,
-    "task": 12
+    "task": 10
   },
-  "verified": []
+  "verified": [
+    "fuel.price.basis",
+    "trail.event.append-once",
+    "trail.event.vapor-text",
+    "trail.settle.final"
+  ]
 }

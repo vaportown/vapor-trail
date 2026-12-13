@@ -7,29 +7,62 @@
       "statement": "Trail publishes a verified executable for Apple silicon Macs and three Linux targets.",
       "sources": [
         {"path": ".github/workflows/release.yml", "range": {"start": "- target: x86_64-unknown-linux-gnu", "end": "os: macos-latest # cost-lint: native-surface"}},
-        {"path": ".github/workflows/release.yml", "line": "sh tools/check-static-binary.sh \"$binary\""},
-        {"path": ".github/workflows/release.yml", "line": "- target: aarch64-apple-darwin"},
-        {"path": ".github/workflows/release.yml", "line": "- target: x86_64-unknown-linux-gnu"},
-        {"path": ".github/workflows/release.yml", "line": "- target: x86_64-unknown-linux-musl"},
-        {"path": ".github/workflows/release.yml", "line": "- target: aarch64-unknown-linux-musl"},
-        {"path": ".github/workflows/release.yml", "line": "sha256sum trail-* vapor_trail-*.whl > SHA256SUMS"}
+        {"path": ".github/workflows/release.yml", "range": {"start": "if [ \"${{ matrix.musl }}\" = true ]; then", "end": "sh tools/smoke-linux-containers.sh \"$binary\" \"$version\""}},
+        {"path": ".github/workflows/release.yml", "line": "cp \"$binary\" \"dist/trail-${{ matrix.target }}\""},
+        {"path": ".github/workflows/release.yml", "line": "sha256sum trail-* vapor_trail-*.whl > SHA256SUMS"},
+        {"path": ".github/workflows/release.yml", "line": "bash ../tools/publish-release.sh \"$GITHUB_REF_NAME\" trail-* vapor_trail-*.whl SHA256SUMS"},
+        {"path": "tools/publish-release.sh", "range": {"start": "for asset in \"$@\"; do", "end": "gh release edit \"$tag\" --draft=false"}}
       ],
-      "targets": [{"path": "README.md", "quote": "tag=$(gh release view --repo vaportown/vapor-trail"}],
-      "mentions": ["aarch64-apple-darwin", "x86_64-unknown-linux-musl", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-musl", "brew install vaportown/tap/vapor-trail", "gh release verify-asset", "musl builds are static"],
-      "terms": ["gh release download v", "gh release verify-asset v"],
+      "targets": [
+        {"path": "README.md", "quote": "tag=$(gh release view --repo vaportown/vapor-trail"},
+        {"path": "README.md", "quote": "The [Homebrew formula]"},
+        {"path": "README.md", "quote": "| Apple silicon Mac |", "context": "line"},
+        {"path": "README.md", "quote": "| Linux on ARM64 |", "context": "line"},
+        {"path": "README.md", "quote": "| Linux on x86-64, including", "context": "line"},
+        {"path": "README.md", "quote": "| Linux on x86-64 with glibc", "context": "line"}
+      ],
+      "mentions": [
+        "The two musl builds are static",
+        "brew install vaportown/tap/vapor-trail",
+        "If you skipped `trail install`",
+        "Both musl binaries must stay static"
+      ],
+      "terms": [
+        "gh release download v",
+        "gh release verify-asset v",
+        "aarch64-apple-darwin",
+        "x86_64-unknown-linux-musl",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-musl",
+        "gh release verify-asset"
+      ],
       "review": "Compare the target list and checksum filename with the immutable release. Verify the executable and checksum list before testing an installation under a temporary prefix."
     },
     "install.schedule": {
       "maxAgeDays": 365,
-      "statement": "Background indexing uses a 15-minute interval when requested.",
+      "statement": "Install checks the digest. With --background, launchd requests a run every 900 seconds or systemd waits 15 minutes after each run.",
       "sources": [
-        {"path": "src/install.rs", "line": "if args.background {"},
-        {"path": "src/install.rs", "contains": "<integer>900</integer>"},
-        {"path": "src/install.rs", "contains": "OnUnitInactiveSec=15min"},
-        {"path": "src/install.rs", "line": "let target = verified_install(&args.sha256, &prefix)?;"}
+        {"path": "src/cli.rs", "line": "Arg::new(name).long(name).action(ArgAction::SetTrue)"},
+        {"path": "src/cli.rs", "range": {"start": "sub(\"install\", \"install this verified release binary and optionally schedule indexing\")", "end": ".arg(flag(\"background\").help(\"schedule metadata-only indexing every 15 minutes\")),"}},
+        {"path": "src/cli.rs", "range": {"start": "} else if name == \"install\" {", "end": "background: sub.get_flag(\"background\"),"}},
+        {"path": "src/install.rs", "range": {"start": "let digest: String = Sha256::digest(&data).iter().map(|b| format!(\"{b:02x}\")).collect();", "end": "let target = prefix.join(\"bin\").join(\"trail\");"}},
+        {"path": "src/install.rs", "line": "pub const LABEL: &str = \"town.vapor.trail.index\";"},
+        {"path": "src/install.rs", "line": "let cmd: Vec<String> = vec![crate::index::path_str(target), \"sync\".into()];"},
+        {"path": "src/install.rs", "line": "out.push_str(\"\\t</array>\\n\\t<key>StartInterval</key>\\n\\t<integer>900</integer>\\n</dict>\\n</plist>\\n\");"},
+        {"path": "src/install.rs", "line": "format!(\"{marker}[Unit]\\nDescription=Refresh the Vapor Trail index\\n[Timer]\\nOnStartupSec=2min\\nOnUnitInactiveSec=15min\\n[Install]\\nWantedBy=timers.target\\n\").as_bytes(),"},
+        {"path": "src/install.rs", "line": "run(\"launchctl\", &[\"bootstrap\", &domain, &crate::index::path_str(&path)])"},
+        {"path": "src/install.rs", "line": "run(\"systemctl\", &[\"--user\", \"enable\", \"--now\", &format!(\"{LABEL}.timer\")])"},
+        {"path": "src/install.rs", "range": {"start": "let prefix = match &args.prefix {", "end": "} else if let Some(job) = stale_schedule() {"}},
+        {"path": "src/install.rs", "line": "let zipapp = data.starts_with(b\"#!/usr/bin/env python3\\n\") && contains(data, b\"trail/cli.py\");"},
+        {"path": "src/install.rs", "line": "zipapp || contains(data, std::hint::black_box(&EMBEDDED_MARKER[..]))"},
+        {"path": "src/install.rs", "line": "Ok(prior) if ours(&prior) => {}"},
+        {"path": "src/install.rs", "line": "atomic(&target, &data, 0o755)?;"}
       ],
       "mentions": ["15 minutes", "install --sha256"],
-      "review": "Read the launchd and systemd definitions. Verify the digest check in a temporary home without starting either service."
+      "review": "Check both timer definitions and the opt-in guard. Test good and bad digests and both prefixes in a temporary home without starting a service.",
+      "targets": [
+        {"path": "README.md", "quote": "Upgrading from Trail 0.1"}
+      ]
     },
     "index.revision": {
       "maxAgeDays": 365,
@@ -38,7 +71,15 @@
         {"path": "src/index.rs", "line": "pub const PARSER_REVISION: i64 = 5;"},
         {"path": "src/index.rs", "line": "if state_number(state, \"parser_revision\").unwrap_or(0.0) > limits().1 as f64 {"},
         {"path": "parser-revision.ack", "line": "5"},
-        {"path": "parser-revision.ack", "line": "Vapor 0.7.8 bundles Trail 0.3.0, which reads sources indexed at parser revision 5."}
+        {"path": "parser-revision.ack", "line": "Vapor 0.7.8 bundles Trail 0.3.0, which reads sources indexed at parser revision 5."},
+        {"path": "src/index.rs", "line": "(LINE_LIMIT, PARSER_REVISION)"},
+        {"path": "src/index.rs", "line": "let was_checked = checked_cursor(&prior_state)?;"},
+        {"path": "src/index.rs", "line": "|| stored_revision != parser_revision as f64"},
+        {"path": "src/index.rs", "line": "state.insert(\"parser_revision\".into(), Value::from(limits().1));"},
+        {"path": ".github/workflows/release.yml", "range": {"start": "previous=$(git describe --tags --abbrev=0 --match 'v*' \"$GITHUB_SHA^\")", "end": "python3 -I tools/parser-revision-guard.py --since \"$previous\""}},
+        {"path": ".github/workflows/release.yml", "line": "needs: parser-revision"},
+        {"path": "tools/parser-revision-guard.py", "line": "VAPOR_RELEASE = re.compile(r\"\\bVapor v?\\d+\\.\\d+(?:\\.\\d+)?\\b\")"},
+        {"path": "tools/parser-revision-guard.py", "range": {"start": "if now == before:", "end": "if len(lines) < 2 or lines[0].strip() != str(now) or not VAPOR_RELEASE.search(lines[1]):"}}
       ],
       "mentions": ["parser revision", "Vapor 0.7.7", "PARSER_REVISION"],
       "review": "Check the previous reader, the host that bundles the new reader, and source cursor tests. Keep the release guard and the guidance on separate databases in sync."
@@ -46,39 +87,77 @@
     "index.schema": {
       "maxAgeDays": 365,
       "statement": "The SQLite schema version is 5.",
-      "sources": [{"path": "src/index.rs", "line": "pub const VERSION: i64 = 5;"}],
-      "targets": [{"path": "README.md", "quote": "The schema version is 5."}],
+      "sources": [
+        {"path": "src/index.rs", "line": "pub const VERSION: i64 = 5;"},
+        {"path": "src/index.rs", "line": "db.execute_batch(&format!(\"PRAGMA user_version={VERSION}\"))?;"},
+        {"path": "src/index.rs", "range": {"start": "if version < VERSION {", "end": "migrate(&db)?;"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "The schema version is 5."}
+      ],
       "review": "Compare PRAGMA user_version with the documented database version. Check parser revision changes separately."
     },
     "sync.privacy": {
       "maxAgeDays": 365,
-      "statement": "Trail sync retains prompt and answer text only on explicit opt-in.",
+      "statement": "A default sync skips text for new exchanges and can preserve earlier opt-ins. On-demand reads save no new text.",
       "sources": [
-        {"path": "src/index.rs", "line": "keep_text: args.include_text,"},
         {"path": "src/cli.rs", "line": "Arg::new(name).long(name).action(ArgAction::SetTrue)"},
-        {"path": "src/cli.rs", "range": {"start": "\"sync\" => index::cmd_sync(", "end": "\"show\" => index::cmd_show("}}
+        {"path": "src/cli.rs", "line": ".arg(flag(\"include-text\").help(\"retain local human prompts and terminal answers for selected sources\"))"},
+        {"path": "src/cli.rs", "line": ".arg(flag(\"include-text\").help(\"read private prompt and final locally, without saving new text\"))"},
+        {"path": "src/cli.rs", "range": {"start": "\"sync\" => index::cmd_sync(", "end": "\"show\" => index::cmd_show("}},
+        {"path": "src/cli.rs", "range": {"start": "\"show\" => index::cmd_show(", "end": "s(m, \"source\").as_deref(),"}},
+        {"path": "src/index.rs", "line": "keep_text: args.include_text,"},
+        {"path": "src/index.rs", "range": {"start": "let retain_prior =", "end": "if !staging && !resume && retain_prior {"}},
+        {"path": "src/index.rs", "line": "retained.insert(id, flags);"},
+        {"path": "src/index.rs", "line": "let tmp = open_db(\":memory:\")?;"},
+        {"path": "src/index.rs", "range": {"start": "let mut record = exchange_detail(db, id, include_text)?;", "end": "record.insert(\"text_source\".into(), Value::String(\"retained\".into()));"}},
+        {"path": "src/parser.rs", "line": "capture_all: keep_text,"},
+        {"path": "src/parser.rs", "range": {"start": "let (retained_prompt, retained_final) = self.retention(&eid)?;", "end": "let keep_prompt = self.capture_all || retained_prompt;"}},
+        {"path": "src/parser.rs", "line": "if keep_prompt && !blocked {"},
+        {"path": "src/parser.rs", "line": "let keep = self.keep_text && !truthy_opt(self.s.get(\"mail\"));"},
+        {"path": "src/parser.rs", "line": "if keep { opt_text(final_text) } else { Sql::Null },"},
+        {"path": "src/index.rs", "line": "let keep_text = opts.keep_text;"},
+        {"path": "src/index.rs", "line": "let mut dec = Decoder::new(db, src.clone(), state, keep_text, retained);"},
+        {"path": "src/index.rs", "line": "return value(\"On-demand transcript text requires a memory-only database\");"}
       ],
       "targets": [
         {"path": "README.md", "quote": "By default, `trail sync` stores only metadata"},
-        {"path": "AGENTS.md", "quote": "Metadata-only storage by default", "context": "line"}
+        {"path": "AGENTS.md", "quote": "Metadata-only storage by default", "context": "line"},
+        {"path": "README.md", "quote": "Default indexing leaves prompt"},
+        {"path": "README.md", "quote": "Replace `EXCHANGE_ID` with an ID"},
+        {"path": "README.md", "quote": "trail show EXCHANGE_ID --include-text", "context": "line"},
+        {"path": "README.md", "quote": "New exchanges use metadata only", "context": "line"},
+        {"path": "README.md", "quote": "Running a default sync", "context": "line"},
+        {"path": "README.md", "quote": "**On-demand inspection.**", "context": "line"},
+        {"path": "README.md", "quote": "**Explicit local opt-in.**", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "Sync local transcripts incrementally", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "   trail sync", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "Keep default metadata-only", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "without storing new prompt text", "context": "line"}
       ],
-      "mentions": ["metadata-only", "metadata only", "trail sync --include-text", "without storing prompt text"],
-      "review": "Run the metadata and text retention tests with synthetic transcripts. Check the skill, sync flags, and persisted prompt and answer columns separately."
+      "review": "Use synthetic transcripts. Compare prompt and final columns after sync, opt-in, append, and rebuild. Compare on-demand and saved text with the README and skill.",
+      "terms": ["metadata-only", "metadata only", "trail sync --include-text", "show EXCHANGE_ID --include-text", "prompt text"]
     },
     "fuel.scale": {
       "maxAgeDays": 365,
       "statement": "One fuel represents one US cent and one million microfuel.",
       "sources": [
         {"path": "src/pricing.rs", "line": "pub const SCALE: i64 = 1_000_000;"},
-        {"path": "src/pricing.rs", "line": "let scaled = cost * 100;"}
+        {"path": "src/pricing.rs", "range": {"start": "let scaled = cost * 100;", "end": "i64::try_from(rounded).ok()"}},
+        {"path": "src/pricing.rs", "line": "py::round_to(microfuel as f64 / SCALE as f64, 6)"}
       ],
       "targets": [
         {"path": "README.md", "quote": "It prices them in **fuel**"},
         {"path": "README.md", "quote": "One fuel equals one US cent"},
-        {"path": "README.md", "quote": "prices every metered call in cents"},
+        {"path": "README.md", "quote": "It reports prices in cents"},
         {"path": "AGENTS.md", "quote": "prices token usage in cents"},
         {"path": "AGENTS.md", "quote": "Disjoint integer accounting", "context": "line"},
-        {"path": "skills/vapor-trail/SKILL.md", "quote": "Inspect priced fuel", "context": "line"}
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "Inspect priced fuel", "context": "line"},
+        {"path": "README.md", "quote": "Cache reads can cost less", "context": "line"},
+        {"path": "README.md", "quote": "This example returns `450000`"},
+        {"path": "README.md", "quote": "Keep a priced record of"},
+        {"path": "README.md", "quote": "| Prompt-cache normalization |", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "Price local Claude Code", "context": "line"}
       ],
       "terms": ["$0.01", "1,000,000 microfuel"],
       "review": "Check the integer conversion and compare a synthetic receipt with the CLI output."
@@ -89,12 +168,184 @@
       "sources": [
         {"path": "data/rates.json", "pointer": "/date", "equals": "2026-12-06"},
         {"path": "src/pricing.rs", "line": "Some(microfuel) => serde_json::json!({\"microfuel\":microfuel,\"basis\":BASIS}),"},
-        {"path": "src/pricing.rs", "line": "pub const BASIS: &str = \"models.dev/2026-12-06/standard-text-v1\";"}
+        {"path": "src/pricing.rs", "line": "pub const BASIS: &str = \"models.dev/2026-12-06/standard-text-v1\";"},
+        {"path": "data/rates.json", "pointer": "/providers/anthropic/claude-sonnet-4-6"},
+        {"path": "src/pricing.rs", "line": "pub const RATES_JSON: &str = include_str!(\"../data/rates.json\");"},
+        {"path": "src/pricing.rs", "line": "let document: Value = serde_json::from_str(RATES_JSON).expect(\"bundled rates.json\");"},
+        {"path": "src/mission.rs", "line": "Ok(object([(\"microfuel\", Value::from(total as i64)), (\"basis\", Value::from(BASIS))]))"},
+        {"path": "src/turn_fuel.rs", "line": "\"granularity\":\"turn\", \"basis\":BASIS, \"microfuel\":turn.microfuel, \"percentile\":null,"}
       ],
-      "targets": [{"path": "README.md", "quote": "The bundled price snapshot is"}],
+      "targets": [
+        {"path": "README.md", "quote": "The bundled price snapshot is"},
+        {"path": "README.md", "quote": "Cache reads can cost less", "context": "line"},
+        {"path": "README.md", "quote": "With the bundled `claude-sonnet-4-6` rates"},
+        {"path": "README.md", "quote": "This example returns `450000`"},
+        {"path": "README.md", "quote": "{\"provider\":\"anthropic\",\"model\":\"claude-sonnet-4-6\""},
+        {"path": "README.md", "quote": "Price basis for settled Mission work", "context": "line"},
+        {"path": "README.md", "quote": "The JSON includes the price basis"}
+      ],
       "mentions": ["models.dev-2026-12-06.json.gz"],
       "terms": ["standard-text-v1"],
-      "review": "Reproduce the rate table and compare the snapshot ID with the basis in priced helper and Mission receipts. Preserve dated examples when changing the current basis."
+      "review": "Reproduce the December table and compare the example’s fresh and cached input prices. Check the basis in priced helper, turn, and Mission results."
+    },
+    "sync.database": {
+      "maxAgeDays": 365,
+      "statement": "Trail creates an owner-only SQLite database and accepts a path through --db or TRAIL_DB.",
+      "sources": [
+        {"path": "src/cli.rs", "range": {"start": "pub fn database_path() -> String {", "end": "index::path_str(&index::normalize(&data.join(\"vapor-trail\").join(\"trail.sqlite3\")))"}},
+        {"path": "src/cli.rs", "line": ".arg(opt(\"db\"))"},
+        {"path": "src/cli.rs", "line": "libc::umask(0o077);"},
+        {"path": "src/cli.rs", "range": {"start": "let path = s(&matches, \"db\")", "end": ".unwrap_or_else(database_path);"}},
+        {"path": "src/index.rs", "line": "match fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&candidate) {"},
+        {"path": "src/index.rs", "range": {"start": "if mode.is_some_and(|m| m & 0o077 != 0) {", "end": "fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;"}},
+        {"path": "src/index.rs", "line": "db.query_row(\"PRAGMA journal_mode=WAL\", [], |_| Ok(()))?;"}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "The SQLite database lives at"},
+        {"path": "README.md", "quote": "The database runs in `WAL` mode"},
+        {"path": "README.md", "quote": "No. `trail` reads local transcripts"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "Sync local transcripts incrementally", "context": "line"}
+      ],
+      "review": "Use a disposable home. Check the default path, environment and command-line overrides, file permissions, and PRAGMA journal_mode.",
+      "terms": ["0600", "TRAIL_DB"]
+    },
+    "fuel.coverage": {
+      "maxAgeDays": 365,
+      "statement": "Missing rates and ambiguous cumulative tiers leave calls unpriced. Codex can supply a missing model from a matching turn.",
+      "sources": [
+        {"path": "src/pricing.rs", "range": {"start": "let base = reference_rates(provider, model)?;", "end": "let mut cost: i128 = 0;"}},
+        {"path": "src/pricing.rs", "range": {"start": "let long_writes = whole(\"cache_write_1h\");", "end": "cost += i128::from(writes_12h) * decimal(rates.get(\"cache_write\")?)?;"}},
+        {"path": "src/pricing.rs", "range": {"start": "row[\"method\"] = Value::from(\"total_delta\");", "end": "let amount = nonzero.then(|| price_call(row.as_object().unwrap())).flatten();"}},
+        {"path": "src/pricing.rs", "line": "None => serde_json::json!({\"microfuel\":null,\"reason\":if nonzero {\"unpriced_call\"}else{\"no_usage\"}}),"},
+        {"path": "src/parser.rs", "range": {"start": "fn receipt_model(&self, p: &Map<String, Value>, turn: Option<&str>) -> String {", "end": "_ => own,"}},
+        {"path": "src/parser.rs", "range": {"start": "let named = Value::String(name(p.get(\"model\")));", "end": "self.s.insert(\"turn_model\".into(), agreed);"}},
+        {"path": "src/parser.rs", "line": "let model = Value::String(self.receipt_model(p, turn.as_deref()));"},
+        {"path": "src/cli.rs", "range": {"start": "} else if name == \"helper-receipt\" {", "end": "crate::pricing::helper_receipt(std::io::stdin().lock(), &mut out)"}},
+        {"path": "src/status.rs", "line": "let mut result = totals(&usage);"},
+        {"path": "src/status.rs", "range": {"start": "\"{} fuel · {}/{} metered calls priced · {} bound to a payer\",", "end": "group_int(i(\"calls\")),"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "It prices them in **fuel**"},
+        {"path": "README.md", "quote": "One fuel equals one US cent"},
+        {"path": "README.md", "quote": "This example returns `450000`"},
+        {"path": "README.md", "quote": "It reports prices in cents"},
+        {"path": "README.md", "quote": "Ambiguous cumulative deltas stay unpriced", "context": "line"},
+        {"path": "README.md", "quote": "Codex usage without a model.", "context": "line"},
+        {"path": "AGENTS.md", "quote": "Disjoint integer accounting", "context": "line"}
+      ],
+      "review": "Compare priced counts with all calls. Exercise a helper request at the context threshold, one token over, and without a rate. Run the Codex model tests."
+    },
+    "turn.comparison": {
+      "maxAgeDays": 365,
+      "statement": "A percentile uses at least five priced turns from up to 256 earlier parent exchanges. Equal prices share the middle rank.",
+      "sources": [
+        {"path": "src/cli.rs", "line": "\"turn-fuel\" => print(out, &crate::turn_fuel::compare(db, m.get_one::<String>(\"exchange\").unwrap())?),"},
+        {"path": "src/turn_fuel.rs", "line": "const LOOKBACK: usize = 256;"},
+        {"path": "src/turn_fuel.rs", "line": "const MIN_COMPARISONS: usize = 5;"},
+        {"path": "src/turn_fuel.rs", "range": {"start": "let native = db::s(root, \"native_turn\").filter(|s| !s.is_empty() && db::s(root, \"harness\") == Some(\"codex\"));", "end": "turn.reason = Some(\"missing_usage\");"}},
+        {"path": "src/turn_fuel.rs", "range": {"start": "let Some(current) = turn.microfuel else { return Ok(report) };", "end": "report[\"reason\"] = json!(\"insufficient_history\");"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "Run `trail turn-fuel EXCHANGE_ID`"},
+        {"path": "README.md", "quote": "Trail considers up to 256"}
+      ],
+      "review": "Run the turn comparison tests for ties, insufficient history, overlapping spans, Codex segments, and unattributed workers."
+    },
+    "sync.resume": {
+      "maxAgeDays": 365,
+      "statement": "A sync resumes per source and can commit one file before it stops on the next.",
+      "sources": [
+        {"path": "src/index.rs", "range": {"start": "let mut chunk = || {", "end": "let writes = Writes::new(db, check);"}},
+        {"path": "src/index.rs", "range": {"start": "let resume = match &previous {", "end": "let staging = check.is_some() && (stage.is_some() || !resume);"}},
+        {"path": "src/index.rs", "range": {"start": "let roots: Vec<(&str, PathBuf)> = if provided.is_empty() {", "end": "let mut counts: Map<String, Value> = Map::new();"}},
+        {"path": "src/index.rs", "range": {"start": "for (h, root) in roots {", "end": "match sync_file(db, h, &path, &opts) {"}},
+        {"path": "src/index.rs", "line": "let (status, bytes, more) = chunk()?;"}
+      ],
+      "review": "Append one synthetic exchange. Then sync two explicit sources with a newer parser cursor on the second. Check both cursors after the failure."
+    },
+    "replay.source": {
+      "maxAgeDays": 365,
+      "statement": "History and summary commands replay one complete parent source in memory with a 128 MiB limit.",
+      "sources": [
+        {"path": "src/history.rs", "line": "pub(crate) const MAX_SOURCE_BYTES: u64 = 128 * 1024 * 1024;"},
+        {"path": "src/history.rs", "range": {"start": "pub(crate) fn source(db: &Connection, sid: &str) -> Result<Option<Source>> {", "end": "Ok(rows.next()?.is_none().then_some(result))"}},
+        {"path": "src/history.rs", "range": {"start": "pub(crate) fn locate(source: &Source, provided: Option<PathBuf>) -> Option<PathBuf> {", "end": "let tmp = index::open_db(\":memory:\").ok()?;"}},
+        {"path": "src/history.rs", "range": {"start": "index::read_selected(&tmp, &s.harness, &path, ids, mode, prefix).ok()?;", "end": "(live.key == s.key).then_some((tmp, matches))"}},
+        {"path": "src/index.rs", "line": "if mode != TextRead::Normal && size > crate::history::MAX_SOURCE_BYTES {"},
+        {"path": "src/index.rs", "line": "if mode != TextRead::Normal && !history_source_unchanged(&path, &f, &info)? {"}
+      ],
+      "review": "Try a source at 128 MiB and one above the limit. Check identity, size, and cursor changes before and after replay."
+    },
+    "history.prompts": {
+      "maxAgeDays": 365,
+      "statement": "Search requests return prompts, suppressions, or unavailable results for up to 64 distinct exchanges.",
+      "sources": [
+        {"path": "src/cli.rs", "line": "\"history-documents\" => crate::history::read(db, std::io::stdin().lock(), out),"},
+        {"path": "src/history.rs", "line": "const MAX_PROMPT_BYTES: usize = 64 * 1024;"},
+        {"path": "src/history.rs", "line": "const MAX_REQUEST_BYTES: usize = 16 * 1024;"},
+        {"path": "src/history.rs", "range": {"start": "fn exchange(db: &Connection, src: &str, id: &str) -> Result<Option<Exchange>> {", "end": "reason: \"prompt_unavailable_or_too_large\","}},
+        {"path": "src/history.rs", "range": {"start": "if request.exchange_ids.is_empty()", "end": "source_kind: \"human_prompt\","}},
+        {"path": "src/history.rs", "line": "if bytes.len() > MAX_REQUEST_BYTES {"}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "\"exchange_ids\":[\"e_"},
+        {"path": "README.md", "quote": "trail history-documents < request.json"},
+        {"path": "README.md", "quote": "Trail locates the registered source"},
+        {"path": "README.md", "quote": "The reply identifies the session"},
+        {"path": "README.md", "quote": "`upsert` supplies the Unix start time"},
+        {"path": "README.md", "quote": "Recheck both previously indexed IDs"}
+      ],
+      "review": "Replay a synthetic transcript. Check absent and changed sources, duplicate IDs, both sides of each request and prompt limit, and the absence of replies in output.",
+      "terms": ["history-documents", "64 distinct exchange IDs", "64 KiB per returned prompt"],
+      "dependsOn": ["replay.source"]
+    },
+    "summary.revision": {
+      "maxAgeDays": 365,
+      "statement": "Summary revisions bind the ordered segments and text of one completed parent turn.",
+      "sources": [
+        {"path": "src/chapters/indexed.rs", "line": "const MAX_SEGMENTS: usize = 8192;"},
+        {"path": "src/chapters/indexed.rs", "range": {"start": "pub(super) fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {", "end": "Ok(groups.into_values().collect())"}},
+        {"path": "src/chapters/input.rs", "line": "const MAX_TEXT: usize = 32 * 1024;"},
+        {"path": "src/chapters/input.rs", "line": "const MAX_SEGMENTS: usize = 32;"},
+        {"path": "src/chapters/input.rs", "range": {"start": "let mut select = replay.prepare(", "end": "unavailable(\"revision_changed\")"}}
+      ],
+      "review": "Replay several segments of one turn. Check exact segment and text limits. Change one reply without changing its exchange ID.",
+      "dependsOn": ["replay.source"]
+    },
+    "summary.turn": {
+      "maxAgeDays": 365,
+      "statement": "One completed parent turn can supply prompt and reply segments, metadata only, or a revision verdict.",
+      "sources": [
+        {"path": "src/cli.rs", "line": "\"summary-input\" => crate::chapters::input::read(db, std::io::stdin().lock(), out),"},
+        {"path": "src/chapters/input.rs", "range": {"start": "fn project(db: &Connection, request: Request) -> Result<Value> {", "end": "request.metadata_only,"}},
+        {"path": "src/chapters/input.rs", "range": {"start": "let mut report = json!({\"action\":\"ready\",\"session_id\":sid,\"exchange_id\":id,\"source_revision\":revision,", "end": "Ok(report)"}},
+        {"path": "src/chapters/input.rs", "range": {"start": "input.take(16_385).read_to_end(&mut bytes)?;", "end": "return value(\"Summary source request exceeds 16 KiB\");"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "trail summary-input < turn-selection.json"},
+        {"path": "README.md", "quote": "\"exchange_id\":\"e_0123456789abcdef01234567\"}"},
+        {"path": "README.md", "quote": "A `ready` result identifies"},
+        {"path": "README.md", "quote": "Set `metadata_only`"}
+      ],
+      "review": "Use synthetic finished, interrupted, and changed turns. Compare selected segments and metadata, text and segment limits, and revision checks without text.",
+      "terms": ["summary-input", "32 KiB of combined text"],
+      "dependsOn": ["summary.revision"]
+    },
+    "summary.verify": {
+      "maxAgeDays": 365,
+      "statement": "Trail verifies ordered turn revisions from the beginning of one session and returns a verdict without transcript text.",
+      "sources": [
+        {"path": "src/cli.rs", "line": "\"summary-verify\" => crate::chapters::input::verify(db, std::io::stdin().lock(), out),"},
+        {"path": "src/chapters/input.rs", "range": {"start": "fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {", "end": "Ok(json!({\"action\":\"verified\",\"count\":selected.len()}))"}},
+        {"path": "src/chapters/input.rs", "range": {"start": "const MAX: u64 = 2 * 1024 * 1024;", "end": "let answer = if db.is_autocommit() {"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "\"revisions\":[{\"exchange_id\""},
+        {"path": "README.md", "quote": "Trail accepts up to 8,192 revisions"}
+      ],
+      "review": "Try a valid prefix, swap two turns, and change the indexed source. Check the request size and count limits and inspect the output for text.",
+      "terms": ["summary-verify", "8,192 revisions"],
+      "dependsOn": ["summary.revision"]
     }
   }
 }

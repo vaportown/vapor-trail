@@ -2,43 +2,97 @@
   "fuel.basis": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "The refresh_prices example rebuilt data/rates.json byte for byte from the December 6 archive at 9513ec5. Passing the README input to trail helper-receipt returned 450000 microfuel with basis models.dev/2026-12-06/standard-text-v1. The Mission receipt basis test passed.",
-    "fingerprint": "7ff45b55298015854ed31a3209121615acae63452523c5be9deed82d283c48e6"
+    "evidence": "The refresh_prices example rebuilt data/rates.json byte for byte at 822d403. The README helper request returned 450000 microfuel under models.dev/2026-12-06/standard-text-v1. The Mission and turn basis tests passed.",
+    "fingerprint": "4adf30cbe56d980df43f91387576023a8dadae648e6154f0a5eb2ce83c179377"
+  },
+  "fuel.coverage": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "The helper returned unpriced_call for an unknown model. For claude-haiku-5-5 it priced 100000 input and 100 output tokens at 1005000 microfuel, then withheld the price at 100001 input. Three Codex model tests passed at 822d403. status.rs displays priced calls over all metered calls.",
+    "fingerprint": "95edaf0faf9715b4bc9a88bb2fa7442c4c245509f323de265bc1bb33e620914b"
   },
   "fuel.scale": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "At 9513ec5, pricing.rs multiplies dollars by 100 and uses 1000000 microfuel per fuel. The README helper input for claude-sonnet-4-6 priced 1000 fresh input tokens and 100 output tokens at 450000 microfuel. The decimal arithmetic test passed.",
-    "fingerprint": "d019ade45783a4b97ac215ea390d2a24052c1cc4d649b6df76d8423a0b680203"
+    "evidence": "At 822d403 pricing.rs scales dollars by 100 and converts one million microfuel to one fuel. The decimal arithmetic test passed. Trail 0.6.6 priced 1,000 fresh claude-sonnet-4-6 input tokens at 300,000 microfuel and the same count of cache reads at 30,000.",
+    "fingerprint": "65205289acab70b663c473c0a30399f9b1a1b279c95fa2f928fa46fd52c66ed9"
+  },
+  "history.prompts": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "A Trail 0.6.6 request for 64 IDs returned one upsert without assistant text and 63 suppressions. Duplicate IDs and 65 IDs failed. The CLI accepted a 16 KiB request and rejected one extra byte. A 65536-byte prompt passed and 65537 bytes yielded unavailable.",
+    "fingerprint": "36d55f1121e8056a3a0a4f809a2ef072be6ddecb15409685f89fb50cf0c61a95"
   },
   "index.revision": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "The revision 4 replay and forward-cursor checks passed at 9513ec5. parser-revision.ack names Vapor 0.7.8 with Trail 0.3.0 as a reader of revision 5. The Vapor 0.7.24 companion matches Trail 0.6.6.",
-    "fingerprint": "d6c326723849c19ea74ab07be6407a6979f8610de3c1bbb85793e10c4f91d7a7"
+    "evidence": "Vapor 2976ead pins Python Trail 0.1.3. Python 2975509 and Rust 532d022 refuse cursors above 4. Vapor 074e055 pins Trail 0.3.0 and 4ac76b2 records reader 5. The revision 4 replay test passed at 822d403, the guard accepted fc4ddb0, and Trail 0.6.6 rejected a synthetic revision 99 cursor.",
+    "fingerprint": "5cde3b7215141d970227584b26c824ff0222ce80fdad5b05cdbb0bd1c87eb797"
   },
   "index.schema": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "Running the 0.6.6 baseline against a temporary database set PRAGMA user_version to 5. The upgrade_from_revision_4_reindexes_without_a_schema_change test passed.",
-    "fingerprint": "fe7248abff1c2d5f776ae537b46a2cff9f31e8edf14d7fceb718e0a77e5ba813"
+    "evidence": "A database created by Trail 0.6.6 for a synthetic Codex session reported PRAGMA user_version 5. At 822d403 upgrade_from_revision_4_reindexes_without_a_schema_change passed.",
+    "fingerprint": "589a3f982e7a44f074a0821e74d9215b69e250b4f6b5e3fc2dccd551e5878ebb"
   },
   "install.schedule": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "At 9513ec5 the installer requires --background for scheduling. The launchd interval is 900 seconds and OnUnitInactiveSec is 15min. A manual v0.6.6 install in an isolated prefix verified the digest without starting an indexer.",
-    "fingerprint": "fcbf75078fc51851895288094328c0bb7cce07b01eba91a11fb3b2a88972b081"
+    "evidence": "Trail 0.6.6 refused a bad digest, then installed identical bytes under the default and custom temporary prefixes without creating service files. At 822d403 install.rs gates the sync command on --background. The plist uses 900 seconds. The timer specifies OnStartupSec=2min and OnUnitInactiveSec=15min. Neither service was started.",
+    "fingerprint": "e15dcbd647d99af352b7f6f792c7e88d56f58abde1f25d216417fd042538aaf7"
   },
   "install.targets": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "Trail v0.6.6 published the four matrix targets and SHA256SUMS. GitHub verified the Apple silicon executable and checksum list. The digest-checked install under a temporary prefix reported 0.6.6. The release workflow checks both musl builds for static linkage.",
-    "fingerprint": "e84c9efa4707b20630a80e2956f941f78e387cf2eecb7292928c75a64b76864d"
+    "evidence": "The prior v0.6.6 GitHub verification covered the Apple silicon binary and SHA256SUMS. All four release hashes in that list match Vapor 8a742f1. The Apple silicon file matched SHA-256 d910b2ac3beef7bedc6b5d975d8a636dc26465b816f137a649add0d05ed55a2a and ran under temporary prefixes. At 822d403 release.yml runs the static and container checks on both musl builds. This review ran no Linux binaries.",
+    "fingerprint": "d1fd01cafeafe33e18e885b604ecafaca9df45266447c1a6931f4fdf2c50e6f5"
+  },
+  "replay.source": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "The 0.6.6 history and summary commands returned text from a complete 128 MiB synthetic source. After adding three bytes and syncing again, both returned unavailable. Both withheld text after an unsynced append. At 822d403 the source identity test also rejected a replacement and a symlink.",
+    "fingerprint": "cce049ff04288f15c75cd1d1974addd919e0e0ce51f9619a9e3e2ad541f68e9a"
+  },
+  "summary.revision": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "Trail 0.6.6 accepted 32 segments or 32768 combined text bytes and withheld 33 segments or 32769 bytes. The synthetic revision test at 822d403 changed one answer, invalidating that revision and preserving the earlier prefix.",
+    "fingerprint": "d4ee9876f4ac722e22e3d472b9ea50a455e00c0da4070db02cf8553367ad3577"
+  },
+  "summary.turn": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "Trail 0.6.6 returned prompt and reply segments for a completed synthetic turn. Metadata and revision checks omitted the segments. The request passed at 16 KiB and failed one byte above. The CLI integration test at 822d403 withheld interrupted and failed turns.",
+    "fingerprint": "004691639b04dfc1c572db5402441363f94c7ecb9dfa9dd098b165541949cca2"
+  },
+  "summary.verify": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "The prefix test at 822d403 accepted two ordered turns and rejected swapped or changed turns. Trail 0.6.6 returned verified with count 1 and no transcript text for a 2 MiB request. One extra byte failed. Input validation accepted 8192 references and rejected 8193.",
+    "fingerprint": "42fd96736353354b879bf14a1edcfb3ad46d1c196f0546049fc78d7091637888"
+  },
+  "sync.database": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "Trail 0.6.6 created the database under a temporary XDG_DATA_HOME with mode 0600 and journal_mode wal. TRAIL_DB selected a separate file. An explicit --db took priority. The fallback in cli.rs at 822d403 uses .local/share under the home directory.",
+    "fingerprint": "40d2819e06ad7b0ce868586c4bb3b1df77d59baea9df0ade14ad6f48786bbfd5"
   },
   "sync.privacy": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "At 9513ec5, the sync command passes an explicit include_text flag to keep_text. The retention and replay tests used synthetic transcripts, covering both metadata and opt-in text. The README, guide, and skill distinguish sync storage from an on-demand read.",
-    "fingerprint": "df69e73f17489753f053c2b74fa211511dc71671bef1d51830dce77d7f83d2d7"
+    "evidence": "A fresh Trail 0.6.6 sync left both text fields null. On-demand show returned both without saving them. After --include-text, show reported retained. Appending a second exchange and rebuilding without opt-in preserved only the first pair. At 822d403 the parser replay and on-demand tests passed. Adding --include-text in the skill reopened this claim. Editing the adjacent status command left it unchanged.",
+    "fingerprint": "12a22a49305687a5ab275e697ef310503bf5396ce902c0c1730e3ffc46208114"
+  },
+  "sync.resume": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "With two explicit synthetic sources, Trail 0.6.6 committed the first at revision 5 before refusing the second at revision 99. The first returned unchanged on retry and appended after another message. The CLI rejected one project alias across two explicit roots.",
+    "fingerprint": "e0301605f2d311753dc362cc686c50cc1d0838fa543b9a4e5f0e61fd064eeb73"
+  },
+  "turn.comparison": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "At 822d403 turn_fuel.rs limits the search to 256 earlier parent exchanges. The comparison tests returned 60 for five measured turns after exclusions, withheld a percentile for insufficient history, grouped Codex segments, and withheld unattributed worker costs.",
+    "fingerprint": "2b43444048bb69edbf5981cec17789ca3de903b71e32516b4d1b6d374166b383"
   }
 }

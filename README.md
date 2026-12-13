@@ -8,11 +8,13 @@ Keep a priced record of your Claude Code, Codex, and Antigravity sessions in cen
 
 Raw token totals distort what coding agents spend:
 
-- **Cached reads dominate agent loops.** In multi-turn transcripts, cached reads make up 95% to 99% of input tokens at roughly a 10× discount to fresh input and output.
+- **Cache reads can cost less.** Trail’s bundled rates for `claude-sonnet-4-6` price 1,000 fresh input tokens at 0.30 fuel and 1,000 cached reads at 0.03 fuel.
 - **Vendor token counters disagree.** OpenAI nests `cached_tokens` inside `input_tokens`, while Anthropic reports cache reads and cache writes alongside `input_tokens`.
 - **Subscription bars hide remaining work.** A meter reading `35% used` hides how many refactors, reviews, or test runs fit before your 5-hour or weekly reset.
 
-Vapor Trail normalizes every metered call into four disjoint token classes: fresh input, cache reads, cache writes, and output. It prices them in **fuel** (`1 fuel = $0.01`, or `1,000,000 microfuel`) at pinned standard API rates. Trail runs standalone as `trail`, powers runway estimates in [Vapor](https://github.com/vaportown/vapor) ([`Vapor.app`](https://github.com/vaportown/vapor-mac) and `vapor tui`), and exports scoped usage summaries for [vapor.town/buildlog](https://vapor.town/buildlog). It never uploads transcripts or saves prompt text to disk by default. For the full six-category ecosystem comparison and interactive cache-tier pricing models, read [What coding agent transcripts hide about token costs and quotas](https://vapor.town/blog/measuring-ai-subscription-subsidies) or open the [coding agent pricing and subscription calculator](https://vapor.town/tools/agent-cost-calculator).
+Vapor Trail separates fresh input, cache reads, cache writes, and output. It prices them in **fuel** (`1 fuel = $0.01`, or `1,000,000 microfuel`) when the rate and usage data support a price.
+
+Trail runs standalone as `trail`, powers runway estimates in [Vapor](https://github.com/vaportown/vapor) ([`Vapor.app`](https://github.com/vaportown/vapor-mac) and `vapor tui`), and exports scoped usage summaries for [vapor.town/buildlog](https://vapor.town/buildlog). Trail keeps transcripts local. Default indexing leaves prompt and answer fields empty for new exchanges. For the full six-category ecosystem comparison and interactive cache-tier pricing models, read [What coding agent transcripts hide about token costs and quotas](https://vapor.town/blog/measuring-ai-subscription-subsidies) or open the [coding agent pricing and subscription calculator](https://vapor.town/tools/agent-cost-calculator).
 
 ## Install
 
@@ -57,9 +59,9 @@ For the GitHub download, install to `~/.local/bin/trail` after both verification
 "./trail-$target" install --sha256 "$(awk -v f="trail-$target" '$2 == f {print $1}' SHA256SUMS)"
 ```
 
-Add `--background` to request metadata indexing every 15 minutes through a macOS LaunchAgent or a Linux systemd user timer. Leave it out for manual indexing.
+Add `--background` to schedule metadata indexing. On macOS, a LaunchAgent requests a run every 15 minutes. On Linux, the systemd user timer sets `OnStartupSec=2min` and waits 15 minutes after each run finishes. Omitting the flag leaves any previous schedule in place.
 
-Upgrading from Trail 0.1 replaces the `vapor-trail.pyz` launcher and keeps the database. A parser revision change can make `sync` read a source again. On macOS, let the 0.1 indexing job finish, then run `launchctl bootout gui/$(id -u)/town.vapor.trail.index` before installing with `--background`.
+Upgrading from Trail 0.1 replaces the `trail` executable in the selected prefix and keeps the database. A parser revision change can make `sync` read a source again. On macOS, let the 0.1 indexing job finish, then run `launchctl bootout gui/$(id -u)/town.vapor.trail.index` before installing with `--background`.
 
 To give Claude Code, Codex, or Antigravity the [Trail skill](skills/vapor-trail/SKILL.md), run `npx skills add vaportown/vapor-trail`.
 
@@ -88,21 +90,26 @@ Vapor Trail  ·  since 2026-11-29
 
 If you skipped `trail install`, run the downloaded binary directly, for example `./trail-aarch64-apple-darwin sync`.
 
-The SQLite database lives at `$XDG_DATA_HOME/vapor-trail/trail.sqlite3` (defaulting to `~/.local/share/vapor-trail/trail.sqlite3`). Set `TRAIL_DB` or pass `trail --db PATH` to use an isolated file. After the initial import, `trail sync` resumes incrementally using per-source byte offsets, file identity, and content anchors, committing updates in a single SQLite transaction. Pass `--codex DIR`, `--claude DIR`, or `--agy DIR` to scope discovery, and `--project example` to bind a single source directory to a project alias.
+The SQLite database lives at `$XDG_DATA_HOME/vapor-trail/trail.sqlite3` (defaulting to `~/.local/share/vapor-trail/trail.sqlite3`). Set `TRAIL_DB` or pass `trail --db PATH` to use an isolated file.
+
+<!-- claim[sync.resume] -->
+After the initial import, `trail sync` checks each file’s identity and content anchors before resuming at its saved byte offset. A sync can commit one source before it reports a failure on another. Use `--codex DIR`, `--claude DIR`, or `--agy DIR` to limit discovery. Pass `--project example` with one explicit source to assign a project alias.
 
 ## Privacy and local metadata
 
-By default, `trail sync` stores only metadata: model identifiers, disjoint token counts, timestamps, parent and worker links, completion status, tool names, and tool durations. Parallel tool calls record both summed duration and wall-clock union duration, while prompt text and final answers stay `NULL` on disk.
+By default, `trail sync` stores only metadata for new exchanges. This includes the model, token counts, times, parent and worker links, completion status, tool names, and tool durations. For parallel tool calls with timing data, `trail show` reports the sum of durations and the time covered by their union. Prompt and final answer columns start as `NULL`.
+
+Replace `EXCHANGE_ID` with an ID from `trail list`. To inspect text on this machine, use `--include-text` with `trail show`.
 
 ```sh
 trail list --since 2026-12-01 --limit 10
-trail show <exchange-id> --include-text
-trail fuel --exchange <exchange-id>
+trail show EXCHANGE_ID --include-text
+trail fuel --exchange EXCHANGE_ID
 trail export --format exchanges --output exchanges.jsonl
 ```
 
-- **On-demand inspection.** `trail show <exchange-id> --include-text` locates the local transcript file and reads the prompt and final answer in memory without writing them to SQLite.
-- **Explicit local opt-in.** `trail sync --include-text` stores prompts and final answers locally for the selected sources only.
+- **On-demand inspection.** With `--include-text`, `trail show` uses saved text when available. It can read missing text from the local transcript in memory without writing it to SQLite. For a custom location, pass `--source PATH`.
+- **Explicit local opt-in.** `trail sync --include-text` saves prompts and final answers locally for selected sources. Later metadata-only runs can preserve those fields, even with `--rebuild`.
 - **Excluded fields.** Tool arguments, file diffs, tool outputs, reasoning traces, and recognized inbound-mail paths stay out of the exported summary. Keep private databases and `exchanges` exports outside shared repositories.
 
 ## Fuel, task budgets, and subscription value
@@ -111,10 +118,9 @@ One fuel equals one US cent (`$0.01`) of API-equivalent usage (`1,000,000 microf
 
 Run `trail turn-fuel EXCHANGE_ID` to compare a finished turn with earlier turns in your local index.
 Use an exchange ID from `trail list`. The JSON includes the price basis, measured microfuel, comparison count, and percentile.
-A percentile of 80 means the turn cost more than roughly four fifths of the comparison group.
-Equal costs share the middle rank.
+Trail counts a cheaper turn as one and a tie as half when calculating the percentile.
 
-Trail considers the preceding 256 visible parent exchanges and joins segments of the same native Codex turn.
+Trail considers up to 256 preceding visible parent exchanges and joins segments of the same native Codex turn.
 Only fully priced, finished turns ending before the selected turn began enter the comparison.
 Trail withholds the percentile below five examples and explains missing measurements, including worker usage it cannot attribute.
 
@@ -165,6 +171,7 @@ Within each active quota window, Trail fits quota drawdown against observed fuel
 
 ## Read human prompts for local search
 
+<!-- claim[history.prompts] -->
 A local search host can request selected human prompts from a session you authorized for indexing. Use `session_id` and the exchange IDs from `trail list` to build a request.
 
 ```json
@@ -177,13 +184,18 @@ trail history-documents < request.json
 
 Trail locates the registered source in the standard roots. You can supply its path in the optional `source` field for custom locations. The command replays one source in memory and returns the requested human prompts on standard output. The search host must scrub text and apply its retention choices before writing search documents. Read the response locally through a pipe when prompts contain personal information.
 
-The reply identifies the session, harness, source kind, and project alias when available. Each document includes a stable exchange ID. `upsert` includes its UTC Unix start time and current human prompt. `suppress` removes this session's corresponding document when the prompt is excluded or its verified source confirms its absence. `unavailable` preserves the previous document when the source is missing, inaccessible, changed since indexing, or ambiguous.
+The reply identifies the session, harness, source kind, and project alias when available. Apply each action to the document with the matching exchange ID.
 
-Recheck both previously indexed IDs and current ones to reconcile removals. Revoking a session's search access removes all its search documents at the host. Counts in every response report how many requested documents to update, suppress, or preserve. Each request accepts up to 64 exchange IDs, 128 MiB per source, and 64 KiB per returned prompt. Trail stores no turn or chapter summaries. Supply scrubbed derived summaries separately when available.
+- `upsert` supplies the Unix start time and the current human prompt.
+- `suppress` tells the host to remove the document if the prompt is excluded or a verified source confirms its absence.
+- `unavailable` tells the host to keep the previous document when the source is missing, inaccessible, changed since indexing, or ambiguous.
+
+Recheck both previously indexed IDs and current ones to reconcile removals. If you revoke search access, the host must remove the session’s search documents. The response counts documents to update, suppress, or preserve. Send one to 64 distinct exchange IDs per request. Trail accepts up to 16 KiB per request, 128 MiB per source, and 64 KiB per returned prompt. Trail stores no turn or chapter summaries. Supply scrubbed derived summaries separately when available.
 
 ## Supply one finished turn to a summary worker
 
-An authorized local worker can request one canonical finished parent turn. Give it the session and the first exchange ID from the expanded indexed chapter. Use the optional `source` field for a transcript outside the standard roots.
+<!-- claim[summary.turn] -->
+An authorized local worker can request one completed parent turn. Give it the session and the first exchange ID from the expanded indexed chapter. Use the optional `source` field for a transcript outside the standard roots.
 
 ```sh
 trail summary-input < turn-selection.json
@@ -195,18 +207,18 @@ trail summary-input < turn-selection.json
 
 A `ready` result identifies the ordinal, previous canonical exchange, member exchange IDs, start time, source revision, and completed outcome. It includes human prompt and final reply segments from that turn in order. The worker must have separate permission to read these fields, scrub them before sending them to a permitted provider, and avoid logging the pipe. An import of prompts for search does not grant that permission.
 
-Set `metadata_only` to `true` to obtain the source revision without printing either text field. A request with `expected_revision` rechecks the current source without returning its text. Publish a derived result only on `verified`. On `suppress`, withdraw derived text that used this turn. On `unavailable`, defer the job and keep the input out of the model. Trail withholds open, failed, interrupted, ambiguous, partial, or oversized turns. Indexed chapters continue to show the native failure or interruption status. Each request accepts at most 32 segments and 32 KiB of combined text from a source of at most 128 MiB.
+Set `metadata_only` to `true` to obtain the source revision without printing either text field. A request with `expected_revision` rechecks the current source without returning its text. Publish a derived result only on `verified`. On `suppress`, withdraw derived text that used this turn. On `unavailable`, defer the job and keep the input out of the model. Trail withholds open, failed, interrupted, ambiguous, partial, or oversized turns. Indexed chapters continue to show the native failure or interruption status. Keep the request within 16 KiB. Each turn can contain up to 32 segments and 32 KiB of combined text from a source of at most 128 MiB.
 
+<!-- claim[summary.verify] -->
 Use `trail summary-verify` before displaying previously saved summaries. Supply a session and its ordered turn revisions on standard input. The first entry must identify the session’s first turn.
 
 ```json
 {"session_id":"codex:0123456789abcdef01234567","revisions":[{"exchange_id":"e_0123456789abcdef01234567","expected_revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]}
 ```
 
-Trail checks the entire sequence against one reading of the original file. A successful check returns `{"action":"verified","count":1}` for this example. A changed turn, grouped member, or unavailable file prevents verification. The response contains no transcript text.
+Trail accepts up to 8,192 revisions in a request of at most 2 MiB. It checks the entire sequence against one reading of the original file. A successful check returns `{"action":"verified","count":1}` for this example. A changed turn, grouped member, or unavailable file prevents verification. The response contains no transcript text.
 
-
-Price a worker's observed input, output, cache-read, and cache-write counts with `trail helper-receipt`. It reads one normalized JSON object from standard input. Supply the optional `cache_write_1h` count when known. The result has the same price basis as turn Fuel. A missing rate or an ambiguous long-context tier leaves the amount unknown. The command calculates a price without opening an index or charging a Mission.
+Price a worker's observed input, output, cache-read, and cache-write counts with `trail helper-receipt`. It reads one normalized JSON object from standard input. Supply the optional `cache_write_1h` count when known. The result uses the same price basis as `trail turn-fuel`. A missing rate or an ambiguous long-context tier leaves the amount unknown. The command calculates a price without opening an index or charging a Mission. This example returns `450000` microfuel.
 
 ```json
 {"provider":"anthropic","model":"claude-sonnet-4-6","input":1000,"cache_read":0,"cache_write":0,"output":100}
@@ -346,7 +358,9 @@ The compatibility suite checks these differences against the original Python imp
 - **Price basis for settled Mission work.** A successful `trail mission-receipt` includes `basis`, the price table used to compute its `microfuel`.
 - **Reasons beside a null Mission receipt.** `trail mission-receipt` prints `{"microfuel": null, "reason": NAME}` when it cannot settle. The reason is the first check that fails, in this order: each source in manifest order (its path, including a Claude Code session's `subagents` folder, before Trail reads the file), the session family, the exchanges, the workers the sessions started, and the calls.
 
-Trail 0.2.1 and earlier have none of these departures. Trail 0.3.0 raised the parser revision from 4 to 5, so a database indexed at revision 4 re-reads its sources on the next `sync`. The schema version is 5.
+Trail 0.2.1 and earlier have none of these departures. Trail 0.3.0 raised the parser revision from 4 to 5, so a database indexed at revision 4 re-reads its sources on the next `sync`.
+
+The schema version is 5.
 
 Inputs that Python's JSON module accepts but Rust rejects stay errors: `NaN` and `Infinity` literals, lone UTF-16 surrogates, and nesting deeper than 128 levels. Integers beyond 64 bits are read as floating-point numbers. The argument parser also differs at the edges: option values that begin with `-` and contain a space, and numbers written with non-ASCII digits, are usage errors (exit status 2).
 
@@ -370,18 +384,18 @@ python3 -I parity/fuzz.py /tmp/trail-reference target/release/trail --cases 80
 | Scope | Current terminal session only | Traffic routed through an API proxy | All local Claude Code, Codex, and Antigravity transcripts |
 | Prompt-cache normalization | Vendor-specific token sums | Depends on proxy parser | Disjoint fresh input, cache read, cache write, and output priced in cents (`fuel`) |
 | Subscription value & runway | No subscription multiple or runway | API billing only | Compares API-equivalent output against monthly fees and forecasts 5-hour and weekly resets |
-| Network & privacy | Vendor CLI telemetry | Inspects live API traffic | Single local binary and SQLite database; prompts stay `NULL` on disk by default |
+| Network & privacy | Vendor CLI telemetry | Inspects live API traffic | New exchanges use metadata only by default. Text saved during opt-in can persist. |
 | Historical reproducibility | Overwritten by vendor rate changes | Varies | Retains raw per-call counters beside dated price snapshots (`models.dev`) |
 
 ## FAQ
 
 ### How do I track Claude Code cost and token usage accurately?
 
-Run `trail sync` followed by `trail status` or `trail fuel`. Vapor Trail reads the local transcripts written by Claude Code, Codex, and Antigravity, separates fresh input, cache reads, cache writes, and output into four disjoint classes, and prices every metered call in cents (`1 fuel = $0.01`) at pinned standard API rates.
+Run `trail sync` followed by `trail status` or `trail fuel`. Vapor Trail separates fresh input, cache reads, cache writes, and output. It reports prices in cents (`1 fuel = $0.01`) and shows how many metered calls it could price. A missing rate or ambiguous pricing tier can leave a call unpriced.
 
 ### Why does a Claude Code usage tracker need separate cache-read pricing?
 
-In multi-turn coding sessions, prompt cache reads make up 95% to 99% of total input tokens at roughly a 10x discount to fresh input and output. Treating raw input tokens as a single blended number overstates session cost by an order of magnitude, while vendor logs disagree on whether `cached_tokens` sits inside `input_tokens`.
+A single input price can overstate what a session costs. With the bundled `claude-sonnet-4-6` rates, fresh input costs ten times as much as a cache read. Trail separates the counts before applying those rates.
 
 ### Can Vapor Trail measure whether a $100 or $200 subscription pays for itself?
 
@@ -389,7 +403,7 @@ Yes. Pass `--month YYYY-MM --fee 200` to `trail fuel` (with your payer alias, as
 
 ### Does Vapor Trail upload my prompts or proxy API requests?
 
-No. `trail` reads transcript files already stored on local disk and writes metadata into a `0600` local SQLite database. By default, prompt text and final replies stay `NULL` in SQLite, and tool arguments, file diffs, and reasoning traces are excluded from exports.
+No. `trail` reads local transcripts and writes metadata to a `0600` SQLite database. By default, new exchanges have `NULL` prompt and final answer fields. Running a default sync after `--include-text` can preserve text you saved earlier. Tool arguments, file diffs, and reasoning traces stay out of exports.
 
 ## Vapor suite
 
