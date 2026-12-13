@@ -58,15 +58,29 @@
         {"path": "src/cli.rs", "line": "Arg::new(name).long(name).action(ArgAction::SetTrue)"},
         {"path": "src/cli.rs", "range": {"start": "\"sync\" => index::cmd_sync(", "end": "\"show\" => index::cmd_show("}}
       ],
-      "targets": [{"path": "README.md", "quote": "By default, `trail sync` stores only metadata"}],
+      "targets": [
+        {"path": "README.md", "quote": "By default, `trail sync` stores only metadata"},
+        {"path": "AGENTS.md", "quote": "Metadata-only storage by default", "context": "line"}
+      ],
       "mentions": ["metadata-only", "metadata only", "trail sync --include-text", "without storing prompt text"],
       "review": "Run the metadata and text retention tests with synthetic transcripts. Check the skill, sync flags, and persisted prompt and answer columns separately."
     },
     "fuel.scale": {
       "maxAgeDays": 365,
       "statement": "One fuel represents one US cent and one million microfuel.",
-      "sources": [{"path": "src/pricing.rs", "line": "pub const SCALE: i64 = 1_000_000;"}],
-      "mentions": ["$0.01", "1,000,000 microfuel"],
+      "sources": [
+        {"path": "src/pricing.rs", "line": "pub const SCALE: i64 = 1_000_000;"},
+        {"path": "src/pricing.rs", "line": "let scaled = cost * 100;"}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "It prices them in **fuel**"},
+        {"path": "README.md", "quote": "One fuel equals one US cent"},
+        {"path": "README.md", "quote": "prices every metered call in cents"},
+        {"path": "AGENTS.md", "quote": "prices token usage in cents"},
+        {"path": "AGENTS.md", "quote": "Disjoint integer accounting", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "Inspect priced fuel", "context": "line"}
+      ],
+      "terms": ["$0.01", "1,000,000 microfuel"],
       "review": "Check the integer conversion and compare a synthetic receipt with the CLI output."
     },
     "fuel.basis": {
@@ -74,11 +88,13 @@
       "statement": "The bundled text price basis uses the December 6, 2026 rates snapshot.",
       "sources": [
         {"path": "data/rates.json", "pointer": "/date", "equals": "2026-12-06"},
+        {"path": "src/pricing.rs", "line": "Some(microfuel) => serde_json::json!({\"microfuel\":microfuel,\"basis\":BASIS}),"},
         {"path": "src/pricing.rs", "line": "pub const BASIS: &str = \"models.dev/2026-12-06/standard-text-v1\";"}
       ],
       "targets": [{"path": "README.md", "quote": "The bundled price snapshot is"}],
-      "mentions": ["models.dev-2026-12-06.json.gz", "standard-text-v1"],
-      "review": "Reproduce the rate table and compare the snapshot ID with trail licenses and a Mission receipt. Preserve dated examples when changing the current basis."
+      "mentions": ["models.dev-2026-12-06.json.gz"],
+      "terms": ["standard-text-v1"],
+      "review": "Reproduce the rate table and compare the snapshot ID with the basis in priced helper and Mission receipts. Preserve dated examples when changing the current basis."
     }
   }
 }

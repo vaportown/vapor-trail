@@ -2,14 +2,14 @@
   "fuel.basis": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "The refresh_prices example rebuilt data/rates.json byte for byte from the December 6 archive at 9513ec5. A synthetic helper receipt named models.dev/2026-12-06/standard-text-v1. The Mission receipt basis test passed.",
-    "fingerprint": "7bd2b14288d7abe05e3c97e0e4a671aad32891280721a8a14bb4dbb850749e5b"
+    "evidence": "The refresh_prices example rebuilt data/rates.json byte for byte from the December 6 archive at 9513ec5. Passing the README input to trail helper-receipt returned 450000 microfuel with basis models.dev/2026-12-06/standard-text-v1. The Mission receipt basis test passed.",
+    "fingerprint": "7ff45b55298015854ed31a3209121615acae63452523c5be9deed82d283c48e6"
   },
   "fuel.scale": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "At 9513ec5, pricing.rs multiplies dollar amounts by 100 and uses 1000000 microfuel per fuel. helper-receipt priced 1000 fresh input and 100 output tokens on claude-sonnet-4-6 at 450000 microfuel. The decimal arithmetic test passed.",
-    "fingerprint": "638960a326d01aae6ec948a974d34a38744096a4fd5a05b769aa6149126a4fcd"
+    "evidence": "At 9513ec5, pricing.rs multiplies dollars by 100 and uses 1000000 microfuel per fuel. The README helper input for claude-sonnet-4-6 priced 1000 fresh input tokens and 100 output tokens at 450000 microfuel. The decimal arithmetic test passed.",
+    "fingerprint": "d019ade45783a4b97ac215ea390d2a24052c1cc4d649b6df76d8423a0b680203"
   },
   "index.revision": {
     "assessment": "supported",
@@ -38,7 +38,7 @@
   "sync.privacy": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "The sync flag at 9513ec5 is opt-in and passes include_text to keep_text. The replay and retention tests used synthetic transcripts and preserved prior choices. Changing the sync mapping triggered this review. Changing the export mapping did not.",
-    "fingerprint": "84f1bbaa206012bbd3bf05204ab0fdfffa43dfd24a84fc42d39d19136a3ff8ab"
+    "evidence": "At 9513ec5, the sync command passes an explicit include_text flag to keep_text. The retention and replay tests used synthetic transcripts, covering both metadata and opt-in text. The README, guide, and skill distinguish sync storage from an on-demand read.",
+    "fingerprint": "df69e73f17489753f053c2b74fa211511dc71671bef1d51830dce77d7f83d2d7"
   }
 }
