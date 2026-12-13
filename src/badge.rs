@@ -18,6 +18,14 @@ pub struct BadgeArgs {
     pub json: bool,
 }
 
+fn badge_spend(spend_usd: f64) -> String {
+    if spend_usd >= 100.0 {
+        format!("{:.0}", spend_usd.round())
+    } else {
+        format!("{spend_usd:.2}")
+    }
+}
+
 fn provider_to_harness(provider: &str) -> Option<&'static str> {
     match provider {
         "anthropic" => Some("claude"),
@@ -93,11 +101,7 @@ pub fn build_badge(db: &Connection, args: &BadgeArgs, now_secs: f64) -> Result<V
         _ => "90d",
     };
 
-    let spend_qs = if spend_usd >= 100.0 {
-        format!("{}", spend_usd.round() as i64)
-    } else {
-        format!("{spend_usd:.2}")
-    };
+    let spend_qs = badge_spend(spend_usd);
     let fee_qs = format!("{}", args.fee.round() as i64);
     let harness_qs = harnesses.join(",");
     let theme_qs = if args.theme == "paper" { "&theme=paper" } else { "" };
@@ -142,6 +146,13 @@ pub fn command(db: &Connection, args: &BadgeArgs, out: &mut dyn Write) -> Result
 mod tests {
     use super::*;
     use crate::{index, quota, tasks};
+
+    #[test]
+    fn wide_badge_spend_matches_the_report() {
+        assert_eq!(badge_spend(1e20), "100000000000000000000");
+        assert_eq!(badge_spend(100.5), "101");
+        assert_eq!(badge_spend(99.0), "99.00");
+    }
 
     #[test]
     fn renders_zero_prompt_byte_markdown_badge() {

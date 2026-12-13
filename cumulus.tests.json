@@ -1,6 +1,83 @@
 {
   "version": 1,
   "cases": {
+    "amount.badge-theme": {
+      "path": "src/badge.rs",
+      "before": "let theme_qs = if args.theme",
+      "after": "let theme_qs = if args.theme.clone()",
+      "expect": [],
+      "expectBroken": []
+    },
+    "count.training": {
+      "path": "src/calibration.rs",
+      "before": "let mut mix = [0i128; 4]",
+      "after": "let mut mix = [0i64; 4]",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.delta": {
+      "path": "src/tasks.rs",
+      "before": "index.fract() * (hi - lo) as f64",
+      "after": "index.fract() * (hi as f64 - lo as f64)",
+      "expect": ["fuel.counts"],
+      "expectBroken": []
+    },
+    "amount.as-fuel": {
+      "path": "src/quota.rs",
+      "before": "report_fuel(accumulated)",
+      "after": "report_fuel(accumulated / 10)",
+      "expect": ["fuel.scale", "quota.runway"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "amount.all-calls": {
+      "path": "src/quota.rs",
+      "before": "Some(p) => accumulated += p",
+      "after": "Some(p) => accumulated = p",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "amount.interval": {
+      "path": "src/quota.rs",
+      "before": "let mut accumulated: i128",
+      "after": "let mut accumulated: i64",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "amount.forecast": {
+      "path": "src/quota.rs",
+      "before": "price: report_price(&row)",
+      "after": "price: price_call(&row)",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "amount.calibration": {
+      "path": "src/calibration.rs",
+      "before": "let total_micro: i128",
+      "after": "let total_micro: i64",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "amount.badge-url": {
+      "path": "src/badge.rs",
+      "before": "let spend_qs = badge_spend(spend_usd);",
+      "after": "let spend_qs = badge_spend(0.0);",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "amount.badge": {
+      "path": "src/badge.rs",
+      "before": "spend_usd.round())",
+      "after": "spend_usd.round() as i64)",
+      "expect": ["fuel.scale"],
+      "expectBroken": []
+    },
+    "amount.status": {
+      "path": "src/status.rs",
+      "before": "out.push_str(tail);",
+      "after": "out.push_str(\".00\");",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
     "docs.quota-interval": {
       "kind": "document",
       "path": "AGENTS.md",

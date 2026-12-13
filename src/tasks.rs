@@ -278,6 +278,22 @@ fn percentiles(values: &[f64]) -> Value {
     ])
 }
 
+// Subtract token counts before conversion. Even adjacent integers above
+// 2^53 can round to floats two units apart.
+fn token_percentiles(mut counts: Vec<i128>) -> Value {
+    if counts.is_empty() {
+        return Value::Null;
+    }
+    counts.sort_unstable();
+    let interpolate = |p: f64| {
+        let index = (counts.len() - 1) as f64 * p;
+        let lo = counts[index as usize];
+        let hi = counts[index.ceil() as usize];
+        py::float_value(round_to(lo as f64 + index.fract() * (hi - lo) as f64, 3))
+    };
+    object([("p50", interpolate(0.5)), ("p90", interpolate(0.9))])
+}
+
 pub fn task_estimate(db: &Connection, kind: &str, limit: Option<f64>) -> Result<Value> {
     estimate_with_validation(db, kind, limit, false)
 }
@@ -382,10 +398,7 @@ pub(crate) fn estimate_with_validation(db: &Connection, kind: &str, limit: Optio
             .collect();
         let mut tokens = Map::new();
         for (i, k) in TOKEN_CLASSES.iter().enumerate() {
-            tokens.insert(
-                (*k).into(),
-                percentiles(&cohort.iter().map(|t| t.tokens[i] as f64).collect::<Vec<_>>()),
-            );
+            tokens.insert((*k).into(), token_percentiles(cohort.iter().map(|t| t.tokens[i]).collect()));
         }
         let per_accepted = if accepted > 0 && fully_priced {
             py::float_value(round_to(sum_floats(costs.iter().copied()).as_f64() / accepted as f64, 3))
@@ -408,7 +421,7 @@ pub(crate) fn estimate_with_validation(db: &Connection, kind: &str, limit: Optio
             ("tokens", Value::Object(tokens)),
             (
                 "total_tokens",
-                percentiles(&cohort.iter().map(|t| t.tokens.iter().sum::<i128>() as f64).collect::<Vec<_>>()),
+                token_percentiles(cohort.iter().map(|t| t.tokens.iter().sum::<i128>()).collect()),
             ),
             ("observed_span_seconds", percentiles(&spans)),
             ("timed_tasks", Value::from(spans.len())),
@@ -550,6 +563,28 @@ mod tests {
         )
         .unwrap();
         db
+    }
+
+    #[test]
+    fn subtract_integer_token_totals_before_interpolation() {
+        let db = wide_usage(2);
+        db.execute_batch(
+            "UPDATE calls SET input=0, cache_read=0, cache_write=0;
+             INSERT INTO exchanges(src,id,started,ended,status) VALUES ('s','f',1800000010,1800000011,'completed');
+             INSERT INTO tasks (id,kind,outcome) VALUES ('y','test','accepted');
+             INSERT INTO task_exchanges VALUES ('f','y');
+             INSERT INTO calls(src,exchange_id,call_id,model,timestamp,input,cache_read,cache_write,output,method)
+             SELECT src,'f','f'||call_id,model,1800000010,0,0,0,output,method FROM calls;
+             UPDATE calls SET output=output-1 WHERE call_id='1';",
+        )
+        .unwrap();
+        let estimate = task_estimate(&db, "test", None).unwrap();
+        let cohort = &estimate["cohorts"][0];
+        for values in [&cohort["tokens"]["output"], &cohort["total_tokens"]] {
+            for key in ["p50", "p90"] {
+                assert_eq!(values[key].as_f64(), Some(18_014_398_509_481_980.0));
+            }
+        }
     }
 
     #[test]

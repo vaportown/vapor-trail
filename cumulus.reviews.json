@@ -14,8 +14,8 @@
   "fuel.counts": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "Synthetic SQLite reports at 1,024, 1,025, 2,048, and 2,049 maximum-size calls emitted exact decimal integers in status and matched the reference in fuel. The estimate kept all four classes. Three equal input classes produced a 33.3 percent badge share at 341, 342, 1,025, and 2,049 calls. A numeric model name and nested text stayed strings. Verified that the library returns the count as a string when the JSON number cannot represent it.",
-    "fingerprint": "6052adb11dd5dcc897c2105d857a09fae69d73d0f9a1e4424fc3248e9311a496"
+    "evidence": "Synthetic SQLite reports at 1,024, 1,025, 2,048, and 2,049 maximum-size calls emitted exact decimal integers in status and matched the reference in fuel. The estimate kept all four classes. Three equal input classes produced a 33.3 percent badge share at 341, 342, 1,025, and 2,049 calls. A numeric model name and nested text stayed strings. Verified that the library returns the count as a string when the JSON number cannot represent it. The reference estimator and the release build agreed on both percentiles for two outcomes with 2, 1,025, and 2,049 calls each. Calibration retained a positive output weight for 12 samples of 1,025 calls each.",
+    "fingerprint": "db512e1742c19c1c58ef586d1ca4963ac6ffd84a3728641a890a5b64e205fdc5"
   },
   "fuel.coverage": {
     "assessment": "supported",
@@ -26,8 +26,8 @@
   "fuel.scale": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "At 822d403 pricing.rs scales dollars by 100 and converts one million microfuel to one fuel. The decimal arithmetic test passed. Trail 0.6.6 priced 1,000 fresh claude-sonnet-4-6 input tokens at 300,000 microfuel and the same count of cache reads at 30,000. The report tests priced a maximum-size output and added three large calls above the receipt limit. The fixed-point conversion matched the decimal reference at 16,510 values. A signed 64-bit receipt could not represent the largest amount. The README helper request returned 450000 microfuel. The release build matched the reference across 19,580 calls. Tests cover the even last digit at a tie and unchanged saved call IDs. The estimate reads the full integer total before converting to fuel.",
-    "fingerprint": "c13b25e672f3583b709e21c1b1224303cd0b666df2a66a2158c6b68e973ee9f6"
+    "evidence": "At 822d403 pricing.rs scales dollars by 100 and converts one million microfuel to one fuel. The decimal arithmetic test passed. Trail 0.6.6 priced 1,000 fresh claude-sonnet-4-6 input tokens at 300,000 microfuel and the same count of cache reads at 30,000. The report tests priced a maximum-size output and added three large calls above the receipt limit. The fixed-point conversion matched the decimal reference at 16,510 values. A signed 64-bit receipt could not represent the largest amount. The README helper request returned 450000 microfuel. The release build matched the reference across 19,580 calls. Tests cover the even last digit at a tie and unchanged saved call IDs. The estimate reads the full integer total before converting to fuel. In a 32,000-call fixture the terminal printed 9,511,602,413,006,485,504.00, the same amount as the JSON and the independent calculation. Grouping preserved both signs across 2,098 binary exponents. Badge spend retained 100000000000000000000 in the URL field. Forecasts read the wide report price and add it before conversion.",
+    "fingerprint": "0eadae8e1112c1b209f8b7baad2eca11e21ad296aa29f404c9af569057a8731c"
   },
   "group.exchange": {
     "assessment": "supported",
@@ -68,8 +68,8 @@
   "quota.runway": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "Synthetic weekly readings rose from 20 to 30 percent in an hour. At the last reading, exhaustion was seven hours away. Resets in two, seven, and 26.8 hours gave true, true, and false. One reading, 3601 seconds of delay, or reaching the reset returned no estimate. The agent guide describes a projection. The tests above check its dependence on the observation interval.",
-    "fingerprint": "acfdf159e43b4492cbddee04f0ab033774bdfdfa6f048e170d5dc3eef9cc0050"
+    "evidence": "Synthetic weekly readings rose from 20 to 30 percent in an hour. At the last reading, exhaustion was seven hours away. Resets in two, seven, and 26.8 hours gave true, true, and false. One reading, 3601 seconds of delay, or reaching the reset returned no estimate. The agent guide describes a projection. The tests above check its dependence on the observation interval. Nine priced calls across three weekly meter intervals retained all three validation samples and no unattributed change. That held for output counts of 2^50, 2^51, and the parser limit.",
+    "fingerprint": "95731aa954bf1f2d4b99b215fe8eff511403adc8988af6aac6abe03c66b494df"
   },
   "replay.source": {
     "assessment": "supported",

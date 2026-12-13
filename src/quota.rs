@@ -3,17 +3,19 @@
 
 //! Read-only advice from timestamped provider quota meters.
 
-use crate::calibration::{self as mix_model, Call};
+use crate::calibration as mix_model;
 use crate::db;
 use crate::error::{value, Result};
 use crate::plans;
-use crate::pricing::{catalog, fuel, price_call, reference_rates};
+use crate::pricing::{catalog, reference_rates, report_fuel, report_price};
 use crate::py::{self, median, object, round_to, sum_floats, Num};
 use indexmap::{IndexMap, IndexSet};
 use rusqlite::types::Value as Sql;
 use rusqlite::{params_from_iter, Connection};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
+
+type Call = mix_model::Call<i128>;
 
 const DAY: f64 = 86400.0;
 const HISTORY: i64 = 28 * 86400;
@@ -112,7 +114,7 @@ fn interval_samples(readings: &[&Reading], calls: &[Call]) -> Vec<SampleRow> {
     let mut out = Vec::new();
     let mut first: Option<&Reading> = None;
     let mut cursor = 0;
-    let mut accumulated: i64 = 0;
+    let mut accumulated: i128 = 0;
     let mut missing = 0usize;
     for current in readings {
         while cursor < calls.len() && calls[cursor].at <= current.at {
@@ -131,7 +133,7 @@ fn interval_samples(readings: &[&Reading], calls: &[Call]) -> Vec<SampleRow> {
                 continue;
             }
             if !boundary {
-                out.push((delta, elapsed, fuel(accumulated), missing, f.at, current.at));
+                out.push((delta, elapsed, report_fuel(accumulated), missing, f.at, current.at));
             }
         }
         first = Some(current);
@@ -247,7 +249,7 @@ fn bucket_report(
     let learned = if spans.is_empty() {
         IndexMap::new()
     } else {
-        mix_model::learn(&spans, calls)
+        mix_model::learn_totals(&spans, calls)
     };
     let trend: Vec<f64> = samples.iter().filter(|s| s.1 > 0.0).map(|s| s.0 * 3600.0 / s.1).collect();
     let remaining = 100.0 - last.used;
@@ -316,7 +318,7 @@ fn bucket_report(
                 } else {
                     "unknown"
                 };
-                if remaining == 0.0 && mix.iter().sum::<i64>() != 0 {
+                if remaining == 0.0 && mix.iter().copied().map(i128::from).sum::<i128>() != 0 {
                     fit = "no";
                 }
             }
@@ -522,7 +524,7 @@ pub fn forecast(
             let tokens = mix_model::TOKEN_FIELDS.map(|f| row.get(f).cloned().unwrap_or(Value::Null));
             calls.entry(provider).or_default().push(Call {
                 at,
-                price: price_call(&row),
+                price: report_price(&row),
                 model: row["model"].clone(),
                 tokens,
             });
@@ -661,4 +663,33 @@ pub fn forecast(
         Value::String("observed buckets, prior workload mix, account-bound calls".into()),
     );
     Ok(Value::Object(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_intervals_count_every_priced_call() {
+        let readings: Vec<_> = (0..=3)
+            .map(|i| Reading {
+                row: Map::new(),
+                at: f64::from(i),
+                used: f64::from(i) * 5.0,
+            })
+            .collect();
+        let calls: Vec<_> = (0..9)
+            .map(|i| Call {
+                at: f64::from(i + 1) / 3.0,
+                price: Some(i128::from(i64::MAX / 2)),
+                tokens: std::array::from_fn(|_| Value::Null),
+                model: Value::Null,
+            })
+            .collect();
+        let samples = interval_samples(&readings.iter().collect::<Vec<_>>(), &calls);
+        assert_eq!(calibration(&samples).1.spans, 3);
+        for row in samples {
+            assert_eq!(row.2, crate::pricing::report_fuel(3 * i128::from(i64::MAX / 2)));
+        }
+    }
 }
