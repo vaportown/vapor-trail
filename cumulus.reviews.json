@@ -2,8 +2,8 @@
   "fuel.basis": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "The refresh_prices example rebuilt data/rates.json byte for byte at 822d403. The README helper request returned 450000 microfuel under models.dev/2026-12-06/standard-text-v1. The Mission and turn basis tests passed.",
-    "fingerprint": "4adf30cbe56d980df43f91387576023a8dadae648e6154f0a5eb2ce83c179377"
+    "evidence": "The refresh_prices example rebuilt data/rates.json byte for byte from reference/models.dev-2026-12-13.json.gz. The README helper request returned 450000 microfuel under models.dev/2026-12-13/standard-text-v1. The Mission, turn, and helper basis tests passed.",
+    "fingerprint": "1efc42294334711687362349613f9a7bb494c1b7eb80ca48e9b8eb563198afee"
   },
   "fuel.buckets": {
     "assessment": "supported",

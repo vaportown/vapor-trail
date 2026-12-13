@@ -165,10 +165,14 @@ def direct(name, original, to_args, normalize=None):
             _depth -= 1
         python["db"] = dump_live(db)
         expected = None
+        call_args = to_args(*a, **kw)
         if name == "receipt":
-            expected = departures.expected_receipt(MODULES, snap, json.dumps(to_args(*a, **kw)["manifest"]))
-        code, out, err = run_rust(["--db", str(snap), "parity-call", name], json.dumps(to_args(*a, **kw)).encode())
-        rust = {"ok": departures.normalize_receipt(out.rstrip("\n"), expected)} if code == 0 else {"error": err}
+            expected = departures.expected_receipt(MODULES, snap, json.dumps(call_args["manifest"]))
+        code, out, err = run_rust(["--db", str(snap), "parity-call", name], json.dumps(call_args).encode())
+        normalized = departures.normalize_receipt(out.rstrip("\n"), expected)
+        if name == "forecast":
+            normalized = departures.normalize_forecast(normalized, call_args.get("model"))
+        rust = {"ok": normalized} if code == 0 else {"error": err}
         rust["db"] = dump_file(snap)
         record(name, (a, kw), python, rust, skip)
         if isinstance(value, BaseException):

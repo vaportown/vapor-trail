@@ -41,7 +41,7 @@ Anneal ([`google/anneal`](https://github.com/google/anneal)) was evaluated for t
 When updating `reference/models.dev-*.json.gz`, regenerate the rate table with:
 
 ```sh
-cargo run --example refresh_prices -- reference/models.dev-2026-12-06.json.gz --date 2026-12-06 --out data/rates.json
+cargo run --example refresh_prices -- reference/models.dev-2026-12-13.json.gz --date 2026-12-13 --out data/rates.json
 ```
 
 ## Check the README and agent instructions

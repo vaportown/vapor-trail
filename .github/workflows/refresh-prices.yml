@@ -1,0 +1,67 @@
+name: Refresh models.dev rates
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: refresh-prices
+  cancel-in-progress: false
+jobs:
+  refresh:
+    name: Refresh bundled models.dev rates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: false
+      - name: Fetch models.dev catalog and check for rate changes
+        id: fetch
+        run: |
+          set -euo pipefail
+          today=$(date -u +%Y-%m-%d)
+          echo "date=$today" >> "$GITHUB_OUTPUT"
+          raw="$RUNNER_TEMP/models.dev-${today}.json"
+          next="$RUNNER_TEMP/rates-${today}.json"
+          curl -fsSL --max-time 30 https://models.dev/api.json -o "$raw"
+          cargo run --locked --example refresh_prices -- "$raw" --date "$today" --out "$next"
+          before=$(jq -cS .providers data/rates.json)
+          after=$(jq -cS .providers "$next")
+          if [ "$before" = "$after" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No Anthropic, Google, or OpenAI text-model rate changes."
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          rm -f reference/models.dev-*.json.gz
+          gzip -n -c "$raw" > "reference/models.dev-${today}.json.gz"
+          cp "$next" data/rates.json
+      - name: Open pull request with refreshed rates
+        if: steps.fetch.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TODAY: ${{ steps.fetch.outputs.date }}
+        run: |
+          set -euo pipefail
+          branch="chore/refresh-models-dev-${TODAY}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add reference/ data/rates.json
+          git commit -m "chore: refresh models.dev rates snapshot (${TODAY})"
+          git push --force-with-lease "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
+          if gh pr list --head "$branch" --state open --json number --jq 'length' | grep -qx '0'; then
+            gh pr create \
+              --base main \
+              --head "$branch" \
+              --title "chore: refresh models.dev rates (${TODAY})" \
+              --body "Automated refresh of \`reference/models.dev-${TODAY}.json.gz\` and \`data/rates.json\` from https://models.dev/api.json. Update \`BASIS\`, docs, \`check.yml\`, and Cumulus reviews before merging."
+          fi

@@ -262,6 +262,10 @@ pub fn command() -> Command {
                 .arg(flag("json")),
         )
         .subcommand(sub(
+            "refresh-prices",
+            "fetch the latest models.dev reference rates into the local cache",
+        ))
+        .subcommand(sub(
             "licenses",
             "print the licenses for Vapor Trail and its bundled models.dev prices",
         ))
@@ -654,6 +658,8 @@ where
     }
     let result = if name == "licenses" {
         write!(out, "{}\n{}", LICENSE, LICENSE_MODELS_DEV).map_err(Error::from)
+    } else if name == "refresh-prices" {
+        crate::pricing::refresh_rates_cache(5).and_then(|report| print(&mut out, &report))
     } else if name == "session-waits" && sub.get_flag("events-page") {
         crate::session_waits::host(
             std::io::stdin().lock(),
@@ -714,6 +720,8 @@ fn arg_str(a: &Value, k: &str) -> Option<String> {
 
 /// Run one library function on an existing database, for the differential test harness.
 fn parity_call(path: &str, function: &str, out: &mut dyn Write) -> Result<()> {
+    // Keep parity tests deterministic against the bundled rates only.
+    crate::pricing::disable_rates_cache();
     // A test hook that skips open_db's checks for non-Trail fixtures; refuse it outside the harness.
     if std::env::var_os("TRAIL_PARITY_HARNESS").is_none_or(|v| v != "1") {
         return value("parity-call is only available to the parity harness");

@@ -81,7 +81,7 @@ jobs:
         run: python3 -I tools/parser-revision-guard.py --self-test
       - name: Reproduce the bundled reference rates
         run: |
-          cargo run --locked --example refresh_prices -- reference/models.dev-2026-12-06.json.gz --date 2026-12-06 --out "$RUNNER_TEMP/rates.json"
+          cargo run --locked --example refresh_prices -- reference/models.dev-2026-12-13.json.gz --date 2026-12-13 --out "$RUNNER_TEMP/rates.json"
           cmp "$RUNNER_TEMP/rates.json" data/rates.json
       - name: Replay the Trail 0.1 test suite and differential fuzzing against the binary
         run: |
