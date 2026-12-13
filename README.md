@@ -374,13 +374,13 @@ The schema version is 5.
 
 Inputs that Python's JSON module accepts but Rust rejects stay errors: `NaN` and `Infinity` literals, lone UTF-16 surrogates, and nesting deeper than 128 levels. Integers beyond 64 bits are read as floating-point numbers. The argument parser also differs at the edges: option values that begin with `-` and contain a space, and numbers written with non-ASCII digits, are usage errors (exit status 2).
 
-The bundled price snapshot is `models.dev/2026-12-06/standard-text-v1`. The archive and its MIT notice live under `reference/`. A priced `trail helper-receipt` result includes the snapshot ID in `basis`. Antigravity model and effort identifiers follow [Google's model guide](https://antigravity.google/docs/models/), and the bundled December 3, 2026 subscription ceiling baselines (`trail baseline`) cite [SemiAnalysis](https://x.com/SemiAnalysis_/status/2128294227326926985) and its [published measurement method](https://newsletter.semianalysis.com/p/anthropic-subscriptions-offer-5x). Retaining raw per-call token counters alongside the dated snapshot keeps historical comparisons reproducible across future vendor price changes.
+The bundled price snapshot is `models.dev/2026-12-13/standard-text-v1`. The archive and its MIT notice live under `reference/`. A priced `trail helper-receipt` result includes the snapshot ID in `basis`. Antigravity model and effort identifiers follow [Google's model guide](https://antigravity.google/docs/models/), and the bundled December 3, 2026 subscription ceiling baselines (`trail baseline`) cite [SemiAnalysis](https://x.com/SemiAnalysis_/status/2128294227326926985) and its [published measurement method](https://newsletter.semianalysis.com/p/anthropic-subscriptions-offer-5x). Retaining raw per-call token counters alongside the dated snapshot keeps historical comparisons reproducible across future vendor price changes.
 
 Run the tests, rebuild the rate table, and replay the Python suite locally:
 
 ```sh
 cargo test --locked
-cargo run --example refresh_prices -- reference/models.dev-2026-12-06.json.gz --date 2026-12-06 --out data/rates.json
+cargo run --example refresh_prices -- reference/models.dev-2026-12-13.json.gz --date 2026-12-13 --out data/rates.json
 cargo build --release --locked
 mkdir -p /tmp/trail-reference && git archive 2975509 trail tests | tar -x -C /tmp/trail-reference
 python3 -I parity/harness.py /tmp/trail-reference target/release/trail

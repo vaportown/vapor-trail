@@ -566,14 +566,14 @@
     },
     "fuel.label": {
       "path": "src/pricing.rs",
-      "before": "pub const BASIS: &str = \"models.dev/2026-12-06/standard-text-v1\";",
-      "after": "pub const BASIS: &str = \"models.dev/2026-12-12/standard-text-v1\";",
+      "before": "pub const BASIS: &str = \"models.dev/2026-12-13/standard-text-v1\";",
+      "after": "pub const BASIS: &str = \"models.dev/2026-12-19/standard-text-v1\";",
       "expect": ["fuel.basis"]
     },
     "fuel.snapshot": {
       "path": "data/rates.json",
-      "before": "\"date\": \"2026-12-06\"",
-      "after": "\"date\": \"2026-12-12\"",
+      "before": "\"date\": \"2026-12-13\"",
+      "after": "\"date\": \"2026-12-19\"",
       "expect": ["fuel.basis"],
       "expectBroken": ["fuel.basis"]
     },
@@ -604,8 +604,8 @@
     },
     "fuel.json-spacing": {
       "path": "data/rates.json",
-      "before": "\"date\": \"2026-12-06\"",
-      "after": "\"date\":\"2026-12-06\"",
+      "before": "\"date\": \"2026-12-13\"",
+      "after": "\"date\":\"2026-12-13\"",
       "expect": []
     },
     "fuel.benchmarks": {
@@ -1067,8 +1067,8 @@
     "docs.basis.snapshot": {
       "kind": "document",
       "path": "README.md",
-      "before": "`models.dev/2026-12-06/standard-text-v1`",
-      "after": "`models.dev/2026-12-07/standard-text-v1`",
+      "before": "`models.dev/2026-12-13/standard-text-v1`",
+      "after": "`models.dev/2026-12-14/standard-text-v1`",
       "expect": ["fuel.basis"]
     },
     "docs.coverage.helper-null": {

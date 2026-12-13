@@ -23,6 +23,7 @@ from collections import Counter
 from pathlib import Path
 
 PARSER_REVISION = 5  # src/index.rs PARSER_REVISION
+BASIS = "models.dev/2026-12-13/standard-text-v1"  # src/pricing.rs BASIS
 HANDBACK_TOOLS = ("SubagentHandback", "StructuredOutput")  # src/parser.rs HANDBACK_TOOLS
 # Vapor's prompts, as src/parser.rs own_words matches them.
 ROTATION_OPEN = "You are continuing an active coding session in `"
@@ -365,7 +366,6 @@ def receipt(modules, db, manifest):
         return unsettled("unmetered_exchange")
     if not 0 < total <= (1 << 63) - 1:
         return unsettled("fuel_out_of_range")
-    from trail.pricing import BASIS
     return {"microfuel": total, "basis": BASIS}
 
 
@@ -527,11 +527,45 @@ def _receipt_order(modules):
     return undo
 
 
+def normalize_forecast(rust_text, model):
+    """Accept Rust's generalized Google effort-suffix stripping (-minimal/-low/-medium/-high)
+    when comparing forecast `has_reference_price` against 0.1's two-model allowlist."""
+    if not isinstance(model, str):
+        return rust_text
+    if model in ("gemini-4-neon-medium", "gemini-4-carbon-medium"):
+        return rust_text
+    if not any(model.endswith(s) for s in ("-minimal", "-low", "-medium", "-high")):
+        return rust_text
+    try:
+        value = json.loads(rust_text)
+    except ValueError:
+        return rust_text
+    if value.get("has_reference_price") is True:
+        applied["google-effort-suffix"] += 1
+        value["has_reference_price"] = False
+        return json.dumps(value)
+    return rust_text
+
+
+def _pricing_basis():
+    """The bundled models.dev snapshot advanced from 2026-12-06 to 2026-12-13."""
+    from trail import buildlog, pricing, tasks
+    saved_basis = [(m, m.BASIS) for m in (pricing, buildlog, tasks)]
+    for m, _ in saved_basis:
+        m.BASIS = BASIS
+
+    def undo():
+        for m, value in saved_basis:
+            m.BASIS = value
+    return undo
+
+
 def install(modules, skip=None):
     """Install every departure except `skip`; returns a function that removes them."""
     undo = [entry[2](modules) for entry in DEPARTURES if entry[2] and entry[0] != skip]
     if skip != "receipt-reason":
         undo.append(_receipt_order(modules))
+    undo.append(_pricing_basis())
     return lambda: [u() for u in reversed(undo)]
 
 

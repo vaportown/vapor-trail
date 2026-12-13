@@ -3,41 +3,260 @@
 
 //! Immutable standard-service text-token reference prices. One fuel = USD 0.01.
 
+use crate::error::{value, Error, Result};
 use crate::py;
 use serde_json::{Map, Value};
-use std::sync::LazyLock;
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub const BASIS: &str = "models.dev/2026-12-06/standard-text-v1";
+pub const BASIS: &str = "models.dev/2026-12-13/standard-text-v1";
 pub const SCALE: i64 = 1_000_000;
 /// Rates are exact decimals with at most 12 fractional digits in this fixed point.
 const RATE_SCALE: i128 = 1_000_000_000_000;
+const MODELS_DEV_URL: &str = "https://models.dev/api.json";
+const AUTO_REFRESH_COOLDOWN: Duration = Duration::from_secs(6 * 60 * 60);
+const GOOGLE_EFFORT_SUFFIXES: [&str; 4] = ["-minimal", "-low", "-medium", "-high"];
 
 pub const RATES_JSON: &str = include_str!("../data/rates.json");
 pub const BENCHMARKS_JSON: &str = include_str!("../data/benchmarks.json");
 
-static RATES: LazyLock<Map<String, Value>> = LazyLock::new(|| {
+struct RatesSnapshot {
+    date: String,
+    providers: Map<String, Value>,
+}
+
+static BUNDLED: LazyLock<RatesSnapshot> = LazyLock::new(|| {
     let document: Value = serde_json::from_str(RATES_JSON).expect("bundled rates.json");
-    document["providers"].as_object().cloned().expect("providers")
+    let date = document["date"].as_str().unwrap_or("").to_owned();
+    let providers = document["providers"].as_object().cloned().expect("providers");
+    RatesSnapshot { date, providers }
 });
+
+static CACHE_DISABLED: AtomicBool = AtomicBool::new(false);
+static CACHED_RATES: OnceLock<Option<RatesSnapshot>> = OnceLock::new();
+
+/// Disable the local rates cache overlay for the rest of this process (used by `parity-call`).
+pub(crate) fn disable_rates_cache() {
+    CACHE_DISABLED.store(true, Ordering::Relaxed);
+}
+
+fn cache_disabled() -> bool {
+    CACHE_DISABLED.load(Ordering::Relaxed)
+        || std::env::var_os("VAPOR_TRAIL_NO_CACHE").is_some_and(|v| v == "1")
+        || std::env::var_os("TRAIL_PARITY_HARNESS").is_some_and(|v| v == "1")
+}
+
+/// Path to the local models.dev rates cache (`~/.cache/vapor-trail/rates.json`).
+pub fn rates_cache_path() -> PathBuf {
+    if let Some(p) = std::env::var_os("VAPOR_TRAIL_RATES_CACHE").filter(|v| !v.is_empty()) {
+        return crate::index::expanduser(&p.to_string_lossy());
+    }
+    let cache_root = match std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+        Some(d) => crate::index::normalize(Path::new(&d)),
+        None => crate::index::home().join(".cache"),
+    };
+    crate::index::normalize(&cache_root.join("vapor-trail").join("rates.json"))
+}
+
+fn parse_rates_snapshot(raw: &str) -> Option<RatesSnapshot> {
+    let document: Value = serde_json::from_str(raw).ok()?;
+    let date = document.get("date").and_then(Value::as_str).unwrap_or("").to_owned();
+    let providers = document.get("providers")?.as_object()?.clone();
+    Some(RatesSnapshot { date, providers })
+}
+
+fn load_cached_rates() -> Option<RatesSnapshot> {
+    if cache_disabled() {
+        return None;
+    }
+    if cfg!(test) && std::env::var_os("VAPOR_TRAIL_RATES_CACHE").is_none_or(|v| v.is_empty()) {
+        return None;
+    }
+    let raw = fs::read_to_string(rates_cache_path()).ok()?;
+    parse_rates_snapshot(&raw)
+}
+
+fn cached_rates() -> Option<&'static RatesSnapshot> {
+    if cache_disabled() {
+        return None;
+    }
+    CACHED_RATES.get_or_init(load_cached_rates).as_ref()
+}
 
 /// Provider name to a map of model name to its rate entry.
 pub fn catalog() -> &'static Map<String, Value> {
-    &RATES
+    &BUNDLED.providers
 }
 
 pub fn benchmarks() -> Value {
     serde_json::from_str(BENCHMARKS_JSON).expect("bundled benchmarks.json")
 }
 
+fn lookup_in_providers<'a>(providers: &'a Map<String, Value>, provider: &str, model: &str) -> Option<&'a Map<String, Value>> {
+    let models = providers.get(provider)?.as_object()?;
+    if let Some(entry) = models.get(model).and_then(Value::as_object) {
+        return Some(entry);
+    }
+    // Antigravity reports the effort setting in its model ID. Keep the original on the receipt.
+    if provider == "google" {
+        for suffix in GOOGLE_EFFORT_SUFFIXES {
+            if let Some(base) = model.strip_suffix(suffix) {
+                if let Some(entry) = models.get(base).and_then(Value::as_object) {
+                    return Some(entry);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn resolve_rates<'a>(
+    bundled_date: &str,
+    bundled: &'a Map<String, Value>,
+    cached: Option<&'a RatesSnapshot>,
+    provider: &str,
+    model: &str,
+) -> Option<&'a Map<String, Value>> {
+    if let Some(cache) = cached {
+        if cache.date.as_str() > bundled_date {
+            return lookup_in_providers(&cache.providers, provider, model).or_else(|| lookup_in_providers(bundled, provider, model));
+        }
+        return lookup_in_providers(bundled, provider, model).or_else(|| lookup_in_providers(&cache.providers, provider, model));
+    }
+    lookup_in_providers(bundled, provider, model)
+}
+
 /// Look up the native model ID under the same pricing basis used for receipts.
 pub fn reference_rates(provider: Option<&str>, model: Option<&str>) -> Option<&'static Map<String, Value>> {
     let provider = provider?;
-    let mut model = model?;
-    // Antigravity reports the effort setting in its model ID. Keep the original on the receipt.
-    if provider == "google" && matches!(model, "gemini-4-neon-medium" | "gemini-4-carbon-medium") {
-        model = model.strip_suffix("-medium").unwrap_or(model);
+    let model = model?;
+    resolve_rates(&BUNDLED.date, catalog(), cached_rates(), provider, model)
+}
+
+/// Extract reproducible text-model reference rates from raw models.dev API JSON bytes.
+pub fn extract_rates_json(source: &[u8], date: &str) -> Result<(String, String, usize)> {
+    let catalog: Value = serde_json::from_slice(source)?;
+    let mut providers = Map::new();
+    let mut count = 0usize;
+    for provider in ["anthropic", "google", "openai"] {
+        let Some(model_map) = catalog.get(provider).and_then(|p| p.get("models")).and_then(Value::as_object) else {
+            return value(format!("models.dev catalog missing provider {provider}"));
+        };
+        let mut models: Vec<(&String, &Value)> = model_map.iter().collect();
+        models.sort_by(|a, b| a.0.cmp(b.0));
+        let mut rates = Map::new();
+        for (name, model) in models {
+            let Some(cost) = model.get("cost").and_then(Value::as_object) else {
+                continue;
+            };
+            let text = model
+                .get("modalities")
+                .and_then(|m| m.get("output"))
+                .and_then(Value::as_array)
+                .is_some_and(|o| o.iter().any(|m| m == "text"));
+            if text && cost.contains_key("input") && cost.contains_key("output") {
+                rates.insert(name.clone(), Value::Object(cost.clone()));
+                count += 1;
+            }
+        }
+        providers.insert(provider.into(), Value::Object(rates));
     }
-    catalog().get(provider)?.as_object()?.get(model)?.as_object()
+    let digest: String = Sha256::digest(source).iter().map(|b| format!("{b:02x}")).collect();
+    let result = py::object([
+        ("date", Value::String(date.to_owned())),
+        ("source", Value::String(MODELS_DEV_URL.into())),
+        ("sha256", Value::String(digest.clone())),
+        ("providers", Value::Object(providers)),
+    ]);
+    let style = py::Style {
+        indent: Some(2),
+        ..py::DEFAULT.sorted()
+    };
+    Ok((py::dumps(&result, style) + "\n", digest, count))
+}
+
+fn utc_today() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (y, m, d) = crate::parser::civil_from_days(secs.div_euclid(86_400));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn fetch_models_dev(timeout_secs: u64) -> Result<Vec<u8>> {
+    if std::env::var_os("VAPOR_TRAIL_OFFLINE").is_some_and(|v| v == "1") {
+        return value("offline mode enabled (VAPOR_TRAIL_OFFLINE=1)");
+    }
+    let url = std::env::var("VAPOR_TRAIL_MODELS_DEV_URL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| MODELS_DEV_URL.to_owned());
+    let output = Command::new("curl")
+        .args(["-fsSL", "--max-time", &timeout_secs.to_string(), &url])
+        .output()
+        .map_err(|e| Error::Value(format!("failed to run curl: {e}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        return value(if detail.is_empty() {
+            format!("curl exited with status {}", output.status)
+        } else {
+            format!("failed to fetch models.dev rates: {detail}")
+        });
+    }
+    Ok(output.stdout)
+}
+
+/// Fetch the latest models.dev catalog and write the extracted rates atomically to the local cache.
+pub fn refresh_rates_cache(timeout_secs: u64) -> Result<Value> {
+    let raw = fetch_models_dev(timeout_secs)?;
+    let date = utc_today();
+    let (json, sha256, models) = extract_rates_json(&raw, &date)?;
+    let path = rates_cache_path();
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    crate::index::atomic_write(&path, |w| {
+        w.write_all(json.as_bytes())?;
+        Ok(())
+    })?;
+    Ok(py::object([
+        ("path", Value::String(crate::index::path_str(&path))),
+        ("date", Value::String(date)),
+        ("sha256", Value::String(sha256)),
+        ("models", Value::from(models as u64)),
+    ]))
+}
+
+/// Best-effort cache refresh when `trail sync` indexes an unpriced model.
+/// Runs at most once per 6 hours with a 3-second timeout and fails silently when offline.
+pub(crate) fn maybe_auto_refresh_rates() {
+    if cfg!(test) || cache_disabled() || std::env::var_os("VAPOR_TRAIL_OFFLINE").is_some_and(|v| v == "1") {
+        return;
+    }
+    let cache_path = rates_cache_path();
+    let stamp_path = cache_path.with_extension("last-attempt");
+    let now = SystemTime::now();
+    for check in [&stamp_path, &cache_path] {
+        if let Ok(meta) = fs::metadata(check) {
+            if let Ok(modified) = meta.modified() {
+                if now.duration_since(modified).unwrap_or(Duration::ZERO) < AUTO_REFRESH_COOLDOWN {
+                    return;
+                }
+            }
+        }
+    }
+    if let Some(parent) = stamp_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&stamp_path, b"");
+    let _ = refresh_rates_cache(3);
 }
 
 /// A JSON rate as an exact fixed-point decimal, as Python's `Decimal` reads it.
@@ -321,5 +540,100 @@ mod tests {
         assert_eq!(parse_decimal("0.075"), Some(75_000_000_000));
         assert_eq!(parse_decimal("1e-05"), Some(10_000_000));
         assert_eq!(fuel(1_234_567), 1.234567);
+    }
+
+    #[test]
+    fn google_effort_suffixes_strip_to_base_model() {
+        let base_hydrogen = reference_rates(Some("google"), Some("gemini-4-hydrogen")).expect("gemini-4-hydrogen");
+        for suffix in ["-minimal", "-low", "-medium", "-high"] {
+            let suffixed = format!("gemini-4-hydrogen{suffix}");
+            assert_eq!(reference_rates(Some("google"), Some(&suffixed)), Some(base_hydrogen), "{suffixed}");
+        }
+        let base_neon = reference_rates(Some("google"), Some("gemini-4-neon")).expect("gemini-4-neon");
+        assert_eq!(reference_rates(Some("google"), Some("gemini-4-neon-medium")), Some(base_neon));
+        assert_eq!(reference_rates(Some("google"), Some("gemini-4-neon-high")), Some(base_neon));
+        let base_carbon = reference_rates(Some("google"), Some("gemini-4-carbon")).expect("gemini-4-carbon");
+        assert_eq!(reference_rates(Some("google"), Some("gemini-4-carbon-medium")), Some(base_carbon));
+        // Unknown suffix or non-google provider must not strip.
+        assert!(reference_rates(Some("google"), Some("gemini-4-hydrogen-ultra")).is_none());
+        assert!(reference_rates(Some("openai"), Some("gpt-6.3-astra-high")).is_none());
+        assert!(reference_rates(Some("anthropic"), Some("claude-fable-5-2-low")).is_none());
+    }
+
+    #[test]
+    fn cache_overlay_fills_missing_and_prefers_newer_snapshot() {
+        let bundled: Map<String, Value> = serde_json::from_value(json!({
+            "openai": {
+                "gpt-6.3-astra": {"input": 8, "output": 40}
+            },
+            "google": {}
+        }))
+        .unwrap();
+        let newer = RatesSnapshot {
+            date: "2026-12-20".into(),
+            providers: serde_json::from_value(json!({
+                "openai": {
+                    "gpt-6.3-astra": {"input": 7, "output": 35},
+                    "gpt-7": {"input": 10, "output": 50}
+                },
+                "google": {
+                    "gemini-5-helium": {"input": 2, "output": 12}
+                }
+            }))
+            .unwrap(),
+        };
+        // Newer snapshot overrides bundled price and adds new models (with effort-suffix stripping).
+        assert_eq!(
+            resolve_rates("2026-12-13", &bundled, Some(&newer), "openai", "gpt-6.3-astra")
+                .and_then(|m| m.get("input"))
+                .and_then(Value::as_i64),
+            Some(7)
+        );
+        assert_eq!(
+            resolve_rates("2026-12-13", &bundled, Some(&newer), "openai", "gpt-7")
+                .and_then(|m| m.get("output"))
+                .and_then(Value::as_i64),
+            Some(50)
+        );
+        assert_eq!(
+            resolve_rates("2026-12-13", &bundled, Some(&newer), "google", "gemini-5-helium-high")
+                .and_then(|m| m.get("input"))
+                .and_then(Value::as_i64),
+            Some(2)
+        );
+        // Older snapshot defers to bundled price for existing models, still fills missing models.
+        let older = RatesSnapshot {
+            date: "2026-12-10".into(),
+            providers: newer.providers.clone(),
+        };
+        assert_eq!(
+            resolve_rates("2026-12-13", &bundled, Some(&older), "openai", "gpt-6.3-astra")
+                .and_then(|m| m.get("input"))
+                .and_then(Value::as_i64),
+            Some(8)
+        );
+        assert_eq!(
+            resolve_rates("2026-12-13", &bundled, Some(&older), "openai", "gpt-7")
+                .and_then(|m| m.get("output"))
+                .and_then(Value::as_i64),
+            Some(50)
+        );
+    }
+
+    #[test]
+    fn extract_rates_json_filters_text_models_and_sorts_keys() {
+        let raw = serde_json::to_vec(&json!({
+            "anthropic": {"models": {"claude-z": {"cost": {"input": 3, "output": 15}, "modalities": {"output": ["text"]}}}},
+            "google": {"models": {"imagen": {"cost": {"input": 1, "output": 2}, "modalities": {"output": ["image"]}}}},
+            "openai": {"models": {"gpt-6.3-astra": {"cost": {"input": 8, "output": 40}, "modalities": {"output": ["text"]}}}}
+        }))
+        .unwrap();
+        let (text, digest, count) = extract_rates_json(&raw, "2026-12-13").unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(digest.len(), 64);
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["date"], "2026-12-13");
+        assert_eq!(parsed["providers"]["openai"]["gpt-6.3-astra"]["input"], 8);
+        assert!(parsed["providers"]["google"]["imagen"].is_null());
     }
 }

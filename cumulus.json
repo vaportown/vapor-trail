@@ -249,11 +249,11 @@
     },
     "fuel.basis": {
       "maxAgeDays": 365,
-      "statement": "The bundled text price basis uses the December 6, 2026 rates snapshot.",
+      "statement": "The bundled text price basis uses the December 13, 2026 rates snapshot.",
       "sources": [
-        {"path": "data/rates.json", "pointer": "/date", "equals": "2026-12-06"},
+        {"path": "data/rates.json", "pointer": "/date", "equals": "2026-12-13"},
         {"path": "src/pricing.rs", "line": "Some(microfuel) => serde_json::json!({\"microfuel\":microfuel,\"basis\":BASIS}),"},
-        {"path": "src/pricing.rs", "line": "pub const BASIS: &str = \"models.dev/2026-12-06/standard-text-v1\";"},
+        {"path": "src/pricing.rs", "line": "pub const BASIS: &str = \"models.dev/2026-12-13/standard-text-v1\";"},
         {"path": "data/rates.json", "pointer": "/providers/anthropic/claude-sonnet-4-6"},
         {"path": "src/pricing.rs", "line": "pub const RATES_JSON: &str = include_str!(\"../data/rates.json\");"},
         {"path": "src/pricing.rs", "line": "let document: Value = serde_json::from_str(RATES_JSON).expect(\"bundled rates.json\");"},
@@ -269,7 +269,7 @@
         {"path": "README.md", "quote": "Price basis for settled Mission work", "context": "line"},
         {"path": "README.md", "quote": "The JSON includes the price basis"}
       ],
-      "mentions": ["models.dev-2026-12-06.json.gz"],
+      "mentions": ["models.dev-2026-12-13.json.gz"],
       "terms": ["standard-text-v1"],
       "review": "Reproduce the December table and compare the example’s fresh and cached input prices. Check the basis in priced helper, turn, and Mission results."
     },

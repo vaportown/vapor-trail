@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-06",
+  "date": "2026-12-13",
   "providers": {
     "anthropic": {
       "claude-fable-5": {
@@ -389,25 +389,6 @@
         "input": 0.15,
         "output": 0.6
       },
-      "gpt-5": {
-        "cache_read": 0.125,
-        "input": 1.25,
-        "output": 10
-      },
-      "gpt-5-mini": {
-        "cache_read": 0.025,
-        "input": 0.25,
-        "output": 2
-      },
-      "gpt-5-nano": {
-        "cache_read": 0.005,
-        "input": 0.05,
-        "output": 0.4
-      },
-      "gpt-5-pro": {
-        "input": 15,
-        "output": 120
-      },
       "gpt-5.1": {
         "cache_read": 0.125,
         "input": 1.25,
@@ -680,6 +661,30 @@
           }
         ]
       },
+      "gpt-6-luna-healthcare": {
+        "cache_read": 0.01,
+        "cache_write": 0.125,
+        "context_over_200k": {
+          "cache_read": 0.02,
+          "cache_write": 0.25,
+          "input": 0.2,
+          "output": 0.75
+        },
+        "input": 0.1,
+        "output": 0.5,
+        "tiers": [
+          {
+            "cache_read": 0.02,
+            "cache_write": 0.25,
+            "input": 0.2,
+            "output": 0.75,
+            "tier": {
+              "size": 272000,
+              "type": "context"
+            }
+          }
+        ]
+      },
       "gpt-6-sol": {
         "cache_read": 0.2,
         "cache_write": 2.5,
@@ -750,6 +755,30 @@
         ]
       },
       "gpt-6.1-terra": {
+        "cache_read": 0.05,
+        "cache_write": 1.25,
+        "context_over_200k": {
+          "cache_read": 0.1,
+          "cache_write": 2.5,
+          "input": 2,
+          "output": 7.5
+        },
+        "input": 1,
+        "output": 5,
+        "tiers": [
+          {
+            "cache_read": 0.1,
+            "cache_write": 2.5,
+            "input": 2,
+            "output": 7.5,
+            "tier": {
+              "size": 272000,
+              "type": "context"
+            }
+          }
+        ]
+      },
+      "gpt-6.1-terra-healthcare": {
         "cache_read": 0.05,
         "cache_write": 1.25,
         "context_over_200k": {
@@ -869,6 +898,55 @@
           }
         ]
       },
+      "gpt-6.3-astra": {
+        "cache_read": 0.4,
+        "cache_write": 10,
+        "context_over_200k": {
+          "cache_read": 0.8,
+          "cache_write": 20,
+          "input": 16,
+          "output": 60
+        },
+        "input": 8,
+        "input_audio": 8,
+        "output": 40,
+        "tiers": [
+          {
+            "cache_read": 0.8,
+            "cache_write": 20,
+            "input": 16,
+            "output": 60,
+            "tier": {
+              "size": 272000,
+              "type": "context"
+            }
+          }
+        ]
+      },
+      "gpt-6.3-astra-healthcare": {
+        "cache_read": 0.4,
+        "cache_write": 10,
+        "context_over_200k": {
+          "cache_read": 0.8,
+          "cache_write": 20,
+          "input": 16,
+          "output": 60
+        },
+        "input": 8,
+        "output": 40,
+        "tiers": [
+          {
+            "cache_read": 0.8,
+            "cache_write": 20,
+            "input": 16,
+            "output": 60,
+            "tier": {
+              "size": 272000,
+              "type": "context"
+            }
+          }
+        ]
+      },
       "gpt-daybreak-blue-latest": {
         "cache_read": 0.5,
         "cache_write": 6.25,
@@ -899,15 +977,6 @@
         "input": 12.5,
         "output": 75
       },
-      "o3": {
-        "cache_read": 0.5,
-        "input": 2,
-        "output": 8
-      },
-      "o3-pro": {
-        "input": 20,
-        "output": 80
-      },
       "text-embedding-3-large": {
         "input": 0.13,
         "output": 0
@@ -922,6 +991,6 @@
       }
     }
   },
-  "sha256": "0b41ca664ee6410b45e1bb47706c0d4e0c7144d502ed0367e93fd5c890876e3e",
+  "sha256": "288fd220416e907cf0a70d70bd7c819838c121db269fd690aaceaca11dd752b6",
   "source": "https://models.dev/api.json"
 }

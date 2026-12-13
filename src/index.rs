@@ -1117,8 +1117,34 @@ pub fn cmd_sync(db: &Connection, args: &SyncArgs, out: &mut dyn Write) -> Result
     }
     let skipped: i64 = db.query_row("SELECT coalesce(sum(skipped),0) FROM sources", [], |r| r.get(0))?;
     counts.insert("skipped_records".into(), Value::from(skipped));
+    let indexed_any =
+        counts.get("indexed").and_then(Value::as_u64).unwrap_or(0) > 0 || counts.get("appended").and_then(Value::as_u64).unwrap_or(0) > 0;
+    if indexed_any && has_unpriced_model(db).unwrap_or(false) {
+        crate::pricing::maybe_auto_refresh_rates();
+    }
     writeln!(out, "{}", py::dumps(&Value::Object(counts), py::DEFAULT.sorted()))?;
     Ok(())
+}
+
+fn has_unpriced_model(db: &Connection) -> Result<bool> {
+    let mut stmt = db.prepare_cached(
+        "SELECT DISTINCT \
+         CASE s.harness WHEN 'codex' THEN 'openai' WHEN 'claude' THEN 'anthropic' WHEN 'antigravity' THEN 'google' END, \
+         c.model \
+         FROM calls c JOIN sources s ON s.src=c.src \
+         WHERE s.active=1 AND c.model!='' AND c.model!='unknown'",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let provider: Option<String> = row.get(0)?;
+        let model: String = row.get(1)?;
+        if let Some(provider) = provider.as_deref() {
+            if crate::pricing::reference_rates(Some(provider), Some(&model)).is_none() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// `datetime.combine(date.fromisoformat(value), midnight, utc).timestamp()`.

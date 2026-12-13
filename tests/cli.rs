@@ -896,3 +896,88 @@ fn helper_usage_uses_the_same_price_basis_without_opening_an_index() {
     counts["input"] = json!(true);
     assert!(!price(&counts).status.success());
 }
+
+#[test]
+fn rates_cache_overlay_and_refresh_prices_command() {
+    use serde_json::{json, Value};
+    let home = Scratch::new();
+    let cache = home.0.join("cache/rates.json");
+    let catalog = home.0.join("models-dev.json");
+    fs::write(
+        &catalog,
+        serde_json::to_vec(&json!({
+            "anthropic": {"models": {}},
+            "google": {"models": {
+                "gemini-5-krypton": {"cost": {"input": 4, "output": 20}, "modalities": {"output": ["text"]}}
+            }},
+            "openai": {"models": {
+                "gpt-7-nova": {"cost": {"input": 10, "output": 50}, "modalities": {"output": ["text"]}}
+            }}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let url = format!("file://{}", catalog.display());
+
+    let bin = env!("CARGO_BIN_EXE_trail");
+
+    // Offline mode refuses refresh-prices cleanly.
+    let offline = Command::new(bin)
+        .env("HOME", &home.0)
+        .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+        .env("VAPOR_TRAIL_MODELS_DEV_URL", &url)
+        .env("VAPOR_TRAIL_OFFLINE", "1")
+        .arg("refresh-prices")
+        .output()
+        .unwrap();
+    assert_eq!(offline.status.code(), Some(1));
+    assert!(!cache.exists());
+
+    // refresh-prices fetches and writes the local rates cache atomically.
+    let refreshed = Command::new(bin)
+        .env("HOME", &home.0)
+        .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+        .env("VAPOR_TRAIL_MODELS_DEV_URL", &url)
+        .arg("refresh-prices")
+        .output()
+        .unwrap();
+    assert!(refreshed.status.success(), "{}", text(&refreshed.stderr));
+    let summary: Value = serde_json::from_slice(&refreshed.stdout).unwrap();
+    assert_eq!(summary["models"], 2);
+    assert!(cache.exists());
+
+    // helper-receipt prices a model from the cache overlay (including Google effort-suffix stripping).
+    let report = json!({"provider":"google","model":"gemini-5-krypton-high","input":1000,"cache_read":0,"cache_write":0,"output":100});
+    let mut child = Command::new(bin)
+        .env("HOME", &home.0)
+        .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+        .arg("helper-receipt")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(report.to_string().as_bytes()).unwrap();
+    let priced = child.wait_with_output().unwrap();
+    assert!(priced.status.success(), "{}", text(&priced.stderr));
+    let body: Value = serde_json::from_slice(&priced.stdout).unwrap();
+    // 1000*4 + 100*20 = 6000 -> 600000 microfuel
+    assert_eq!(body, json!({"microfuel": 600000, "basis": vapor_trail::pricing::BASIS}));
+
+    // VAPOR_TRAIL_NO_CACHE=1 disables the cache overlay.
+    let mut child = Command::new(bin)
+        .env("HOME", &home.0)
+        .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+        .env("VAPOR_TRAIL_NO_CACHE", "1")
+        .arg("helper-receipt")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(report.to_string().as_bytes()).unwrap();
+    let unpriced = child.wait_with_output().unwrap();
+    assert!(unpriced.status.success(), "{}", text(&unpriced.stderr));
+    let body: Value = serde_json::from_slice(&unpriced.stdout).unwrap();
+    assert_eq!(body, json!({"microfuel": null, "reason": "unpriced_call"}));
+}
