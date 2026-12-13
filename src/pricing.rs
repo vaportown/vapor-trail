@@ -20,7 +20,7 @@ pub const SCALE: i64 = 1_000_000;
 const RATE_SCALE: i128 = 1_000_000_000_000;
 const MODELS_DEV_URL: &str = "https://models.dev/api.json";
 const AUTO_REFRESH_COOLDOWN: Duration = Duration::from_secs(6 * 60 * 60);
-const GOOGLE_EFFORT_SUFFIXES: [&str; 4] = ["-minimal", "-low", "-medium", "-high"];
+const GOOGLE_EFFORT_SUFFIXES: [&str; 6] = ["-tiered-high", "-minimal", "-low", "-medium", "-high", "-xhigh"];
 
 pub const RATES_JSON: &str = include_str!("../data/rates.json");
 pub const BENCHMARKS_JSON: &str = include_str!("../data/benchmarks.json");
@@ -545,13 +545,14 @@ mod tests {
     #[test]
     fn google_effort_suffixes_strip_to_base_model() {
         let base_hydrogen = reference_rates(Some("google"), Some("gemini-4-hydrogen")).expect("gemini-4-hydrogen");
-        for suffix in ["-minimal", "-low", "-medium", "-high"] {
+        for suffix in ["-minimal", "-low", "-medium", "-high", "-xhigh", "-tiered-high"] {
             let suffixed = format!("gemini-4-hydrogen{suffix}");
             assert_eq!(reference_rates(Some("google"), Some(&suffixed)), Some(base_hydrogen), "{suffixed}");
         }
         let base_neon = reference_rates(Some("google"), Some("gemini-4-neon")).expect("gemini-4-neon");
         assert_eq!(reference_rates(Some("google"), Some("gemini-4-neon-medium")), Some(base_neon));
         assert_eq!(reference_rates(Some("google"), Some("gemini-4-neon-high")), Some(base_neon));
+        assert_eq!(reference_rates(Some("google"), Some("gemini-4-neon-xhigh")), Some(base_neon));
         let base_carbon = reference_rates(Some("google"), Some("gemini-4-carbon")).expect("gemini-4-carbon");
         assert_eq!(reference_rates(Some("google"), Some("gemini-4-carbon-medium")), Some(base_carbon));
         // Unknown suffix or non-google provider must not strip.
