@@ -1,6 +1,69 @@
 {
   "version": 1,
   "cases": {
+    "review.minimum": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "0.7 or later",
+      "after": "0.6 or later",
+      "expect": ["review.passages"]
+    },
+    "review.record-flag": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "cumulus record ID supported --evidence",
+      "after": "cumulus record ID supported --reason",
+      "expect": ["review.passages"]
+    },
+    "review.record-path": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "> review.next.json",
+      "after": "> cumulus.reviews.json",
+      "expect": ["review.passages"]
+    },
+    "review.replace-path": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "before replacing `cumulus.reviews.json`",
+      "after": "before replacing `cumulus.json`",
+      "expect": ["review.passages"]
+    },
+    "review.chunks": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "cumulus chunks ID --jsonl",
+      "after": "cumulus chunks ID --json",
+      "expect": ["review.passages"]
+    },
+    "review.inline-test": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "`cumulus test` simulates",
+      "after": "`cumulus check` simulates",
+      "expect": ["review.passages"]
+    },
+    "review.age": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "at least every 365 days",
+      "after": "at least every 730 days",
+      "expect": ["review.passages"]
+    },
+    "review.heading": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "## Check the README and agent instructions",
+      "after": "## Check the guide and agent instructions",
+      "expect": []
+    },
+    "review.case-control": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "For a source selector, change the implementation",
+      "after": "For a source selector, edit the implementation",
+      "expect": []
+    },
     "review.first": {
       "kind": "document",
       "path": "AGENTS.md",
