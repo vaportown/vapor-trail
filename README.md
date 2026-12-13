@@ -16,29 +16,52 @@ Vapor Trail normalizes every metered call into four disjoint token classes: fres
 
 ## Install
 
-Trail ships as one self-contained `trail` binary for macOS on Apple silicon (`aarch64-apple-darwin`) and Linux (`x86_64-unknown-linux-gnu`, the static `x86_64-unknown-linux-musl`, and the static `aarch64-unknown-linux-musl`). The `x86_64-unknown-linux-gnu` binary needs glibc 2.39 or later (Ubuntu 24.04 and later). On Debian 12, Ubuntu 22.04, RHEL 9, Alpine, or any other x86-64 Linux, use `x86_64-unknown-linux-musl`, which needs no system C library. Releases from 0.3.1 include it; 0.3.0 and earlier ship only the glibc build for x86-64 Linux. In x86-64 CI runs, it is about 270 KB larger than the glibc binary, indexes transcripts 4% to 16% slower, and peaks about 12% higher in memory on the same runner. Download the immutable GitHub release binary for your platform and verify its attestation:
+<!-- claim[install.targets] -->
+Download one `trail` binary for your system. Pick the target below and run the commands in an empty directory.
+
+| System | Target |
+| --- | --- |
+| Apple silicon Mac | `aarch64-apple-darwin` |
+| Linux on ARM64 | `aarch64-unknown-linux-musl` |
+| Linux on x86-64, including Alpine, Debian 12, and Ubuntu 22.04 | `x86_64-unknown-linux-musl` |
+| Linux on x86-64 with glibc 2.39 or later | `x86_64-unknown-linux-gnu` |
+
+The two musl builds are static. Trail 0.3.1 introduced the x86-64 musl release. The [GitHub CLI](https://cli.github.com/) can verify the release binary and its checksum list. The example selects Apple silicon.
 
 ```sh
 target=aarch64-apple-darwin
-gh release download v0.3.1 --repo vaportown/vapor-trail --pattern "trail-$target" --pattern SHA256SUMS
-gh release verify-asset v0.3.1 "trail-$target" --repo vaportown/vapor-trail
-chmod 755 "trail-$target"
-"./trail-$target" --version
+tag=$(gh release view --repo vaportown/vapor-trail --json tagName --jq .tagName) &&
+  gh release download "$tag" --repo vaportown/vapor-trail --pattern "trail-$target" --pattern SHA256SUMS &&
+  gh release verify-asset "$tag" "trail-$target" --repo vaportown/vapor-trail &&
+  gh release verify-asset "$tag" SHA256SUMS --repo vaportown/vapor-trail &&
+  chmod 755 "trail-$target" &&
+  "./trail-$target" --version
 ```
 
-On macOS or Linux with Homebrew, you can also install `trail` directly from the official tap:
+<!-- claim[index.revision] -->
+**Before sharing an index with Vapor**, use the Trail binary bundled with your host. Run `vapor trail --version` to identify it. Test a standalone release against a separate database with `trail --db PATH`.
+
+Vapor 0.7.8 bundled Trail 0.3.0, which reads parser revision 5. Vapor 0.7.7 and earlier stop syncing sources indexed at revision 5. A later cursor format can also require a newer reader.
+
+The [Homebrew formula](https://github.com/vaportown/homebrew-tap/blob/main/Formula/vapor-trail.rb) can lag behind the GitHub release. Check the version before choosing this installation path.
 
 ```sh
+brew info vaportown/tap/vapor-trail
 brew install vaportown/tap/vapor-trail
 ```
 
-Install `~/.local/bin/trail` and schedule metadata-only indexing every 15 minutes via a macOS `LaunchAgent` or Linux `systemd` user timer:
+<!-- claim[install.schedule] -->
+For the GitHub download, install to `~/.local/bin/trail` after both verification commands succeed. The installer checks the executable against the supplied digest. Pass `--prefix DIR` to choose another directory.
 
 ```sh
-"./trail-$target" install --sha256 "$(awk -v f="trail-$target" '$2 == f {print $1}' SHA256SUMS)" --background
+"./trail-$target" install --sha256 "$(awk -v f="trail-$target" '$2 == f {print $1}' SHA256SUMS)"
 ```
 
-`trail install` refuses to run unless the executable matches the digest from the verified `SHA256SUMS`. Omit `--background` if you prefer manual indexing, and pass `--prefix DIR` to install somewhere other than `~/.local`. Installing over Trail 0.1 replaces its `vapor-trail.pyz` zipapp and keeps your database, which every version reads and writes in the same format. When Trail's decoder changes, the next `sync` re-reads each indexed session. An older Trail, including the one bundled with Vapor 0.7.7 and earlier, stops syncing a source that this version has indexed and reports that a newer parser created its cursor. On macOS, a 0.1 indexing schedule must be unloaded first: run `launchctl bootout gui/$(id -u)/town.vapor.trail.index` once the current run finishes, then install with `--background` again. To teach Claude Code, Codex, or Antigravity the `trail` workflow directly, install the bundled skill (`skills/vapor-trail/SKILL.md`) via `npx skills add vaportown/vapor-trail`.
+Add `--background` to request metadata indexing every 15 minutes through a macOS LaunchAgent or a Linux systemd user timer. Leave it out for manual indexing.
+
+Upgrading from Trail 0.1 replaces the `vapor-trail.pyz` launcher and keeps the database. A parser revision change can make `sync` read a source again. On macOS, let the 0.1 indexing job finish, then run `launchctl bootout gui/$(id -u)/town.vapor.trail.index` before installing with `--background`.
+
+To give Claude Code, Codex, or Antigravity the [Trail skill](skills/vapor-trail/SKILL.md), run `npx skills add vaportown/vapor-trail`.
 
 ## Quickstart
 
@@ -327,7 +350,7 @@ Trail 0.2.1 and earlier have none of these departures. Trail 0.3.0 raised the pa
 
 Inputs that Python's JSON module accepts but Rust rejects stay errors: `NaN` and `Infinity` literals, lone UTF-16 surrogates, and nesting deeper than 128 levels. Integers beyond 64 bits are read as floating-point numbers. The argument parser also differs at the edges: option values that begin with `-` and contain a space, and numbers written with non-ASCII digits, are usage errors (exit status 2).
 
-The bundled price snapshot is `models.dev/2026-12-06/standard-text-v1` (archived with its MIT notice under `reference/`, and printed by `trail licenses`). Antigravity model and effort identifiers follow [Google's model guide](https://antigravity.google/docs/models/), and the bundled December 3, 2026 subscription ceiling baselines (`trail baseline`) cite [SemiAnalysis](https://x.com/SemiAnalysis_/status/2128294227326926985) and its [published measurement method](https://newsletter.semianalysis.com/p/anthropic-subscriptions-offer-5x). Retaining raw per-call token counters alongside the dated snapshot keeps historical comparisons reproducible across future vendor price changes.
+The bundled price snapshot is `models.dev/2026-12-06/standard-text-v1`. The archive and its MIT notice live under `reference/`. A priced `trail helper-receipt` result includes the snapshot ID in `basis`. Antigravity model and effort identifiers follow [Google's model guide](https://antigravity.google/docs/models/), and the bundled December 3, 2026 subscription ceiling baselines (`trail baseline`) cite [SemiAnalysis](https://x.com/SemiAnalysis_/status/2128294227326926985) and its [published measurement method](https://newsletter.semianalysis.com/p/anthropic-subscriptions-offer-5x). Retaining raw per-call token counters alongside the dated snapshot keeps historical comparisons reproducible across future vendor price changes.
 
 Run the tests, rebuild the rate table, and replay the Python suite locally:
 

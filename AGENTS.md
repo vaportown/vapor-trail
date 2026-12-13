@@ -42,6 +42,19 @@ When updating `reference/models.dev-*.json.gz`, regenerate the rate table with:
 cargo run --example refresh_prices -- reference/models.dev-2026-12-06.json.gz --date 2026-12-06 --out data/rates.json
 ```
 
+## Check the README and agent instructions
+
+Use [Cumulus](https://github.com/vaportown/cumulus) to find instructions that depend on a changed command, decoder, or rate table.
+
+```sh
+cumulus affected --since origin/main --summary
+cumulus explain index.revision
+cumulus candidates
+cumulus check --require-reviews --since origin/main --summary
+```
+
+Inspect the [source selectors](cumulus.json) and compare every affected passage with the command or test it cites. Keep dated migration history distinct from installation advice. Test a changed limit and an unrelated edit in a disposable copy. CI requires support for every claim, with review at least every 365 days. After checking the sources and passages, write `cumulus record ID supported --evidence 'Source, revision, and observed result' > review.next.json`. Inspect the result before replacing `cumulus.reviews.json`. Use synthetic transcripts and a temporary database. Never run a sync or background installer against a person's home directory for these checks.
+
 ## Releases
 
 Bump `version` in `Cargo.toml` and `CITATION.cff`, merge to `main`, then push a `vX.Y.Z` tag on that commit. `release.yml` tests and builds `trail-x86_64-unknown-linux-gnu`, `trail-x86_64-unknown-linux-musl`, `trail-aarch64-unknown-linux-musl`, and `trail-aarch64-apple-darwin`, then publishes them with `SHA256SUMS` as an immutable GitHub release. Vapor pins the per-target digests in `scripts/trail-release.sha256`. Both musl binaries must stay static: `tools/check-static-binary.sh` fails the build when one needs a program interpreter or a shared library, and `tools/smoke-linux-containers.sh` runs each on Ubuntu 22.04, Debian 12, and Alpine.

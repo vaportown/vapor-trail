@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "documents": ["README.md", "AGENTS.md", "skills/vapor-trail/SKILL.md"],
+  "claims": {
+    "install.targets": {
+      "maxAgeDays": 365,
+      "statement": "Trail publishes a verified executable for Apple silicon Macs and three Linux targets.",
+      "sources": [
+        {"path": ".github/workflows/release.yml", "range": {"start": "- target: x86_64-unknown-linux-gnu", "end": "os: macos-latest # cost-lint: native-surface"}},
+        {"path": ".github/workflows/release.yml", "line": "sh tools/check-static-binary.sh \"$binary\""},
+        {"path": ".github/workflows/release.yml", "line": "- target: aarch64-apple-darwin"},
+        {"path": ".github/workflows/release.yml", "line": "- target: x86_64-unknown-linux-gnu"},
+        {"path": ".github/workflows/release.yml", "line": "- target: x86_64-unknown-linux-musl"},
+        {"path": ".github/workflows/release.yml", "line": "- target: aarch64-unknown-linux-musl"},
+        {"path": ".github/workflows/release.yml", "line": "sha256sum trail-* vapor_trail-*.whl > SHA256SUMS"}
+      ],
+      "targets": [{"path": "README.md", "quote": "tag=$(gh release view --repo vaportown/vapor-trail"}],
+      "mentions": ["aarch64-apple-darwin", "x86_64-unknown-linux-musl", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-musl", "brew install vaportown/tap/vapor-trail", "gh release verify-asset", "musl builds are static"],
+      "terms": ["gh release download v", "gh release verify-asset v"],
+      "review": "Compare the target list and checksum filename with the immutable release. Verify the executable and checksum list before testing an installation under a temporary prefix."
+    },
+    "install.schedule": {
+      "maxAgeDays": 365,
+      "statement": "Background indexing uses a 15-minute interval when requested.",
+      "sources": [
+        {"path": "src/install.rs", "line": "if args.background {"},
+        {"path": "src/install.rs", "contains": "<integer>900</integer>"},
+        {"path": "src/install.rs", "contains": "OnUnitInactiveSec=15min"},
+        {"path": "src/install.rs", "line": "let target = verified_install(&args.sha256, &prefix)?;"}
+      ],
+      "mentions": ["15 minutes", "install --sha256"],
+      "review": "Read the launchd and systemd definitions. Verify the digest check in a temporary home without starting either service."
+    },
+    "index.revision": {
+      "maxAgeDays": 365,
+      "statement": "Trail records parser revision 5 and refuses a source cursor from a newer parser.",
+      "sources": [
+        {"path": "src/index.rs", "line": "pub const PARSER_REVISION: i64 = 5;"},
+        {"path": "src/index.rs", "line": "if state_number(state, \"parser_revision\").unwrap_or(0.0) > limits().1 as f64 {"},
+        {"path": "parser-revision.ack", "line": "5"},
+        {"path": "parser-revision.ack", "line": "Vapor 0.7.8 bundles Trail 0.3.0, which reads sources indexed at parser revision 5."}
+      ],
+      "mentions": ["parser revision", "Vapor 0.7.7", "PARSER_REVISION"],
+      "review": "Check the previous reader, the host that bundles the new reader, and source cursor tests. Keep the release guard and the guidance on separate databases in sync."
+    },
+    "index.schema": {
+      "maxAgeDays": 365,
+      "statement": "The SQLite schema version is 5.",
+      "sources": [{"path": "src/index.rs", "line": "pub const VERSION: i64 = 5;"}],
+      "targets": [{"path": "README.md", "quote": "The schema version is 5."}],
+      "review": "Compare PRAGMA user_version with the documented database version. Check parser revision changes separately."
+    },
+    "sync.privacy": {
+      "maxAgeDays": 365,
+      "statement": "Trail sync retains prompt and answer text only on explicit opt-in.",
+      "sources": [
+        {"path": "src/index.rs", "line": "keep_text: args.include_text,"},
+        {"path": "src/cli.rs", "line": "Arg::new(name).long(name).action(ArgAction::SetTrue)"},
+        {"path": "src/cli.rs", "range": {"start": "\"sync\" => index::cmd_sync(", "end": "\"show\" => index::cmd_show("}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "By default, `trail sync` stores only metadata"},
+        {"path": "AGENTS.md", "quote": "Metadata-only storage by default", "context": "line"}
+      ],
+      "mentions": ["metadata-only", "metadata only", "trail sync --include-text", "without storing prompt text"],
+      "review": "Run the metadata and text retention tests with synthetic transcripts. Check the skill, sync flags, and persisted prompt and answer columns separately."
+    },
+    "fuel.scale": {
+      "maxAgeDays": 365,
+      "statement": "One fuel represents one US cent and one million microfuel.",
+      "sources": [
+        {"path": "src/pricing.rs", "line": "pub const SCALE: i64 = 1_000_000;"},
+        {"path": "src/pricing.rs", "line": "let scaled = cost * 100;"}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "It prices them in **fuel**"},
+        {"path": "README.md", "quote": "One fuel equals one US cent"},
+        {"path": "README.md", "quote": "prices every metered call in cents"},
+        {"path": "AGENTS.md", "quote": "prices token usage in cents"},
+        {"path": "AGENTS.md", "quote": "Disjoint integer accounting", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "Inspect priced fuel", "context": "line"}
+      ],
+      "terms": ["$0.01", "1,000,000 microfuel"],
+      "review": "Check the integer conversion and compare a synthetic receipt with the CLI output."
+    },
+    "fuel.basis": {
+      "maxAgeDays": 365,
+      "statement": "The bundled text price basis uses the December 6, 2026 rates snapshot.",
+      "sources": [
+        {"path": "data/rates.json", "pointer": "/date", "equals": "2026-12-06"},
+        {"path": "src/pricing.rs", "line": "Some(microfuel) => serde_json::json!({\"microfuel\":microfuel,\"basis\":BASIS}),"},
+        {"path": "src/pricing.rs", "line": "pub const BASIS: &str = \"models.dev/2026-12-06/standard-text-v1\";"}
+      ],
+      "targets": [{"path": "README.md", "quote": "The bundled price snapshot is"}],
+      "mentions": ["models.dev-2026-12-06.json.gz"],
+      "terms": ["standard-text-v1"],
+      "review": "Reproduce the rate table and compare the snapshot ID with the basis in priced helper and Mission receipts. Preserve dated examples when changing the current basis."
+    }
+  }
+}
