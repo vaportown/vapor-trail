@@ -9,7 +9,7 @@ Keep a priced record of your Claude Code, Codex, and Antigravity sessions in cen
 Raw token totals distort what coding agents spend:
 
 - **Cache reads can cost less.** Trail’s bundled rates for `claude-sonnet-4-6` price 1,000 fresh input tokens at 0.30 fuel and 1,000 cached reads at 0.03 fuel.
-- **Vendor token counters disagree.** OpenAI nests `cached_tokens` inside `input_tokens`, while Anthropic reports cache reads and cache writes alongside `input_tokens`.
+- **Cache counts depend on the transcript.** In a Codex receipt, `input_tokens` includes `cached_input_tokens`. Trail subtracts cache reads and writes to count fresh input. Claude Code reports fresh input separately.
 - **Subscription bars hide remaining work.** A meter reading `35% used` hides how many refactors, reviews, or test runs fit before your 5-hour or weekly reset.
 
 Vapor Trail separates fresh input, cache reads, cache writes, and output. It prices them in **fuel** (`1 fuel = $0.01`, or `1,000,000 microfuel`) when the rate and usage data support a price.
@@ -349,6 +349,9 @@ This produces a scoped public export containing only approved event IDs, numeric
 
 <!-- watch[fuel.scale] -->
 `trail fuel` and `trail status` add prices in integer microfuel before converting the total to cents for display. Reports can include a priced call larger than a 64-bit receipt. A receipt that cannot represent a price keeps its amount unknown.
+
+<!-- watch[fuel.counts] -->
+The CLI prints each model’s token counts as JSON integers. The Rust library uses a decimal string when a count exceeds the JSON library’s integer range. The badge divides cache reads by fresh input, cache reads, and cache writes combined.
 
 Vapor Trail is a Rust crate (`vapor-trail`, library `vapor_trail`) that builds the `trail` binary, with SQLite compiled in. The database runs in `WAL` mode with owner-only `0600` permissions (`umask 0077`). Other programs can query the SQLite views `trail_exchanges`, `trail_usage`, and `trail_tools` directly. Rust callers can open a database with `vapor_trail::index::open_db(path)` and price individual usage rows in integer microfuel via `vapor_trail::pricing::price_call(&row)`.
 

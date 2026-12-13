@@ -29,9 +29,20 @@ pub fn schema(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-const TOKEN_CLASSES: [&str; 4] = ["input", "cache_read", "cache_write", "output"];
+pub(crate) const TOKEN_CLASSES: [&str; 4] = ["input", "cache_read", "cache_write", "output"];
+
+// SQLite stores one i64 per class and call. Even the maximum number of
+// rows in a Rust slice of maps fits in i128 when summed at that bound.
+fn token_value(total: i128) -> Value {
+    serde_json::Number::from_i128(total)
+        .map(Value::Number)
+        .unwrap_or_else(|| Value::String(total.to_string()))
+}
 
 /// Group usage rows by provider and model, and price them.
+///
+/// A per-model count outside the JSON library's integer range is an exact
+/// decimal string in this map. The CLI writes it as a JSON integer.
 pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
     struct Entry {
         provider: Value,
@@ -39,7 +50,7 @@ pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
         calls: i64,
         priced: i64,
         microfuel: i128,
-        tokens: [i64; 4],
+        tokens: [i128; 4],
     }
     let mut grouped: IndexMap<String, Entry> = IndexMap::new();
     for row in rows {
@@ -56,7 +67,7 @@ pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
         });
         item.calls += 1;
         for (i, k) in TOKEN_CLASSES.iter().enumerate() {
-            item.tokens[i] += row.get(*k).and_then(Value::as_i64).unwrap_or(0);
+            item.tokens[i] += i128::from(db::i(row, k).unwrap_or(0));
         }
         if let Some(price) = report_price(row) {
             item.priced += 1;
@@ -77,10 +88,10 @@ pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
                 ("model", e.model),
                 ("calls", Value::from(e.calls)),
                 ("priced_calls", Value::from(e.priced)),
-                ("input", Value::from(e.tokens[0])),
-                ("cache_read", Value::from(e.tokens[1])),
-                ("cache_write", Value::from(e.tokens[2])),
-                ("output", Value::from(e.tokens[3])),
+                ("input", token_value(e.tokens[0])),
+                ("cache_read", token_value(e.tokens[1])),
+                ("cache_write", token_value(e.tokens[2])),
+                ("output", token_value(e.tokens[3])),
                 ("fuel", py::float_value(report_fuel(e.microfuel))),
             ])
         })
@@ -249,7 +260,7 @@ struct TaskSample {
     outcome: String,
     exchanges: HashSet<String>,
     models: BTreeSet<String>,
-    tokens: [i64; 4],
+    tokens: [i128; 4],
     microfuel: i128,
     unpriced: bool,
     timed_exchanges: usize,
@@ -319,7 +330,7 @@ pub(crate) fn estimate_with_validation(db: &Connection, kind: &str, limit: Optio
             measured.insert(exchange_id);
             task.models.insert(db::s(&row, "model").unwrap_or_default().to_owned());
             for (i, k) in TOKEN_CLASSES.iter().enumerate() {
-                task.tokens[i] += db::i(&row, k).unwrap_or(0);
+                task.tokens[i] += i128::from(db::i(&row, k).unwrap_or(0));
             }
             match report_price(&row) {
                 None => task.unpriced = true,
@@ -397,7 +408,7 @@ pub(crate) fn estimate_with_validation(db: &Connection, kind: &str, limit: Optio
             ("tokens", Value::Object(tokens)),
             (
                 "total_tokens",
-                percentiles(&cohort.iter().map(|t| t.tokens.iter().sum::<i64>() as f64).collect::<Vec<_>>()),
+                percentiles(&cohort.iter().map(|t| t.tokens.iter().sum::<i128>() as f64).collect::<Vec<_>>()),
             ),
             ("observed_span_seconds", percentiles(&spans)),
             ("timed_tasks", Value::from(spans.len())),
@@ -490,6 +501,108 @@ mod tests {
         .as_object()
         .unwrap()
         .clone()
+    }
+
+    #[test]
+    fn cached_counts_conserve_input_in_both_receipt_shapes() {
+        use crate::parser::{buckets, TOKEN_LIMIT};
+        let values = [0, 1, 2, 17, 200_000, TOKEN_LIMIT / 2, TOKEN_LIMIT - 1, TOKEN_LIMIT];
+        for input in values {
+            for read in values {
+                for write in values {
+                    let codex = serde_json::json!({
+                        "input_tokens":input,"output_tokens":7,
+                        "cached_input_tokens":read,"cache_write_input_tokens":write
+                    });
+                    let claude = serde_json::json!({
+                        "input_tokens":input,"output_tokens":7,
+                        "cache_read_input_tokens":read,"cache_creation_input_tokens":write
+                    });
+                    let separate = buckets(claude.as_object().unwrap(), false).unwrap();
+                    assert_eq!(separate[..4], [Some(input), Some(read), Some(write), Some(7)]);
+                    let inclusive = buckets(codex.as_object().unwrap(), true);
+                    assert_eq!(inclusive.is_some(), read + write <= input);
+                    if let Some(counts) = inclusive {
+                        assert_eq!(counts[1..4], separate[1..4]);
+                        assert_eq!(counts[0].unwrap() + read + write, input);
+                    }
+                }
+            }
+        }
+    }
+
+    fn wide_usage(count: i64) -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::index::SCHEMA).unwrap();
+        schema(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO sources(src,harness,active) VALUES ('s','antigravity',1);
+             INSERT INTO exchanges(src,id,started,ended,status) VALUES ('s','e',1800000000,1800000001,'completed');
+             INSERT INTO tasks (id,kind,outcome) VALUES ('x','test','accepted');
+             INSERT INTO task_exchanges VALUES ('e','x');",
+        )
+        .unwrap();
+        db.execute(
+            "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<?1)
+             INSERT INTO calls(src,exchange_id,call_id,model,timestamp,input,cache_read,cache_write,output,method)
+             SELECT 's','e',n,'gemini-4-carbon-medium',1800000000,?2,?2,?2,?2,'step' FROM seq",
+            params![count, crate::parser::TOKEN_LIMIT],
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn wide_estimates_add_every_class_before_computing_percentiles() {
+        for count in [256, 257, 1024, 1025, 2049] {
+            let db = wide_usage(count);
+            let estimate = task_estimate(&db, "test", None).unwrap();
+            let cohort = &estimate["cohorts"][0];
+            let total = i128::from(count) * i128::from(crate::parser::TOKEN_LIMIT);
+            for k in TOKEN_CLASSES {
+                assert_eq!(cohort["tokens"][k]["p50"].as_f64(), Some(total as f64));
+            }
+            assert_eq!(cohort["total_tokens"]["p50"].as_f64(), Some((total * 4) as f64));
+        }
+    }
+
+    #[test]
+    fn wide_cache_ratios_use_the_three_input_classes() {
+        use crate::badge::{build_badge, BadgeArgs};
+        let args = BadgeArgs {
+            days: 30,
+            fee: 200.0,
+            theme: "dark".into(),
+            json: true,
+        };
+        for count in [341, 342, 1025, 2049] {
+            let badge = build_badge(&wide_usage(count), &args, 1800000100.0).unwrap();
+            assert_eq!(badge["cache_hit_pct"], 33.3);
+        }
+    }
+
+    #[test]
+    fn wide_library_values_stay_exact() {
+        for n in [i128::from(i64::MAX), i128::from(i64::MAX) + 1, i128::from(u64::MAX)] {
+            assert_eq!(token_value(n).as_u64(), Some(n as u64));
+        }
+        for n in [i128::from(i64::MIN) - 1, i128::from(u64::MAX) + 1, i128::MAX] {
+            assert_eq!(token_value(n), Value::String(n.to_string()));
+        }
+    }
+
+    #[test]
+    fn wide_model_totals_are_decimal_integers_on_the_wire() {
+        for count in [1024, 1025, 2048, 2049] {
+            let db = wide_usage(count);
+            let expected = i128::from(count) * i128::from(crate::parser::TOKEN_LIMIT);
+            let mut out = Vec::new();
+            crate::status::display(&db, Some("2026-01-01"), true, &mut out).unwrap();
+            let json = String::from_utf8(out).unwrap();
+            for key in TOKEN_CLASSES {
+                assert!(json.contains(&format!(r#""{key}": {expected},"#)), "{json}");
+            }
+        }
     }
 
     #[test]

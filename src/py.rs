@@ -421,7 +421,16 @@ fn dump_str(out: &mut String, s: &str, ensure_ascii: bool) {
     out.push('"');
 }
 
-fn dump_into<const REPORT: bool>(out: &mut String, v: &Value, style: Style, depth: usize) {
+#[derive(Clone, Copy, PartialEq)]
+enum Output {
+    Saved,
+    Report,
+    Usage,
+    Models,
+    Model,
+}
+
+fn dump_into(out: &mut String, v: &Value, style: Style, depth: usize, mode: Output) {
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(true) => out.push_str("true"),
@@ -431,7 +440,7 @@ fn dump_into<const REPORT: bool>(out: &mut String, v: &Value, style: Style, dept
                 let _ = write!(out, "{i}");
             } else if let Some(u) = n.as_u64() {
                 let _ = write!(out, "{u}");
-            } else if REPORT && n.as_f64().is_some_and(|x| (1e-4..1e16).contains(&x.abs())) {
+            } else if mode != Output::Saved && n.as_f64().is_some_and(|x| (1e-4..1e16).contains(&x.abs())) {
                 // In Python's fixed notation, serde_json picks the even digit at a tie.
                 let _ = write!(out, "{n}");
             } else {
@@ -450,7 +459,12 @@ fn dump_into<const REPORT: bool>(out: &mut String, v: &Value, style: Style, dept
                     out.push_str(item_separator(style));
                 }
                 newline(out, style, depth + 1);
-                dump_into::<REPORT>(out, item, style, depth + 1);
+                let child = match mode {
+                    Output::Saved => Output::Saved,
+                    Output::Models => Output::Model,
+                    _ => Output::Report,
+                };
+                dump_into(out, item, style, depth + 1, child);
             }
             newline(out, style, depth);
             out.push(']');
@@ -472,7 +486,20 @@ fn dump_into<const REPORT: bool>(out: &mut String, v: &Value, style: Style, dept
                 newline(out, style, depth + 1);
                 dump_str(out, k, style.ensure_ascii);
                 out.push_str(style.key_sep);
-                dump_into::<REPORT>(out, item, style, depth + 1);
+                // A wide integer is valid only at models[*].<token class>.
+                // Parse the digits here so text can never supply raw JSON.
+                if mode == Output::Model && crate::tasks::TOKEN_CLASSES.contains(&k.as_str()) {
+                    if let Some(count) = item.as_str().and_then(|s| s.parse::<i128>().ok()) {
+                        let _ = write!(out, "{count}");
+                        continue;
+                    }
+                }
+                let child = match mode {
+                    Output::Saved => Output::Saved,
+                    Output::Usage if k == "models" => Output::Models,
+                    _ => Output::Report,
+                };
+                dump_into(out, item, style, depth + 1, child);
             }
             newline(out, style, depth);
             out.push('}');
@@ -500,14 +527,22 @@ fn newline(out: &mut String, style: Style, depth: usize) {
 /// Python `json.dumps(v, ...)` with the given style.
 pub fn dumps(v: &Value, style: Style) -> String {
     let mut out = String::new();
-    dump_into::<false>(&mut out, v, style, 0);
+    dump_into(&mut out, v, style, 0, Output::Saved);
     out
 }
 
 /// Print reports separately because Antigravity call IDs hash the original JSON bytes.
 pub(crate) fn report_json(v: &Value) -> String {
     let mut out = String::new();
-    dump_into::<true>(&mut out, v, DEFAULT, 0);
+    dump_into(&mut out, v, DEFAULT, 0, Output::Report);
+    out
+}
+
+/// The integer fields of fuel and status model rows can exceed u64.
+/// Keep the default precision and input rules for all other JSON.
+pub(crate) fn usage_json(v: &Value) -> String {
+    let mut out = String::new();
+    dump_into(&mut out, v, DEFAULT, 0, Output::Usage);
     out
 }
 
@@ -544,6 +579,22 @@ mod tests {
         for (x, expected) in cases {
             assert_eq!(float_repr(x), expected, "{x}");
         }
+    }
+
+    #[test]
+    fn wide_counts_only_affect_the_four_fields_of_usage_model_rows() {
+        let n = "18446744073709551617";
+        let value = json!({"output":n,"models":[{"model":n,"input":n,"cache_read":"1, 2","output":n}],
+                           "task":{"models":[{"input":n}]}});
+        assert_eq!(report_json(&value), dumps(&value, DEFAULT));
+        let encoded = usage_json(&value);
+        let parsed: Value = serde_json::from_str(&encoded).unwrap();
+        assert!(encoded.contains(r#""input": 18446744073709551617,"#));
+        assert!(encoded.contains(r#""output": 18446744073709551617}"#));
+        assert_eq!(parsed["models"][0]["cache_read"], "1, 2");
+        assert_eq!(parsed["models"][0]["model"], n);
+        assert_eq!(parsed["output"], n);
+        assert_eq!(parsed["task"], value["task"]);
     }
 
     #[test]

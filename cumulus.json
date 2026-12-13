@@ -2,6 +2,50 @@
   "version": 1,
   "documents": ["README.md", "AGENTS.md", "skills/vapor-trail/SKILL.md"],
   "claims": {
+    "fuel.counts": {
+      "maxAgeDays": 365,
+      "statement": "Trail reports integer token totals by model, estimates token percentiles, and computes the share of input served from cache.",
+      "sources": [
+        {"path": "src/tasks.rs", "range": {"start": "pub(crate) const TOKEN_CLASSES: [&str; 4] = [\"input\", \"cache_read\", \"cache_write\", \"output\"];", "end": ".unwrap_or_else(|| Value::String(total.to_string()))"}},
+        {"path": "src/tasks.rs", "line": "item.tokens[i] += i128::from(db::i(row, k).unwrap_or(0));"},
+        {"path": "src/tasks.rs", "range": {"start": "(\"input\", token_value(e.tokens[0])),", "end": "(\"output\", token_value(e.tokens[3])),"}},
+        {"path": "src/tasks.rs", "line": "task.tokens[i] += i128::from(db::i(&row, k).unwrap_or(0));"},
+        {"path": "src/tasks.rs", "line": "percentiles(&cohort.iter().map(|t| t.tokens[i] as f64).collect::<Vec<_>>()),"},
+        {"path": "src/tasks.rs", "line": "percentiles(&cohort.iter().map(|t| t.tokens.iter().sum::<i128>() as f64).collect::<Vec<_>>()),"},
+        {"path": "src/badge.rs", "range": {"start": "let mut fresh_input: i128 = 0;", "end": "cache_write += i128::from(db::i(row, \"cache_write\").unwrap_or(0));"}},
+        {"path": "src/badge.rs", "range": {"start": "let total_context = fresh_input + cache_read + cache_write;", "end": "round_to(100.0 * (cache_read as f64) / (total_context as f64), 1)"}},
+        {"path": "src/py.rs", "range": {"start": "Output::Models => Output::Model,", "end": "Output::Usage if k == \"models\" => Output::Models,"}},
+        {"path": "src/py.rs", "line": "dump_into(&mut out, v, DEFAULT, 0, Output::Usage);"},
+        {"path": "src/cli.rs", "line": "writeln!(out, \"{}\", py::usage_json(&report))?;"},
+        {"path": "src/status.rs", "line": "writeln!(out, \"{}\", py::usage_json(&Value::Object(data)))?;"}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "`trail estimate` reports sample size", "context": "line"}
+      ],
+      "review": "Reproduce a cache read in three equal input classes. Compare 257, 342, 1,025, and 2,049 calls at the input limit. Check the decimal digits in the CLI output and the corresponding Rust value."
+    },
+    "fuel.buckets": {
+      "maxAgeDays": 365,
+      "statement": "Trail subtracts cached reads and writes from inclusive Codex input and keeps the separate Claude Code counters disjoint.",
+      "sources": [
+        {"path": "src/parser.rs", "range": {"start": "pub fn buckets(u: &Map<String, Value>, inclusive: bool) -> Option<Numbers> {", "end": "Some(o),"}},
+        {"path": "src/parser.rs", "line": "buckets(usage, true),"},
+        {"path": "src/parser.rs", "line": "let Some(total) = buckets(obj(info.get(\"total_token_usage\")), true) else {"},
+        {"path": "src/parser.rs", "line": "let reported = buckets(obj(info.get(\"last_token_usage\")), true);"},
+        {"path": "src/parser.rs", "line": "buckets(usage, false),"},
+        {"path": "src/parser.rs", "line": "let numbers = buckets(&usage, false);"},
+        {"path": "src/pricing.rs", "range": {"start": "let mut counts = [0i64; 4];", "end": "counts[i] = n;"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "Cache counts depend on the transcript", "context": "line"},
+        {"path": "README.md", "quote": "Trail prices fresh input", "context": "line"},
+        {"path": "README.md", "quote": "| Prompt-cache normalization |", "context": "line"},
+        {"path": "AGENTS.md", "quote": "Disjoint integer accounting", "context": "line"}
+      ],
+      "mentions": ["Vapor Trail separates fresh input"],
+      "terms": ["cached_input_tokens"],
+      "review": "Replay inclusive and separate receipts at zero, the largest accepted count, and one token over the input total. Compare the four buckets before pricing."
+    },
     "install.targets": {
       "maxAgeDays": 365,
       "statement": "Trail publishes a verified executable for Apple silicon Macs and three Linux targets.",
@@ -145,6 +189,9 @@
       "maxAgeDays": 365,
       "statement": "One fuel represents one US cent and one million microfuel. Reports add prices in a wider integer than the signed 64-bit receipt amount.",
       "sources": [
+        {"path": "src/tasks.rs", "line": "let costs: Vec<f64> = cohort.iter().filter(|t| !t.unpriced).map(|t| report_fuel(t.microfuel)).collect();"},
+        {"path": "src/py.rs", "range": {"start": "} else if mode != Output::Saved && n.as_f64().is_some_and(|x| (1e-4..1e16).contains(&x.abs())) {", "end": "out.push_str(&float_json(n.as_f64().unwrap_or(f64::NAN)));"}},
+        {"path": "src/py.rs", "line": "dump_into(&mut out, v, style, 0, Output::Saved);"},
         {"path": "src/pricing.rs", "line": "pub const SCALE: i64 = 1_000_000;"},
         {"path": "src/pricing.rs", "range": {"start": "let scaled = cost * 100;", "end": "i64::try_from(rounded).ok()"}},
         {"path": "src/pricing.rs", "range": {"start": "pub(crate) fn report_fuel(microfuel: i128) -> f64 {", "end": "py::round_to(scaled, 6)"}},
@@ -165,7 +212,7 @@
         {"path": "README.md", "quote": "One fuel equals one US cent"},
         {"path": "README.md", "quote": "It reports prices in cents"},
         {"path": "AGENTS.md", "quote": "prices token usage in cents"},
-        {"path": "AGENTS.md", "quote": "Disjoint integer accounting", "context": "line"},
+        {"path": "AGENTS.md", "quote": "Price units.", "context": "line"},
         {"path": "skills/vapor-trail/SKILL.md", "quote": "Inspect priced fuel", "context": "line"},
         {"path": "README.md", "quote": "Cache reads can cost less", "context": "line"},
         {"path": "README.md", "quote": "This example returns `450000`"},
@@ -245,7 +292,7 @@
         {"path": "README.md", "quote": "It reports prices in cents"},
         {"path": "README.md", "quote": "Ambiguous cumulative deltas stay unpriced", "context": "line"},
         {"path": "README.md", "quote": "Codex usage without a model.", "context": "line"},
-        {"path": "AGENTS.md", "quote": "Disjoint integer accounting", "context": "line"}
+        {"path": "AGENTS.md", "quote": "Pricing coverage.", "context": "line"}
       ],
       "review": "Compare priced counts with all calls. Exercise a helper request at the context threshold, one token over, and without a rate. Run the Codex model tests."
     },
@@ -379,6 +426,7 @@
         {"path": "src/cli.rs", "range": {"start": "\"meter\" => {", "end": "print(out, &object([(\"recorded\", Value::Bool(true))]))"}}
       ],
       "targets": [
+        {"path": "AGENTS.md", "quote": "forecasts subscription quota", "context": "line"},
         {"path": "README.md", "quote": "| Subscription value & runway |", "context": "line"},
         {"path": "README.md", "quote": "Within each active quota window", "context": "line"},
         {"path": "README.md", "quote": "**Forecasts require live window evidence.", "context": "line"},
@@ -395,14 +443,18 @@
     },
     "group.exchange": {
       "maxAgeDays": 365,
-      "statement": "Use an ID from the local exchange list to group work under one budget and record its outcome. The estimate command accepts the same kind and budget.",
+      "statement": "Use an ID from the local exchange list to report fuel for one exchange or group work under a budget and record its outcome. The estimate command accepts the same kind and budget.",
       "sources": [
+        {"path": "src/cli.rs", "line": ".arg(opt(\"exchange\"))"},
+        {"path": "src/cli.rs", "line": "exchange_id: s(m, \"exchange\"),"},
+        {"path": "src/tasks.rs", "range": {"start": "let mut clauses: Vec<String> = Vec::new();", "end": "values.push(db::text(v));"}},
         {"path": "src/cli.rs", "range": {"start": ".arg(many(\"exchange\"))", "end": ".arg(opt(\"evidence\").help(\"private receipt, e.g. a merged PR URL\")),"}},
         {"path": "src/cli.rs", "range": {"start": "id: s(m, \"id\").unwrap(),", "end": "evidence: s(m, \"evidence\"),"}},
         {"path": "src/cli.rs", "range": {"start": "\"estimate\" => {", "end": "m.get_flag(\"validate-fuel\"),"}},
         {"path": "src/tasks.rs", "range": {"start": "pub fn assign(db: &Connection, a: &AssignArgs) -> Result<Value> {", "end": "return value(format!(\"unknown exchange: {exchange}\"));"}}
       ],
       "targets": [
+        {"path": "README.md", "quote": "trail fuel --exchange", "context": "line"},
         {"path": "README.md", "quote": "--kind docs --budget 100 --exchange", "context": "line"},
         {"path": "README.md", "quote": "docs-fix --outcome", "context": "line"},
         {"path": "README.md", "quote": "trail estimate --kind docs --budget 100", "context": "line"},
@@ -413,7 +465,7 @@
         {"path": "README.md", "quote": "Group the exchanges for one outcome", "context": "line"}
       ],
       "terms": ["--exchange EXCHANGE_ID", "--outcome accepted"],
-      "review": "Sync one synthetic transcript into an empty scratch database. Use an ID from the list and compare a made-up ID. Substitute the valid one in both command blocks. Check the assigned group, budget, and accepted outcome."
+      "review": "Sync one synthetic transcript into an empty scratch database. Filter `trail fuel` by exchange ID and compare the sum of two separate reports with the unfiltered total. Use an ID from the list and compare a made-up ID. Substitute the valid one in both command blocks. Check the assigned group, budget, and accepted outcome."
     }
   }
 }

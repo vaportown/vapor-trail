@@ -5,23 +5,35 @@
     "evidence": "The refresh_prices example rebuilt data/rates.json byte for byte at 822d403. The README helper request returned 450000 microfuel under models.dev/2026-12-06/standard-text-v1. The Mission and turn basis tests passed.",
     "fingerprint": "4adf30cbe56d980df43f91387576023a8dadae648e6154f0a5eb2ce83c179377"
   },
+  "fuel.buckets": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "The parser calls buckets with inclusive input for Codex and separate input for Claude Code. Across 512 combinations of input, reads, and writes in each shape, separate counts stayed intact. Inclusive totals conserved input or were rejected when reads plus writes exceeded input.",
+    "fingerprint": "779b6d1192615153235627a048ffd68209988d805450b55cf7121d9cc602dc98"
+  },
+  "fuel.counts": {
+    "assessment": "supported",
+    "date": "2026-12-13",
+    "evidence": "Synthetic SQLite reports at 1,024, 1,025, 2,048, and 2,049 maximum-size calls emitted exact decimal integers in status and matched the reference in fuel. The estimate kept all four classes. Three equal input classes produced a 33.3 percent badge share at 341, 342, 1,025, and 2,049 calls. A numeric model name and nested text stayed strings. Verified that the library returns the count as a string when the JSON number cannot represent it.",
+    "fingerprint": "6052adb11dd5dcc897c2105d857a09fae69d73d0f9a1e4424fc3248e9311a496"
+  },
   "fuel.coverage": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "The helper returned unpriced_call for an unknown model. For claude-haiku-5-5 it priced 100000 input and 100 output tokens at 1005000 microfuel, then withheld the price at 100001 input. Three Codex model tests passed at 822d403. status.rs displays priced calls over all metered calls.",
-    "fingerprint": "95edaf0faf9715b4bc9a88bb2fa7442c4c245509f323de265bc1bb33e620914b"
+    "evidence": "The helper returned unpriced_call for an unknown model. For claude-haiku-5-5 it priced 100000 input and 100 output tokens at 1005000 microfuel, then withheld the price at 100001 input. Three Codex model tests passed at 822d403. status.rs displays priced calls over all metered calls. Tier and lifetime tests covered a context sum above the signed 64-bit limit and a sum of write lifetimes too large for the count. The report results matched the reference across 89 models in 220 seeded rounds.",
+    "fingerprint": "71e45b9003945296943a0201dfd88aed6ebb92022c2f906c15d2ca7f0f688fec"
   },
   "fuel.scale": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "At 822d403 pricing.rs scales dollars by 100 and converts one million microfuel to one fuel. The decimal arithmetic test passed. Trail 0.6.6 priced 1,000 fresh claude-sonnet-4-6 input tokens at 300,000 microfuel and the same count of cache reads at 30,000. The report tests priced a maximum-size output and added three large calls above the receipt limit. The fixed-point conversion matched the decimal reference at 16,510 values. A signed 64-bit receipt could not represent the largest amount. The README helper request returned 450000 microfuel.",
-    "fingerprint": "bce456779d91499f2961d8baa77e82f6b436eb5041355dfe8ff8c1de270fc51b"
+    "evidence": "At 822d403 pricing.rs scales dollars by 100 and converts one million microfuel to one fuel. The decimal arithmetic test passed. Trail 0.6.6 priced 1,000 fresh claude-sonnet-4-6 input tokens at 300,000 microfuel and the same count of cache reads at 30,000. The report tests priced a maximum-size output and added three large calls above the receipt limit. The fixed-point conversion matched the decimal reference at 16,510 values. A signed 64-bit receipt could not represent the largest amount. The README helper request returned 450000 microfuel. The release build matched the reference across 19,580 calls. Tests cover the even last digit at a tie and unchanged saved call IDs. The estimate reads the full integer total before converting to fuel.",
+    "fingerprint": "c13b25e672f3583b709e21c1b1224303cd0b666df2a66a2158c6b68e973ee9f6"
   },
   "group.exchange": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "The skill commands parsed in Bash. A made-up ID failed. A local Codex fixture supplied a valid ID, both assignment commands succeeded, and the feature estimate reported one accepted outcome.",
-    "fingerprint": "af8e9d95222cab1a526a0276c6d030ecefffcb9611bdc88171fb4c196a485d0d"
+    "evidence": "The skill commands parsed in Bash. A made-up ID failed. A local Codex fixture supplied a valid ID, both assignment commands succeeded, and the feature estimate reported one accepted outcome. With two exchanges worth one and two fuel, the combined report returned three. Filtering by each ID returned its own price, and an unknown ID returned zero calls.",
+    "fingerprint": "cece8f922a72f315b456d48ed69d7e926e1387ba882f86c9a1c56f58dfe9b35c"
   },
   "history.prompts": {
     "assessment": "supported",
@@ -56,8 +68,8 @@
   "quota.runway": {
     "assessment": "supported",
     "date": "2026-12-13",
-    "evidence": "Synthetic weekly readings rose from 20 to 30 percent in an hour. At the last reading, exhaustion was seven hours away. Resets in two, seven, and 26.8 hours gave true, true, and false. One reading, 3601 seconds of delay, or reaching the reset returned no estimate.",
-    "fingerprint": "4b8886eed00c99c19bff01220c78085e788691b1629e92ae566de9b02636c232"
+    "evidence": "Synthetic weekly readings rose from 20 to 30 percent in an hour. At the last reading, exhaustion was seven hours away. Resets in two, seven, and 26.8 hours gave true, true, and false. One reading, 3601 seconds of delay, or reaching the reset returned no estimate. The agent guide describes a projection. The tests above check its dependence on the observation interval.",
+    "fingerprint": "acfdf159e43b4492cbddee04f0ab033774bdfdfa6f048e170d5dc3eef9cc0050"
   },
   "replay.source": {
     "assessment": "supported",

@@ -45,17 +45,17 @@ pub fn build_badge(db: &Connection, args: &BadgeArgs, now_secs: f64) -> Result<V
     let priced_fuel = report.get("priced_fuel").and_then(Value::as_f64).unwrap_or(0.0);
     let spend_usd = round_to(priced_fuel / 100.0, 2);
 
-    let mut fresh_input: i64 = 0;
-    let mut cache_read: i64 = 0;
-    let mut cache_write: i64 = 0;
+    let mut fresh_input: i128 = 0;
+    let mut cache_read: i128 = 0;
+    let mut cache_write: i128 = 0;
     let mut saw_claude = false;
     let mut saw_codex = false;
     let mut saw_agy = false;
 
-    for row in report.get("models").and_then(Value::as_array).into_iter().flatten() {
-        fresh_input += row.get("input").and_then(Value::as_i64).unwrap_or(0);
-        cache_read += row.get("cache_read").and_then(Value::as_i64).unwrap_or(0);
-        cache_write += row.get("cache_write").and_then(Value::as_i64).unwrap_or(0);
+    for row in &usage {
+        fresh_input += i128::from(db::i(row, "input").unwrap_or(0));
+        cache_read += i128::from(db::i(row, "cache_read").unwrap_or(0));
+        cache_write += i128::from(db::i(row, "cache_write").unwrap_or(0));
         if let Some(p) = row.get("provider").and_then(Value::as_str) {
             match provider_to_harness(p) {
                 Some("claude") => saw_claude = true,

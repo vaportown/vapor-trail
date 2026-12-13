@@ -113,7 +113,7 @@ pub(crate) fn report_price(row: &Map<String, Value>) -> Option<i128> {
     }
     let method = row.get("method").and_then(Value::as_str);
     let mut rates = base.clone();
-    let context: i64 = counts[..3].iter().sum();
+    let context: i128 = counts[..3].iter().copied().map(i128::from).sum();
     let mut tiers: Vec<&Value> = base
         .get("tiers")
         .and_then(Value::as_array)
@@ -124,7 +124,7 @@ pub(crate) fn report_price(row: &Map<String, Value>) -> Option<i128> {
     for tier in &tiers {
         let threshold = tier.get("tier");
         let is_context = threshold.and_then(|t| t.get("type")).and_then(Value::as_str) == Some("context");
-        if is_context && context > threshold.and_then(|t| t.get("size")).and_then(Value::as_i64)? {
+        if is_context && context > i128::from(threshold.and_then(|t| t.get("size")).and_then(Value::as_i64)?) {
             if method == Some("total_delta") {
                 return None;
             }
@@ -161,7 +161,7 @@ pub(crate) fn report_price(row: &Map<String, Value>) -> Option<i128> {
     };
     let long_writes = whole("cache_write_1h");
     let writes_12h = whole("cache_write_12h");
-    if long_writes.min(writes_12h) < 0 || long_writes + writes_12h > counts[2] {
+    if long_writes.min(writes_12h) < 0 || long_writes.checked_add(writes_12h)? > counts[2] {
         return None;
     }
     if long_writes != 0 {
@@ -295,6 +295,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn wide_caller_counts_never_wrap_context_or_write_tiers() {
+        // Public pricing accepts wider counts than the transcript parser.
+        let mut r = row(json!({"provider":"anthropic","model":"claude-fable-5-2",
+            "input":i64::MAX,"cache_read":1,"cache_write":0,"output":0}));
+        assert!(report_price(&r).is_some());
+        assert!(price_call(&r).is_none());
+        r.insert("input".into(), Value::from(0));
+        r.insert("cache_write_1h".into(), Value::from(i64::MAX));
+        r.insert("cache_write_12h".into(), Value::from(1));
+        assert!(report_price(&r).is_none());
     }
 
     #[test]

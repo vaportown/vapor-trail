@@ -1,6 +1,216 @@
 {
   "version": 1,
   "cases": {
+    "docs.quota-interval": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "forecasts subscription quota runway",
+      "after": "forecasts subscription quota without readings",
+      "expect": ["fuel.scale", "quota.runway"]
+    },
+    "docs.single-price": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "trail fuel --exchange EXCHANGE_ID",
+      "after": "trail fuel --exchange --all",
+      "expect": ["group.exchange"]
+    },
+    "group.apply": {
+      "path": "src/tasks.rs",
+      "before": "clauses.push(format!(\"u.{column}=?\"));",
+      "after": "clauses.push(format!(\"u.{column}!=?\"));",
+      "expect": ["group.exchange"],
+      "expectBroken": []
+    },
+    "group.filter": {
+      "path": "src/cli.rs",
+      "before": "exchange_id: s(m, \"exchange\"),",
+      "after": "exchange_id: None,",
+      "expect": ["group.exchange"],
+      "expectBroken": ["group.exchange"]
+    },
+    "count.docs-prices": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "computed with exact decimal arithmetic",
+      "after": "computed in binary floating point",
+      "expect": ["fuel.scale"]
+    },
+    "count.docs-agents": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "disjoint `fresh_input`",
+      "after": "overlapping `fresh_input`",
+      "expect": ["fuel.buckets"]
+    },
+    "count.docs-estimate": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "token-class and elapsed-time percentiles",
+      "after": "model counts and timing percentiles",
+      "expect": ["fuel.counts"]
+    },
+    "count.docs-json": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "as JSON integers",
+      "after": "as rounded floats",
+      "expect": ["fuel.counts"]
+    },
+    "count.docs-receipt": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "includes `cached_input_tokens`",
+      "after": "excludes `cached_input_tokens`",
+      "expect": ["fuel.buckets"]
+    },
+    "count.badge-days": {
+      "path": "src/badge.rs",
+      "before": "1..=10 => \"7d\"",
+      "after": "1..=12 => \"7d\"",
+      "expect": [],
+      "expectBroken": []
+    },
+    "count.badge-numerator": {
+      "path": "src/badge.rs",
+      "before": "100.0 * (cache_read as f64)",
+      "after": "100.0 * (cache_write as f64)",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.badge-share": {
+      "path": "src/badge.rs",
+      "before": "fresh_input + cache_read + cache_write",
+      "after": "fresh_input + cache_read",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.json-tie": {
+      "path": "src/py.rs",
+      "before": "mode != Output::Saved && n.as_f64()",
+      "after": "mode == Output::Saved && n.as_f64()",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "count.json-id": {
+      "path": "src/py.rs",
+      "before": "dump_into(&mut out, v, style, 0, Output::Saved);",
+      "after": "dump_into(&mut out, v, style, 0, Output::Report);",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "count.json-path": {
+      "path": "src/status.rs",
+      "before": "py::usage_json(&Value::Object(data))",
+      "after": "py::report_json(&Value::Object(data))",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.json-digits": {
+      "path": "src/py.rs",
+      "before": "s.parse::<i128>().ok()",
+      "after": "s.parse::<i64>().ok()",
+      "expect": ["fuel.counts"],
+      "expectBroken": []
+    },
+    "count.model-output": {
+      "path": "src/tasks.rs",
+      "before": "token_value(e.tokens[3])",
+      "after": "token_value(e.tokens[1])",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.estimate-tokens": {
+      "path": "src/tasks.rs",
+      "before": "task.tokens[i] +=",
+      "after": "task.tokens[i] =",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.estimate-cost": {
+      "path": "src/tasks.rs",
+      "before": "report_fuel(t.microfuel)).collect()",
+      "after": "report_fuel(t.microfuel / 10)).collect()",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
+    "count.combined-sum": {
+      "path": "src/tasks.rs",
+      "before": "t.tokens.iter().sum::<i128>()",
+      "after": "t.tokens.iter().sum::<i64>()",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.model-sum": {
+      "path": "src/tasks.rs",
+      "before": "item.tokens[i] +=",
+      "after": "item.tokens[i] =",
+      "expect": ["fuel.counts"],
+      "expectBroken": ["fuel.counts"]
+    },
+    "count.input-limit": {
+      "path": "src/parser.rs",
+      "before": "pub const TOKEN_LIMIT: i64 = (1 << 53) - 1;",
+      "after": "pub const TOKEN_LIMIT: i64 = 100;",
+      "expect": [],
+      "expectBroken": []
+    },
+    "count.antigravity": {
+      "path": "src/parser.rs",
+      "before": "let numbers = buckets(&usage, false);",
+      "after": "let numbers = buckets(&usage, true);",
+      "expect": ["fuel.buckets"],
+      "expectBroken": ["fuel.buckets"]
+    },
+    "count.token-event": {
+      "path": "src/parser.rs",
+      "before": "buckets(obj(info.get(\"total_token_usage\")), true)",
+      "after": "buckets(obj(info.get(\"total_token_usage\")), false)",
+      "expect": ["fuel.buckets"],
+      "expectBroken": ["fuel.buckets"]
+    },
+    "count.claude": {
+      "path": "src/parser.rs",
+      "before": "buckets(usage, false),",
+      "after": "buckets(usage, true),",
+      "expect": ["fuel.buckets"],
+      "expectBroken": ["fuel.buckets"]
+    },
+    "count.codex": {
+      "path": "src/parser.rs",
+      "before": "buckets(usage, true),",
+      "after": "buckets(usage, false),",
+      "expect": ["fuel.buckets"],
+      "expectBroken": ["fuel.buckets"]
+    },
+    "count.sum-order": {
+      "path": "src/parser.rs",
+      "before": "inclusive && cr + cw > i",
+      "after": "inclusive && cr + cw >= i",
+      "expect": ["fuel.buckets"],
+      "expectBroken": []
+    },
+    "count.read-field": {
+      "path": "src/parser.rs",
+      "before": ".get(\"cached_input_tokens\")",
+      "after": ".get(\"cached_tokens\")",
+      "expect": ["fuel.buckets"],
+      "expectBroken": []
+    },
+    "count.receipt-includes-write": {
+      "path": "src/parser.rs",
+      "before": "i - cr - cw",
+      "after": "i - cr",
+      "expect": ["fuel.buckets"],
+      "expectBroken": []
+    },
+    "count.receipt-includes-read": {
+      "path": "src/parser.rs",
+      "before": "i - cr - cw",
+      "after": "i - cw",
+      "expect": ["fuel.buckets"],
+      "expectBroken": []
+    },
     "targets.drop-arm": {
       "path": ".github/workflows/release.yml",
       "before": "- target: aarch64-unknown-linux-musl",
@@ -323,8 +533,8 @@
     },
     "coverage.unpriced-tiers": {
       "path": "src/pricing.rs",
-      "before": "if is_context && context > threshold",
-      "after": "if is_context && context >= threshold",
+      "before": "if is_context && context > i128::from(threshold",
+      "after": "if is_context && context >= i128::from(threshold",
       "expect": ["fuel.coverage"]
     },
     "coverage.missing-prices": {
@@ -696,9 +906,9 @@
     "docs.coverage.agent-null": {
       "kind": "document",
       "path": "AGENTS.md",
-      "before": "unpriced (`None`) rather than guessing",
+      "before": "unpriced (`None`)",
       "after": "priced at zero (`Some(0)`)",
-      "expect": ["fuel.coverage", "fuel.scale"]
+      "expect": ["fuel.coverage"]
     },
     "docs.privacy.adjacent-agent-rule": {
       "kind": "document",
