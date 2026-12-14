@@ -16,6 +16,7 @@ Use `trail` to price fresh input, cache reads, cache writes, and output without 
    ```
 
 2. **Inspect priced fuel and monthly subscription multiples.** Trail uses `1 fuel = $0.01` at the bundled `models.dev` standard text rates.
+   Replace `work` with your payer alias, `2026-12` with the month, and `200` with your monthly fee in US dollars.
    ```bash
    trail fuel
    trail list --since 2026-12-01 --limit 10
@@ -30,6 +31,7 @@ Use `trail` to price fresh input, cache reads, cache writes, and output without 
    ```
 
 4. **Forecast whether a planned run fits before a 5-hour or weekly quota reset.**
+   The first command shows which quota windows have observations. Use `trail baseline` for published measurements. Replace `work` with your payer alias.
    ```bash
    trail accounts
    trail baseline
