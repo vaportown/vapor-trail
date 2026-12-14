@@ -5,6 +5,7 @@
   },
   "verified": [
     "fuel.price.basis",
+    "fuel.price.quarantine",
     "trail.event.append-once",
     "trail.event.vapor-text",
     "trail.settle.final"
