@@ -1120,7 +1120,8 @@ pub fn cmd_sync(db: &Connection, args: &SyncArgs, out: &mut dyn Write) -> Result
     let indexed_any =
         counts.get("indexed").and_then(Value::as_u64).unwrap_or(0) > 0 || counts.get("appended").and_then(Value::as_u64).unwrap_or(0) > 0;
     if indexed_any && has_unpriced_model(db).unwrap_or(false) {
-        crate::pricing::maybe_auto_refresh_rates();
+        let recent = recent_models_in_use(db).unwrap_or_default();
+        crate::pricing::maybe_auto_refresh_rates(&recent);
     }
     writeln!(out, "{}", py::dumps(&Value::Object(counts), py::DEFAULT.sorted()))?;
     Ok(())
@@ -1145,6 +1146,31 @@ fn has_unpriced_model(db: &Connection) -> Result<bool> {
         }
     }
     Ok(false)
+}
+
+pub(crate) fn recent_models_in_use(db: &Connection) -> Result<Vec<(String, String)>> {
+    let max_ts: Option<f64> = db.query_row("SELECT max(timestamp) FROM calls", [], |r| r.get(0))?;
+    let Some(latest) = max_ts else {
+        return Ok(Vec::new());
+    };
+    let cutoff = latest - 30.0 * 86_400.0;
+    let mut stmt = db.prepare_cached(
+        "SELECT DISTINCT \
+         CASE s.harness WHEN 'codex' THEN 'openai' WHEN 'claude' THEN 'anthropic' WHEN 'antigravity' THEN 'google' END, \
+         c.model \
+         FROM calls c JOIN sources s ON s.src=c.src \
+         WHERE c.timestamp>=? AND s.active=1 AND c.model!='' AND c.model!='unknown'",
+    )?;
+    let mut rows = stmt.query([cutoff])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        let provider: Option<String> = row.get(0)?;
+        let model: String = row.get(1)?;
+        if let Some(provider) = provider {
+            out.push((provider, model));
+        }
+    }
+    Ok(out)
 }
 
 /// `datetime.combine(date.fromisoformat(value), midnight, utc).timestamp()`.

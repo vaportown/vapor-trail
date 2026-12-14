@@ -7,6 +7,7 @@ use crate::error::{value, Error, Result};
 use crate::py;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,6 +21,8 @@ pub const SCALE: i64 = 1_000_000;
 const RATE_SCALE: i128 = 1_000_000_000_000;
 const MODELS_DEV_URL: &str = "https://models.dev/api.json";
 const AUTO_REFRESH_COOLDOWN: Duration = Duration::from_secs(6 * 60 * 60);
+const PRICED_RATE_KEYS: [&str; 4] = ["input", "cache_read", "cache_write", "output"];
+const MAX_RATE_RATIO: i128 = 100;
 const GOOGLE_EFFORT_SUFFIXES: [&str; 6] = ["-tiered-high", "-minimal", "-low", "-medium", "-high", "-xhigh"];
 
 pub const RATES_JSON: &str = include_str!("../data/rates.json");
@@ -63,11 +66,128 @@ pub fn rates_cache_path() -> PathBuf {
     crate::index::normalize(&cache_root.join("vapor-trail").join("rates.json"))
 }
 
-fn parse_rates_snapshot(raw: &str) -> Option<RatesSnapshot> {
+fn quarantine_path_for(cache_path: &Path) -> PathBuf {
+    cache_path.with_extension("quarantined.json")
+}
+
+/// Path to the quarantined models.dev payload (`~/.cache/vapor-trail/rates.quarantined.json`).
+pub fn rates_quarantine_path() -> PathBuf {
+    quarantine_path_for(&rates_cache_path())
+}
+
+fn parse_rates_raw(raw: &str) -> Option<RatesSnapshot> {
     let document: Value = serde_json::from_str(raw).ok()?;
     let date = document.get("date").and_then(Value::as_str).unwrap_or("").to_owned();
     let providers = document.get("providers")?.as_object()?.clone();
     Some(RatesSnapshot { date, providers })
+}
+
+fn collect_model_rates(provider: &str, model: &str, cost: &Map<String, Value>) -> std::result::Result<BTreeMap<String, i128>, String> {
+    let mut out = BTreeMap::new();
+    for (k, v) in cost {
+        if k == "context_over_200k" {
+            if !v.is_null() {
+                let Some(sub) = v.as_object() else {
+                    return Err(format!(
+                        "quarantined models.dev rates: invalid context_over_200k on {provider}/{model}"
+                    ));
+                };
+                for (sk, sv) in sub {
+                    if sv.is_null() {
+                        continue;
+                    }
+                    let Some(r) = decimal(sv) else {
+                        return Err(format!(
+                            "quarantined models.dev rates: invalid rate on {provider}/{model} (context_over_200k.{sk})"
+                        ));
+                    };
+                    if r < 0 {
+                        return Err(format!(
+                            "quarantined models.dev rates: negative rate on {provider}/{model} (context_over_200k.{sk})"
+                        ));
+                    }
+                    if PRICED_RATE_KEYS.contains(&sk.as_str()) {
+                        out.insert(format!("context_over_200k.{sk}"), r);
+                    }
+                }
+            }
+        } else if k == "tiers" {
+            if !v.is_null() {
+                let Some(arr) = v.as_array() else {
+                    return Err(format!("quarantined models.dev rates: invalid tiers on {provider}/{model}"));
+                };
+                for (idx, item) in arr.iter().enumerate() {
+                    let Some(obj) = item.as_object() else {
+                        return Err(format!("quarantined models.dev rates: invalid tier on {provider}/{model}"));
+                    };
+                    let label = match obj.get("tier").and_then(Value::as_object) {
+                        Some(t) => format!(
+                            "tiers.{}:{}",
+                            t.get("type").and_then(Value::as_str).unwrap_or("tier"),
+                            t.get("size").and_then(Value::as_i64).unwrap_or(idx as i64)
+                        ),
+                        None => format!("tiers.{idx}"),
+                    };
+                    for (sk, sv) in obj {
+                        if sk == "tier" || sv.is_null() {
+                            continue;
+                        }
+                        let Some(r) = decimal(sv) else {
+                            return Err(format!(
+                                "quarantined models.dev rates: invalid rate on {provider}/{model} ({label}.{sk})"
+                            ));
+                        };
+                        if r < 0 {
+                            return Err(format!(
+                                "quarantined models.dev rates: negative rate on {provider}/{model} ({label}.{sk})"
+                            ));
+                        }
+                        if PRICED_RATE_KEYS.contains(&sk.as_str()) {
+                            out.insert(format!("{label}.{sk}"), r);
+                        }
+                    }
+                }
+            }
+        } else if !v.is_null() {
+            let Some(r) = decimal(v) else {
+                return Err(format!("quarantined models.dev rates: invalid rate on {provider}/{model} ({k})"));
+            };
+            if r < 0 {
+                return Err(format!("quarantined models.dev rates: negative rate on {provider}/{model} ({k})"));
+            }
+            if PRICED_RATE_KEYS.contains(&k.as_str()) {
+                out.insert(k.clone(), r);
+            }
+        }
+    }
+    if !out.contains_key("input") || !out.contains_key("output") {
+        return Err(format!(
+            "quarantined models.dev rates: missing input or output rate on {provider}/{model}"
+        ));
+    }
+    Ok(out)
+}
+
+fn has_nonnegative_rates(providers: &Map<String, Value>) -> bool {
+    for (provider, models) in providers {
+        let Some(models) = models.as_object() else {
+            return false;
+        };
+        for (model, cost) in models {
+            let Some(cost) = cost.as_object() else {
+                return false;
+            };
+            if collect_model_rates(provider, model, cost).is_err() {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn parse_rates_snapshot(raw: &str) -> Option<RatesSnapshot> {
+    let parsed = parse_rates_raw(raw)?;
+    has_nonnegative_rates(&parsed.providers).then_some(parsed)
 }
 
 fn load_cached_rates() -> Option<RatesSnapshot> {
@@ -213,12 +333,144 @@ fn fetch_models_dev(timeout_secs: u64) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-/// Fetch the latest models.dev catalog and write the extracted rates atomically to the local cache.
-pub fn refresh_rates_cache(timeout_secs: u64) -> Result<Value> {
+fn effective_baseline(bundled: &RatesSnapshot, existing_cache: Option<&RatesSnapshot>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for provider in ["anthropic", "google", "openai"] {
+        let mut merged = bundled
+            .providers
+            .get(provider)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(cache) = existing_cache {
+            if let Some(cached_models) = cache.providers.get(provider).and_then(Value::as_object) {
+                if cache.date.as_str() > bundled.date.as_str() {
+                    for (m, v) in cached_models {
+                        merged.insert(m.clone(), v.clone());
+                    }
+                } else {
+                    for (m, v) in cached_models {
+                        merged.entry(m.clone()).or_insert_with(|| v.clone());
+                    }
+                }
+            }
+        }
+        out.insert(provider.into(), Value::Object(merged));
+    }
+    out
+}
+
+// spec[impl fuel.price.quarantine+2]
+fn validate_rates_update(
+    candidate: &RatesSnapshot,
+    baseline: &Map<String, Value>,
+    recent_models: &[(String, String)],
+) -> std::result::Result<(), String> {
+    let mut total_models = 0usize;
+    for provider in ["anthropic", "google", "openai"] {
+        let Some(models) = candidate.providers.get(provider).and_then(Value::as_object) else {
+            return Err(format!("quarantined models.dev rates: missing provider {provider}"));
+        };
+        let baseline_models = baseline.get(provider).and_then(Value::as_object);
+        for (model, cost_val) in models {
+            let Some(cost) = cost_val.as_object() else {
+                return Err(format!("quarantined models.dev rates: invalid cost record on {provider}/{model}"));
+            };
+            let next_rates = collect_model_rates(provider, model, cost)?;
+            let prev_rates = baseline_models
+                .and_then(|m| m.get(model))
+                .and_then(Value::as_object)
+                .and_then(|c| collect_model_rates(provider, model, c).ok());
+            for (field, &rate) in &next_rates {
+                if rate == 0 && prev_rates.as_ref().and_then(|p| p.get(field)).copied() != Some(0) {
+                    return Err(format!("quarantined models.dev rates: zero rate on {provider}/{model} ({field})"));
+                }
+                if let Some(&prev) = prev_rates.as_ref().and_then(|p| p.get(field)) {
+                    if prev > 0 && rate > 0 {
+                        if prev.checked_mul(MAX_RATE_RATIO).is_none_or(|limit| rate >= limit) {
+                            return Err(format!(
+                                "quarantined models.dev rates: >=100x rate spike on {provider}/{model} ({field})"
+                            ));
+                        }
+                        if rate.checked_mul(MAX_RATE_RATIO).is_none_or(|limit| prev >= limit) {
+                            return Err(format!(
+                                "quarantined models.dev rates: >=100x rate drop on {provider}/{model} ({field})"
+                            ));
+                        }
+                    }
+                }
+            }
+            total_models += 1;
+        }
+    }
+    if total_models == 0 {
+        return Err("quarantined models.dev rates: empty catalog".into());
+    }
+    for (provider, model) in recent_models {
+        if lookup_in_providers(baseline, provider, model).is_some() && lookup_in_providers(&candidate.providers, provider, model).is_none()
+        {
+            return Err(format!("quarantined models.dev rates: removed recent model {provider}/{model}"));
+        }
+    }
+    Ok(())
+}
+
+/// Validate extracted models.dev rates JSON against the bundled reference rates.
+pub fn validate_bundled_rates_json(rates_json: &str) -> Result<()> {
+    let Some(candidate) = parse_rates_raw(rates_json) else {
+        return value("invalid extracted rates JSON");
+    };
+    validate_rates_update(&candidate, &BUNDLED.providers, &[]).map_err(Error::Value)
+}
+
+fn recent_models_from_db_path(db_path: Option<&Path>) -> Vec<(String, String)> {
+    let Some(path) = db_path.filter(|p| p.is_file()) else {
+        return Vec::new();
+    };
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let Ok(db) = rusqlite::Connection::open_with_flags(path, flags) else {
+        return Vec::new();
+    };
+    crate::index::recent_models_in_use(&db).unwrap_or_default()
+}
+
+fn write_quarantined_rates(cache_path: &Path, date: &str, sha256: &str, reason: &str, providers: Map<String, Value>) -> Result<()> {
+    let quarantine_path = quarantine_path_for(cache_path);
+    if let Some(parent) = quarantine_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    let payload = py::object([
+        ("date", Value::String(date.to_owned())),
+        ("reason", Value::String(reason.to_owned())),
+        ("sha256", Value::String(sha256.to_owned())),
+        ("source", Value::String(MODELS_DEV_URL.into())),
+        ("providers", Value::Object(providers)),
+    ]);
+    let style = py::Style {
+        indent: Some(2),
+        ..py::DEFAULT.sorted()
+    };
+    let text = py::dumps(&payload, style) + "\n";
+    crate::index::atomic_write(&quarantine_path, |w| {
+        w.write_all(text.as_bytes())?;
+        Ok(())
+    })
+}
+
+fn refresh_rates_cache_with_recent(timeout_secs: u64, recent_models: &[(String, String)]) -> Result<Value> {
     let raw = fetch_models_dev(timeout_secs)?;
     let date = utc_today();
     let (json, sha256, models) = extract_rates_json(&raw, &date)?;
+    let Some(candidate) = parse_rates_raw(&json) else {
+        return value("invalid extracted models.dev rates");
+    };
     let path = rates_cache_path();
+    let existing_cache = fs::read_to_string(&path).ok().and_then(|s| parse_rates_snapshot(&s));
+    let baseline = effective_baseline(&BUNDLED, existing_cache.as_ref());
+    if let Err(reason) = validate_rates_update(&candidate, &baseline, recent_models) {
+        let _ = write_quarantined_rates(&path, &date, &sha256, &reason, candidate.providers);
+        return value(reason);
+    }
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
@@ -226,6 +478,7 @@ pub fn refresh_rates_cache(timeout_secs: u64) -> Result<Value> {
         w.write_all(json.as_bytes())?;
         Ok(())
     })?;
+    let _ = fs::remove_file(quarantine_path_for(&path));
     Ok(py::object([
         ("path", Value::String(crate::index::path_str(&path))),
         ("date", Value::String(date)),
@@ -234,9 +487,20 @@ pub fn refresh_rates_cache(timeout_secs: u64) -> Result<Value> {
     ]))
 }
 
+pub(crate) fn refresh_rates_cache_for_db(timeout_secs: u64, db_path: Option<&Path>) -> Result<Value> {
+    let recent = recent_models_from_db_path(db_path);
+    refresh_rates_cache_with_recent(timeout_secs, &recent)
+}
+
+/// Fetch the latest models.dev catalog and write the extracted rates atomically to the local cache.
+pub fn refresh_rates_cache(timeout_secs: u64) -> Result<Value> {
+    let default_db = PathBuf::from(crate::cli::database_path());
+    refresh_rates_cache_for_db(timeout_secs, Some(&default_db))
+}
+
 /// Best-effort cache refresh when `trail sync` indexes an unpriced model.
 /// Runs at most once per 6 hours with a 3-second timeout and fails silently when offline.
-pub(crate) fn maybe_auto_refresh_rates() {
+pub(crate) fn maybe_auto_refresh_rates(recent_models: &[(String, String)]) {
     if cfg!(test) || cache_disabled() || std::env::var_os("VAPOR_TRAIL_OFFLINE").is_some_and(|v| v == "1") {
         return;
     }
@@ -256,7 +520,7 @@ pub(crate) fn maybe_auto_refresh_rates() {
         let _ = fs::create_dir_all(parent);
     }
     let _ = fs::write(&stamp_path, b"");
-    let _ = refresh_rates_cache(3);
+    let _ = refresh_rates_cache_with_recent(3, recent_models);
 }
 
 /// A JSON rate as an exact fixed-point decimal, as Python's `Decimal` reads it.
@@ -636,5 +900,170 @@ mod tests {
         assert_eq!(parsed["date"], "2026-12-13");
         assert_eq!(parsed["providers"]["openai"]["gpt-6.3-astra"]["input"], 8);
         assert!(parsed["providers"]["google"]["imagen"].is_null());
+    }
+
+    // spec[verify fuel.price.quarantine+2]
+    #[test]
+    fn quarantine_bounds_reject_zero_negative_spikes_and_removed_recent_models() {
+        // Bundled reference catalog validates cleanly against itself with all bundled models active.
+        let mut all_bundled_recent = Vec::new();
+        for (provider, models) in &BUNDLED.providers {
+            for model in models.as_object().unwrap().keys() {
+                all_bundled_recent.push((provider.clone(), model.clone()));
+            }
+        }
+        assert!(validate_rates_update(&BUNDLED, &BUNDLED.providers, &all_bundled_recent).is_ok());
+
+        let baseline: Map<String, Value> = serde_json::from_value(json!({
+            "anthropic": {
+                "claude-sonnet-4-6": {
+                    "input": 3,
+                    "cache_read": 0.3,
+                    "cache_write": 3.75,
+                    "output": 15,
+                    "tiers": [
+                        {"tier": {"type": "context", "size": 200000}, "input": 6, "output": 22.5}
+                    ]
+                }
+            },
+            "google": {
+                "gemini-4-hydrogen": {"input": 1.5, "output": 7.5},
+                "gemini-embedding-001": {"input": 0.15, "output": 0}
+            },
+            "openai": {
+                "gpt-6.3-astra": {"input": 8, "output": 40}
+            }
+        }))
+        .unwrap();
+
+        let snap = |providers: Value| RatesSnapshot {
+            date: "2026-12-20".into(),
+            providers: providers.as_object().unwrap().clone(),
+        };
+
+        // 99x increase/decrease and newly added positive-rate model pass, even when an unknown
+        // newly released model (not in baseline) appears in recent_models.
+        let valid = snap(json!({
+            "anthropic": {
+                "claude-sonnet-4-6": {
+                    "input": 297,
+                    "cache_read": 0.3,
+                    "cache_write": 3.75,
+                    "output": 0.1516,
+                    "tiers": [
+                        {"tier": {"type": "context", "size": 200000}, "input": 6, "output": 22.5}
+                    ]
+                }
+            },
+            "google": {
+                "gemini-4-hydrogen": {"input": 1.5, "output": 7.5},
+                "gemini-embedding-001": {"input": 0.15, "output": 0}
+            },
+            "openai": {
+                "gpt-6.3-astra": {"input": 8, "output": 40},
+                "gpt-7-nova": {"input": 10, "output": 50}
+            }
+        }));
+        let recent = vec![
+            ("anthropic".to_owned(), "claude-sonnet-4-6".to_owned()),
+            ("anthropic".to_owned(), "claude-opus-99-unreleased".to_owned()),
+        ];
+        assert!(validate_rates_update(&valid, &baseline, &recent).is_ok());
+
+        // Exact 100x spike on existing model is quarantined.
+        let mut spike = valid.providers.clone();
+        spike["anthropic"]["claude-sonnet-4-6"]["input"] = json!(300);
+        let err = validate_rates_update(
+            &RatesSnapshot {
+                date: "2026-12-20".into(),
+                providers: spike,
+            },
+            &baseline,
+            &[],
+        )
+        .unwrap_err();
+        assert!(err.contains(">=100x rate spike"), "{err}");
+
+        // Exact 100x drop on existing model is quarantined.
+        let mut drop_100x = valid.providers.clone();
+        drop_100x["anthropic"]["claude-sonnet-4-6"]["output"] = json!(0.15);
+        let err = validate_rates_update(
+            &RatesSnapshot {
+                date: "2026-12-20".into(),
+                providers: drop_100x,
+            },
+            &baseline,
+            &[],
+        )
+        .unwrap_err();
+        assert!(err.contains(">=100x rate drop"), "{err}");
+
+        // Tier >= 100x spike is quarantined.
+        let mut tier_spike = valid.providers.clone();
+        tier_spike["anthropic"]["claude-sonnet-4-6"]["tiers"][0]["input"] = json!(600);
+        let err = validate_rates_update(
+            &RatesSnapshot {
+                date: "2026-12-20".into(),
+                providers: tier_spike,
+            },
+            &baseline,
+            &[],
+        )
+        .unwrap_err();
+        assert!(err.contains(">=100x rate spike"), "{err}");
+
+        // Zero rate introduced on an existing paid model is quarantined.
+        let mut zero_existing = valid.providers.clone();
+        zero_existing["openai"]["gpt-6.3-astra"]["input"] = json!(0);
+        let err = validate_rates_update(
+            &RatesSnapshot {
+                date: "2026-12-20".into(),
+                providers: zero_existing,
+            },
+            &baseline,
+            &[],
+        )
+        .unwrap_err();
+        assert!(err.contains("zero rate"), "{err}");
+
+        // Zero rate on a newly added model is quarantined.
+        let mut zero_new = valid.providers.clone();
+        zero_new["openai"]["gpt-7-free"] = json!({"input": 0, "output": 10});
+        let err = validate_rates_update(
+            &RatesSnapshot {
+                date: "2026-12-20".into(),
+                providers: zero_new,
+            },
+            &baseline,
+            &[],
+        )
+        .unwrap_err();
+        assert!(err.contains("zero rate"), "{err}");
+
+        // Negative rate anywhere is quarantined (and also rejected by parse_rates_snapshot).
+        let mut neg = valid.providers.clone();
+        neg["google"]["gemini-4-hydrogen"]["output"] = json!(-0.5);
+        let neg_snap = RatesSnapshot {
+            date: "2026-12-20".into(),
+            providers: neg.clone(),
+        };
+        let err = validate_rates_update(&neg_snap, &baseline, &[]).unwrap_err();
+        assert!(err.contains("negative rate"), "{err}");
+        let neg_raw = serde_json::to_string(&json!({"date": "2026-12-20", "providers": neg})).unwrap();
+        assert!(parse_rates_snapshot(&neg_raw).is_none());
+
+        // Removing a model in recent use (including effort-suffixed Google model IDs) is quarantined.
+        let mut removed = valid.providers.clone();
+        removed["google"].as_object_mut().unwrap().remove("gemini-4-hydrogen");
+        let err = validate_rates_update(
+            &RatesSnapshot {
+                date: "2026-12-20".into(),
+                providers: removed,
+            },
+            &baseline,
+            &[("google".to_owned(), "gemini-4-hydrogen-high".to_owned())],
+        )
+        .unwrap_err();
+        assert!(err.contains("removed recent model"), "{err}");
     }
 }

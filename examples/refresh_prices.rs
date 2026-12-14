@@ -21,5 +21,8 @@ fn main() {
         source = plain;
     }
     let (json, _, _) = vapor_trail::pricing::extract_rates_json(&source, &date).expect("extract rates");
+    if !args.iter().any(|a| a == "--allow-quarantined") {
+        vapor_trail::pricing::validate_bundled_rates_json(&json).expect("validate rates bounds");
+    }
     std::fs::write(&out, json).expect("write rates");
 }

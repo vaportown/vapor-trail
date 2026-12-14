@@ -11,7 +11,7 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use rusqlite::Connection;
 use serde_json::Value;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LICENSE: &str = include_str!("../LICENSE");
@@ -659,7 +659,10 @@ where
     let result = if name == "licenses" {
         write!(out, "{}\n{}", LICENSE, LICENSE_MODELS_DEV).map_err(Error::from)
     } else if name == "refresh-prices" {
-        crate::pricing::refresh_rates_cache(5).and_then(|report| print(&mut out, &report))
+        let db_path = s(&matches, "db")
+            .map(|p| index::normalize(Path::new(&p)))
+            .unwrap_or_else(|| PathBuf::from(database_path()));
+        crate::pricing::refresh_rates_cache_for_db(5, Some(&db_path)).and_then(|report| print(&mut out, &report))
     } else if name == "session-waits" && sub.get_flag("events-page") {
         crate::session_waits::host(
             std::io::stdin().lock(),

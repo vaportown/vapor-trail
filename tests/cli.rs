@@ -1054,3 +1054,196 @@ fn rates_cache_overlay_and_refresh_prices_command() {
     let body: Value = serde_json::from_slice(&unpriced.stdout).unwrap();
     assert_eq!(body, json!({"microfuel": null, "reason": "unpriced_call"}));
 }
+
+// spec[verify fuel.price.quarantine+2]
+#[test]
+fn refresh_prices_quarantines_corrupt_rates_and_keeps_last_valid_cache() {
+    use serde_json::{json, Value};
+    let home = Scratch::new();
+    let cache = home.0.join("cache/rates.json");
+    let quarantine = home.0.join("cache/rates.quarantined.json");
+    let catalog = home.0.join("models-dev.json");
+    let db = home.0.join("trail.sqlite3");
+    let transcript = home.0.join("session.jsonl");
+    fs::write(
+        &transcript,
+        concat!(
+            r#"{"type":"user","sessionId":"s-q1","timestamp":"2026-12-13T12:00:00Z","message":{"role":"user","content":"Check prices"}}"#,
+            "\n",
+            r#"{"type":"assistant","sessionId":"s-q1","timestamp":"2026-12-13T12:00:02Z","message":{"id":"msg_q1","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":100,"output_tokens":20}}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_trail");
+    let synced = Command::new(bin)
+        .env("HOME", &home.0)
+        .env("VAPOR_TRAIL_OFFLINE", "1")
+        .arg("--db")
+        .arg(&db)
+        .args(["sync", "--claude"])
+        .arg(&transcript)
+        .output()
+        .unwrap();
+    assert!(synced.status.success(), "{}", text(&synced.stderr));
+
+    // Seed an initial valid cache with claude-sonnet-4-6 and gemini-5-krypton.
+    let write_catalog = |doc: Value| {
+        fs::write(&catalog, serde_json::to_vec(&doc).unwrap()).unwrap();
+    };
+    write_catalog(json!({
+        "anthropic": {"models": {
+            "claude-sonnet-4-6": {"cost": {"input": 3, "cache_read": 0.3, "cache_write": 3.75, "output": 15}, "modalities": {"output": ["text"]}}
+        }},
+        "google": {"models": {
+            "gemini-5-krypton": {"cost": {"input": 4, "output": 20}, "modalities": {"output": ["text"]}}
+        }},
+        "openai": {"models": {}}
+    }));
+    let url = format!("file://{}", catalog.display());
+    let initial = Command::new(bin)
+        .env("HOME", &home.0)
+        .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+        .env("VAPOR_TRAIL_MODELS_DEV_URL", &url)
+        .arg("--db")
+        .arg(&db)
+        .arg("refresh-prices")
+        .output()
+        .unwrap();
+    assert!(initial.status.success(), "{}", text(&initial.stderr));
+    let good_cache_bytes = fs::read(&cache).unwrap();
+
+    let price_helper = |provider: &str, model: &str| -> Value {
+        let report = json!({"provider": provider, "model": model, "input": 1000, "cache_read": 0, "cache_write": 0, "output": 100});
+        let mut child = Command::new(bin)
+            .env("HOME", &home.0)
+            .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+            .arg("helper-receipt")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(report.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    // 1. A 100x spike on claude-sonnet-4-6 (plus a brand-new gpt-8-unreleased model) is quarantined.
+    write_catalog(json!({
+        "anthropic": {"models": {
+            "claude-sonnet-4-6": {"cost": {"input": 300, "cache_read": 0.3, "cache_write": 3.75, "output": 15}, "modalities": {"output": ["text"]}}
+        }},
+        "google": {"models": {
+            "gemini-5-krypton": {"cost": {"input": 4, "output": 20}, "modalities": {"output": ["text"]}}
+        }},
+        "openai": {"models": {
+            "gpt-8-unreleased": {"cost": {"input": 5, "output": 25}, "modalities": {"output": ["text"]}}
+        }}
+    }));
+    let quarantined = Command::new(bin)
+        .env("HOME", &home.0)
+        .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+        .env("VAPOR_TRAIL_MODELS_DEV_URL", &url)
+        .arg("--db")
+        .arg(&db)
+        .arg("refresh-prices")
+        .output()
+        .unwrap();
+    assert_eq!(quarantined.status.code(), Some(1));
+    assert_eq!(fs::read(&cache).unwrap(), good_cache_bytes);
+    let q_doc: Value = serde_json::from_slice(&fs::read(&quarantine).unwrap()).unwrap();
+    assert!(q_doc["reason"].as_str().unwrap_or("").contains(">=100x rate spike"), "{q_doc}");
+    // Last valid snapshot stays active; unknown newly released model stays unpriced.
+    assert_eq!(
+        price_helper("google", "gemini-5-krypton"),
+        json!({"microfuel": 600000, "basis": vapor_trail::pricing::BASIS})
+    );
+    assert_eq!(
+        price_helper("openai", "gpt-8-unreleased"),
+        json!({"microfuel": null, "reason": "unpriced_call"})
+    );
+
+    // 2. Zero or negative rate is quarantined.
+    write_catalog(json!({
+        "anthropic": {"models": {
+            "claude-sonnet-4-6": {"cost": {"input": 0, "cache_read": 0.3, "cache_write": 3.75, "output": 15}, "modalities": {"output": ["text"]}}
+        }},
+        "google": {"models": {
+            "gemini-5-krypton": {"cost": {"input": 4, "output": 20}, "modalities": {"output": ["text"]}}
+        }},
+        "openai": {"models": {}}
+    }));
+    let zero_run = Command::new(bin)
+        .env("HOME", &home.0)
+        .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+        .env("VAPOR_TRAIL_MODELS_DEV_URL", &url)
+        .arg("--db")
+        .arg(&db)
+        .arg("refresh-prices")
+        .output()
+        .unwrap();
+    assert_eq!(zero_run.status.code(), Some(1));
+    assert_eq!(fs::read(&cache).unwrap(), good_cache_bytes);
+
+    // 3. Removing claude-sonnet-4-6 while it is in recent use in db is quarantined.
+    write_catalog(json!({
+        "anthropic": {"models": {}},
+        "google": {"models": {
+            "gemini-5-krypton": {"cost": {"input": 4, "output": 20}, "modalities": {"output": ["text"]}}
+        }},
+        "openai": {"models": {
+            "gpt-8-unreleased": {"cost": {"input": 5, "output": 25}, "modalities": {"output": ["text"]}}
+        }}
+    }));
+    let removed_run = Command::new(bin)
+        .env("HOME", &home.0)
+        .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+        .env("VAPOR_TRAIL_MODELS_DEV_URL", &url)
+        .arg("--db")
+        .arg(&db)
+        .arg("refresh-prices")
+        .output()
+        .unwrap();
+    assert_eq!(removed_run.status.code(), Some(1));
+    assert_eq!(fs::read(&cache).unwrap(), good_cache_bytes);
+    let q_doc: Value = serde_json::from_slice(&fs::read(&quarantine).unwrap()).unwrap();
+    assert!(
+        q_doc["reason"]
+            .as_str()
+            .unwrap_or("")
+            .contains("removed recent model anthropic/claude-sonnet-4-6"),
+        "{q_doc}"
+    );
+
+    // 4. Once a valid catalog arrives, refresh-prices activates it, clears quarantine, and prices gpt-8-unreleased.
+    write_catalog(json!({
+        "anthropic": {"models": {
+            "claude-sonnet-4-6": {"cost": {"input": 3, "cache_read": 0.3, "cache_write": 3.75, "output": 15}, "modalities": {"output": ["text"]}}
+        }},
+        "google": {"models": {
+            "gemini-5-krypton": {"cost": {"input": 4, "output": 20}, "modalities": {"output": ["text"]}}
+        }},
+        "openai": {"models": {
+            "gpt-8-unreleased": {"cost": {"input": 5, "output": 25}, "modalities": {"output": ["text"]}}
+        }}
+    }));
+    let recovered = Command::new(bin)
+        .env("HOME", &home.0)
+        .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+        .env("VAPOR_TRAIL_MODELS_DEV_URL", &url)
+        .arg("--db")
+        .arg(&db)
+        .arg("refresh-prices")
+        .output()
+        .unwrap();
+    assert!(recovered.status.success(), "{}", text(&recovered.stderr));
+    assert!(!quarantine.exists());
+    // 1000*5 + 100*25 = 7500 -> 750000 microfuel
+    assert_eq!(
+        price_helper("openai", "gpt-8-unreleased"),
+        json!({"microfuel": 750000, "basis": vapor_trail::pricing::BASIS})
+    );
+}
