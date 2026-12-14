@@ -104,8 +104,8 @@
   "release.citation": {
     "assessment": "supported",
     "date": "2026-12-14",
-    "evidence": "Cargo.toml and CITATION.cff both set version \"0.6.8\" with date-released \"2026-12-14\" UTC, target/release/trail --version prints \"vapor-trail 0.6.8\", and tests/cli.rs citation_names_the_package_version passes.",
-    "fingerprint": "6faa1a588121cdf4810e937ba829742024986ff60b231b48f1fb542c3c5dd6db"
+    "evidence": "Cargo.toml and CITATION.cff both declare version 0.6.9 with date-released 2026-12-14 matching today's UTC date, target/release/trail --version printed vapor-trail 0.6.9, and cargo test --test cli citation_names_the_package_version passed.",
+    "fingerprint": "950fbb4fbabfc815afc3fb2639d8d6080455823cefb1926e297e780e50e51c5d"
   },
   "replay.source": {
     "assessment": "supported",
