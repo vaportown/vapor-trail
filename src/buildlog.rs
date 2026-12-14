@@ -14,11 +14,13 @@ use indexmap::IndexMap;
 use regex::Regex;
 use rusqlite::Connection;
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 const SCOPE: &str = "vapor-trail.buildlog.scope.v1";
 const FORMAT: &str = "vapor-trail.buildlog.scoped.v1";
+const SCOPE_V2: &str = "vapor-trail.buildlog.scope.v2";
+const FORMAT_V2: &str = "vapor-trail.buildlog.scoped.v2";
 const MAX_SAFE: i64 = (1 << 53) - 1;
 
 static SHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-f0-9]{64}\z").unwrap());
@@ -27,6 +29,7 @@ static EXCHANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^e_[a-f0-9]{24}
 static CODEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^codex:[a-f0-9]{24}\z").unwrap());
 static CLAUDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^claude:[a-f0-9]{24}\z").unwrap());
 static AGY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-f0-9]{6}\z").unwrap());
+static AGY_SID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^antigravity:[a-f0-9]{24}\z").unwrap());
 
 fn strict_keys(v: &Value, keys: &[&str]) -> Result<()> {
     let Some(map) = v.as_object() else {
@@ -70,9 +73,10 @@ fn rows(db: &Connection, sql: &str, values: impl IntoIterator<Item = String>) ->
 
 type Boundary = (String, String, i64);
 
-fn read_scope(scope: &Value) -> Result<IndexMap<Boundary, Map<String, Value>>> {
+fn read_scope(scope: &Value, v2: bool) -> Result<IndexMap<Boundary, Map<String, Value>>> {
     strict_keys(scope, &["schema", "eventsSha256", "events"])?;
-    if scope["schema"].as_str() != Some(SCOPE) || !SHA.is_match(&py::str_of(&scope["eventsSha256"])) {
+    let expected_schema = if v2 { SCOPE_V2 } else { SCOPE };
+    if scope["schema"].as_str() != Some(expected_schema) || !SHA.is_match(&py::str_of(&scope["eventsSha256"])) {
         return value("Invalid Buildlog scope version or digest.");
     }
     let Some(events) = scope["events"].as_array() else {
@@ -80,8 +84,14 @@ fn read_scope(scope: &Value) -> Result<IndexMap<Boundary, Map<String, Value>>> {
     };
     let mut boundaries = IndexMap::new();
     let mut identities = HashSet::new();
+    let mut seen_workers = HashSet::new();
     for event in events {
-        strict_keys(event, &["id", "provider", "sessionKey", "startMs", "endMs"])?;
+        let has_workers = v2 && event.as_object().is_some_and(|m| m.contains_key("workers"));
+        if has_workers {
+            strict_keys(event, &["id", "provider", "sessionKey", "startMs", "endMs", "workers"])?;
+        } else {
+            strict_keys(event, &["id", "provider", "sessionKey", "startMs", "endMs"])?;
+        }
         let session = event["sessionKey"].as_str();
         let (start, end) = (integer(&event["startMs"]), integer(&event["endMs"]));
         let provider = event["provider"].as_str();
@@ -106,7 +116,30 @@ fn read_scope(scope: &Value) -> Result<IndexMap<Boundary, Map<String, Value>>> {
         if !valid {
             return value("Invalid public Buildlog turn boundary.");
         }
-        let boundary = (provider.unwrap().to_owned(), session.unwrap().to_owned(), start.unwrap());
+        let (a, b) = (start.unwrap(), end.unwrap());
+        if has_workers {
+            let Some(workers) = event["workers"].as_array() else {
+                return value("Invalid Buildlog worker list.");
+            };
+            if !workers.is_empty() && provider != Some("antigravity") {
+                return value("Explicit Buildlog worker links require an Antigravity parent turn.");
+            }
+            for worker in workers {
+                strict_keys(worker, &["sessionId", "startMs"])?;
+                let wsid = worker["sessionId"].as_str();
+                let wstart = integer(&worker["startMs"]);
+                let Some(wsid) = wsid.filter(|s| AGY_SID.is_match(s)) else {
+                    return value("Invalid Buildlog worker session identifier.");
+                };
+                if !wstart.is_some_and(|ws| a <= ws && ws <= b) {
+                    return value("Invalid Buildlog worker spawn boundary.");
+                }
+                if !seen_workers.insert(wsid.to_owned()) {
+                    return value("Ambiguous Buildlog worker session link.");
+                }
+            }
+        }
+        let boundary = (provider.unwrap().to_owned(), session.unwrap().to_owned(), a);
         let id = id.unwrap().to_owned();
         if boundaries.contains_key(&boundary) || identities.contains(&id) {
             return value("Ambiguous Buildlog turn boundary.");
@@ -203,11 +236,14 @@ fn admitted_events(db: &Connection, scope: &Value) -> Result<Value> {
             Value::Object(m)
         })
         .collect();
-    read_scope(&object([
-        ("schema", Value::String(SCOPE.into())),
-        ("eventsSha256", Value::String("0".repeat(64))),
-        ("events", Value::Array(check)),
-    ]))?;
+    read_scope(
+        &object([
+            ("schema", Value::String(SCOPE.into())),
+            ("eventsSha256", Value::String("0".repeat(64))),
+            ("events", Value::Array(check)),
+        ]),
+        false,
+    )?;
     Ok(object([
         ("schema", Value::String("vapor-trail.buildlog.admitted.v1".into())),
         ("events", Value::Array(events.into_iter().map(Value::Object).collect())),
@@ -216,10 +252,12 @@ fn admitted_events(db: &Connection, scope: &Value) -> Result<Value> {
 
 pub fn scoped_export(db: &Connection, scope: &Value) -> Result<Value> {
     db.execute_batch("SAVEPOINT buildlog_capture")?;
-    let result = if scope.get("schema").and_then(Value::as_str) == Some("vapor-trail.buildlog.admission.v1") {
+    let schema = scope.get("schema").and_then(Value::as_str);
+    let result = if schema == Some("vapor-trail.buildlog.admission.v1") {
         admitted_events(db, scope)
     } else {
-        read_scope(scope).and_then(|b| export_snapshot(db, scope, &b))
+        let v2 = schema == Some(SCOPE_V2);
+        read_scope(scope, v2).and_then(|b| export_snapshot(db, scope, &b, v2))
     };
     db.execute_batch("RELEASE buildlog_capture")?;
     result
@@ -245,16 +283,35 @@ fn receipt(id: &str) -> Map<String, Value> {
     .clone()
 }
 
+fn hour_bucket(hour_ms: i64) -> Map<String, Value> {
+    object([
+        ("hourMs", Value::from(hour_ms)),
+        ("calls", Value::from(0)),
+        ("workerCalls", Value::from(0)),
+        ("pricedCalls", Value::from(0)),
+        ("microfuel", Value::Null),
+        ("tokenRecords", Value::from(0)),
+        ("inputTokens", Value::from(0)),
+        ("cachedInputTokens", Value::from(0)),
+        ("outputTokens", Value::from(0)),
+    ])
+    .as_object()
+    .unwrap()
+    .clone()
+}
+
 fn bump(m: &mut Map<String, Value>, k: &str, n: i64) {
     let v = m.get(k).and_then(Value::as_i64).unwrap_or(0) + n;
     m.insert(k.into(), Value::from(v));
 }
 
-fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundary, Map<String, Value>>) -> Result<Value> {
+fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundary, Map<String, Value>>, v2: bool) -> Result<Value> {
     let mut receipts: HashMap<String, Map<String, Value>> = HashMap::new();
+    let mut hours_by_event: HashMap<String, BTreeMap<i64, Map<String, Value>>> = HashMap::new();
     let mut parent_exchanges: IndexMap<String, Map<String, Value>> = IndexMap::new();
     let mut root_turns: IndexMap<(String, String), Option<Map<String, Value>>> = IndexMap::new();
     let mut repeated_roots: HashSet<(String, String)> = HashSet::new();
+    let mut claude_turns: HashMap<String, Vec<(i64, i64, Map<String, Value>)>> = HashMap::new();
     let mut session_ids: HashMap<String, Value> = HashMap::new();
     let session_keys: Vec<String> = {
         let mut seen = Vec::new();
@@ -297,8 +354,19 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
         if receipts.contains_key(&event_id) {
             return value("More than one source exchange matches a reviewed turn.");
         }
+        if v2 && parent["harness"].as_str() == Some("claude") {
+            let t_start = event["startMs"].as_i64().unwrap_or(0);
+            let t_end = event["endMs"].as_i64().unwrap_or(0);
+            claude_turns
+                .entry(py::str_of(&parent["session_id"]))
+                .or_default()
+                .push((t_start, t_end, event.clone()));
+        }
         parent_exchanges.insert(py::str_of(&parent["id"]), event);
         receipts.insert(event_id.clone(), receipt(&event_id));
+    }
+    for turns in claude_turns.values_mut() {
+        turns.sort_by(|a, b| (a.0, a.2["id"].as_str()).cmp(&(b.0, b.2["id"].as_str())));
     }
     // A direct worker link requires BOTH a matching parent session and a matching
     // root turn on the usage record. Timing or nearby launches alone cannot admit it.
@@ -325,6 +393,82 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
     for w in workers {
         worker_parent.insert(py::str_of(&w["id"]), w["parent_session"].clone());
     }
+    let mut direct_workers: IndexMap<String, (Map<String, Value>, i64, i64)> = IndexMap::new();
+    if v2 {
+        if !claude_turns.is_empty() {
+            let mut claude_parents: Vec<String> = claude_turns.keys().cloned().collect();
+            claude_parents.sort();
+            let cworkers = rows(
+                db,
+                "
+                SELECT id, parent_session, started FROM trail_exchanges
+                WHERE kind='worker' AND harness='claude'
+                AND parent_session IN (SELECT value FROM json_each(?))
+            ",
+                claude_parents,
+            )?;
+            for w in cworkers {
+                let Some(spawn_ms) = ms(&w["started"]).filter(|s| *s <= cutoff) else {
+                    continue;
+                };
+                let parent_sid = py::str_of(&w["parent_session"]);
+                if let Some((_, _, ev)) = claude_turns
+                    .get(&parent_sid)
+                    .and_then(|turns| turns.iter().rfind(|(s, e, _)| *s <= spawn_ms && spawn_ms <= *e))
+                {
+                    direct_workers.insert(py::str_of(&w["id"]), (ev.clone(), spawn_ms, cutoff));
+                }
+            }
+        }
+        let known_parent_sids: HashSet<String> = session_ids.values().map(py::str_of).collect();
+        let mut agy_links: IndexMap<String, (i64, Map<String, Value>)> = IndexMap::new();
+        for ev in boundaries.values() {
+            if let Some(list) = ev.get("workers").and_then(Value::as_array) {
+                for w in list {
+                    let wsid = py::str_of(&w["sessionId"]);
+                    if known_parent_sids.contains(&wsid) {
+                        return value("A parent session cannot also be linked as a worker.");
+                    }
+                    let wstart = integer(&w["startMs"]).unwrap_or(0);
+                    agy_links.insert(wsid, (wstart, ev.clone()));
+                }
+            }
+        }
+        if !agy_links.is_empty() {
+            let agy_exchanges = rows(
+                db,
+                "
+                SELECT id, session_id, started, words, chars FROM trail_exchanges
+                WHERE harness='antigravity'
+                AND session_id IN (SELECT value FROM json_each(?))
+            ",
+                agy_links.keys().cloned(),
+            )?;
+            let mut takeover_by_sid: HashMap<String, i64> = HashMap::new();
+            let mut unattributed_ids: HashSet<(String, String)> = HashSet::new();
+            for ex in agy_exchanges {
+                let sid = py::str_of(&ex["session_id"]);
+                let words = integer(&ex["words"]).unwrap_or(0);
+                let chars = integer(&ex["chars"]).unwrap_or(0);
+                if words > 0 || chars > 0 {
+                    if let Some(t) = ms(&ex["started"]) {
+                        takeover_by_sid.entry(sid).and_modify(|cur| *cur = (*cur).min(t)).or_insert(t);
+                    }
+                } else {
+                    unattributed_ids.insert((sid, py::str_of(&ex["id"])));
+                }
+            }
+            for (wsid, (wstart, ev)) in agy_links {
+                let expected_id = format!("e_{}", crate::parser::key(&[&wsid, "unattributed"]));
+                if unattributed_ids.contains(&(wsid.clone(), expected_id.clone())) {
+                    let limit = takeover_by_sid.get(&wsid).map_or(cutoff, |t| cutoff.min(*t - 1));
+                    if limit >= wstart {
+                        direct_workers.insert(expected_id, (ev, wstart, limit));
+                    }
+                }
+            }
+        }
+    }
     let available: HashSet<String> = db
         .prepare("PRAGMA table_info(trail_usage)")?
         .query_map([], |r| r.get::<_, String>(1))?
@@ -345,7 +489,13 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
     if available.contains("cache_write_12h") {
         columns.push("cache_write_12h");
     }
-    let ids: Vec<String> = parent_exchanges.keys().chain(worker_parent.keys()).cloned().collect();
+    let mut ids: Vec<String> = Vec::new();
+    let mut seen_ids = HashSet::new();
+    for id in parent_exchanges.keys().chain(worker_parent.keys()).chain(direct_workers.keys()) {
+        if seen_ids.insert(id.clone()) {
+            ids.push(id.clone());
+        }
+    }
     let usage = rows(
         db,
         &format!(
@@ -359,26 +509,40 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
     )?;
     for row in usage {
         let exchange = py::str_of(&row["exchange_id"]);
-        let parent = parent_exchanges.get(&exchange);
-        let worker = parent.is_none();
-        let event = match parent {
-            Some(p) => Some(p),
-            None => worker_parent
-                .get(&exchange)
-                .and_then(|session| root_turns.get(&(py::str_of(session), py::str_of(&row["root_turn"])))),
-        };
         let stamp = ms(&row["timestamp"]);
-        let Some(event) = event else { continue };
         let Some(stamp) = stamp else { continue };
-        let start = event["startMs"].as_i64().unwrap_or(0);
-        let limit = if worker { cutoff } else { event["endMs"].as_i64().unwrap_or(0) };
+        let matched = if let Some(p) = parent_exchanges.get(&exchange) {
+            Some((p, false, p["startMs"].as_i64().unwrap_or(0), p["endMs"].as_i64().unwrap_or(0)))
+        } else if let Some((ev, wstart, wlimit)) = direct_workers.get(&exchange) {
+            Some((ev, true, *wstart, *wlimit))
+        } else {
+            worker_parent
+                .get(&exchange)
+                .and_then(|session| root_turns.get(&(py::str_of(session), py::str_of(&row["root_turn"]))))
+                .map(|ev| (ev, true, ev["startMs"].as_i64().unwrap_or(0), cutoff))
+        };
+        let Some((event, worker, start, limit)) = matched else {
+            continue;
+        };
         if !(start <= stamp && stamp <= limit) {
             continue;
         }
         let event_id = py::str_of(&event["id"]);
         let result = receipts.get_mut(&event_id).expect("receipt for admitted event");
+        let hour_ms = stamp.div_euclid(3_600_000) * 3_600_000;
+        let mut hbucket = v2.then(|| {
+            hours_by_event
+                .entry(event_id.clone())
+                .or_default()
+                .entry(hour_ms)
+                .or_insert_with(|| hour_bucket(hour_ms))
+        });
         bump(result, "calls", 1);
         bump(result, "workerCalls", i64::from(worker));
+        if let Some(hb) = hbucket.as_deref_mut() {
+            bump(hb, "calls", 1);
+            bump(hb, "workerCalls", i64::from(worker));
+        }
         let buckets: Vec<Option<i64>> = ["input", "cache_read", "cache_write", "output"]
             .iter()
             .map(|k| row.get(*k).and_then(integer))
@@ -389,6 +553,12 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
             bump(result, "inputTokens", fresh + cached + written);
             bump(result, "cachedInputTokens", cached);
             bump(result, "outputTokens", output);
+            if let Some(hb) = hbucket.as_deref_mut() {
+                bump(hb, "tokenRecords", 1);
+                bump(hb, "inputTokens", fresh + cached + written);
+                bump(hb, "cachedInputTokens", cached);
+                bump(hb, "outputTokens", output);
+            }
         }
         if let Some(fuel) = price_call(&row) {
             if !(0..=MAX_SAFE).contains(&fuel) {
@@ -399,6 +569,11 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
             result.insert("microfuel".into(), Value::from(total));
             if !(0..=MAX_SAFE).contains(&total) {
                 return value("Fuel exceeds the public integer range.");
+            }
+            if let Some(hb) = hbucket {
+                bump(hb, "pricedCalls", 1);
+                let htotal = hb.get("microfuel").and_then(Value::as_i64).unwrap_or(0) + fuel;
+                hb.insert("microfuel".into(), Value::from(htotal));
             }
         }
     }
@@ -424,6 +599,15 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
             bump(result, "toolMs", ended - started);
         }
     }
+    if v2 {
+        for (event_id, rec) in &mut receipts {
+            let hours: Vec<Value> = hours_by_event
+                .remove(event_id)
+                .map(|m| m.into_values().map(Value::Object).collect())
+                .unwrap_or_default();
+            rec.insert("hours".into(), Value::Array(hours));
+        }
+    }
     let ordered: Vec<Value> = scope["events"]
         .as_array()
         .into_iter()
@@ -431,7 +615,7 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
         .filter_map(|e| receipts.get(&py::str_of(&e["id"])).cloned().map(Value::Object))
         .collect();
     Ok(object([
-        ("schema", Value::String(FORMAT.into())),
+        ("schema", Value::String(if v2 { FORMAT_V2 } else { FORMAT }.into())),
         ("eventsSha256", scope["eventsSha256"].clone()),
         ("basis", Value::String(BASIS.into())),
         ("receipts", Value::Array(ordered)),

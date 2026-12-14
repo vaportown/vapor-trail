@@ -368,7 +368,10 @@ fn is_hex64(name: &str) -> bool {
 }
 
 pub fn default_roots() -> Vec<(&'static str, PathBuf)> {
-    let home = home();
+    default_roots_for(&home())
+}
+
+pub(crate) fn default_roots_for(home: &Path) -> Vec<(&'static str, PathBuf)> {
     let mut roots: Vec<(&'static str, PathBuf)> = ["sessions", "archived_sessions"]
         .iter()
         .map(|d| ("codex", home.join(".codex").join(d)))
@@ -390,6 +393,32 @@ pub fn default_roots() -> Vec<(&'static str, PathBuf)> {
                     if harness == "codex" {
                         roots.push((harness, profile.join("home/archived_sessions")));
                     }
+                }
+            }
+        }
+    }
+    let vapor_profiles = home.join(".config/vapor/profiles");
+    if !is_symlink(&home.join(".config")) && !is_symlink(&home.join(".config/vapor")) && !is_symlink(&vapor_profiles) {
+        for (harness, subdir) in [("codex", "codex"), ("claude", "claude")] {
+            let directory = vapor_profiles.join(subdir);
+            if is_symlink(&directory) {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&directory) else { continue };
+            let mut profiles: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+            profiles.sort();
+            for profile in profiles {
+                let Some(name) = profile.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if name.starts_with('.') || is_symlink(&profile) || !fs::metadata(&profile).map(|m| m.is_dir()).unwrap_or(false) {
+                    continue;
+                }
+                if harness == "codex" {
+                    roots.push(("codex", profile.join("sessions")));
+                    roots.push(("codex", profile.join("archived_sessions")));
+                } else {
+                    roots.push(("claude", profile.join("projects")));
                 }
             }
         }

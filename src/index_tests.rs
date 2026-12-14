@@ -590,3 +590,226 @@ fn history_source_version_rejects_an_append_replacement_or_symlink() {
     fs::copy(&moved, &path).unwrap();
     assert!(!history_source_unchanged(&path, &descriptor, &second).unwrap());
 }
+
+#[test]
+fn default_roots_include_vapor_managed_profiles_and_reject_symlinks() {
+    let home = Scratch::new();
+    let codex_profile = home.0.join(".config/vapor/profiles/codex/codex-5-2");
+    let claude_profile = home.0.join(".config/vapor/profiles/claude/work");
+    let hidden_profile = home.0.join(".config/vapor/profiles/codex/.staging");
+    let external = Scratch::new();
+    fs::create_dir_all(&codex_profile).unwrap();
+    fs::create_dir_all(&claude_profile).unwrap();
+    fs::create_dir_all(&hidden_profile).unwrap();
+    fs::write(home.0.join(".config/vapor/profiles/codex/notes.txt"), b"x").unwrap();
+    std::os::unix::fs::symlink(&external.0, home.0.join(".config/vapor/profiles/codex/linked")).unwrap();
+
+    let roots = default_roots_for(&home.0);
+    assert!(roots.contains(&("codex", codex_profile.join("sessions"))));
+    assert!(roots.contains(&("codex", codex_profile.join("archived_sessions"))));
+    assert!(roots.contains(&("claude", claude_profile.join("projects"))));
+    assert!(!roots.iter().any(|(_, p)| p.starts_with(&hidden_profile)));
+    assert!(!roots.iter().any(|(_, p)| p.to_string_lossy().contains("linked")));
+}
+
+#[test]
+fn buildlog_v2_exports_hourly_buckets_and_claude_and_antigravity_workers() {
+    use crate::buildlog::scoped_export;
+    let dir = Scratch::new();
+    let db = open_db(&path_str(&dir.0.join("store.sqlite3"))).unwrap();
+
+    // 1. Claude parent turn spanning a day boundary + sidechain Claude worker.
+    let claude_sid = "11111111-1111-4111-8111-111111111111";
+    fs::create_dir_all(dir.0.join("projects/proj")).unwrap();
+    let claude_parent = dir.write(
+        "projects/proj/parent.jsonl",
+        &[
+            json!({"type":"user","sessionId":claude_sid,"timestamp":"2026-12-12T23:30:00.000Z","message":{"role":"user","content":"Ship vapor fix"}}),
+            json!({"type":"assistant","sessionId":claude_sid,"timestamp":"2026-12-12T23:40:00.000Z","message":{"id":"m1","role":"assistant","model":"claude-fable-5-2","content":[{"type":"text","text":"Working"}],"usage":{"input_tokens":1000,"cache_read_input_tokens":2000,"cache_creation_input_tokens":0,"output_tokens":100}}}),
+            json!({"type":"assistant","sessionId":claude_sid,"timestamp":"2026-12-13T00:15:00.000Z","message":{"id":"m2","role":"assistant","model":"claude-fable-5-2","stop_reason":"end_turn","content":[{"type":"text","text":"Done"}],"usage":{"input_tokens":500,"cache_read_input_tokens":3000,"cache_creation_input_tokens":0,"output_tokens":200}}}),
+        ],
+        false,
+    );
+    let claude_worker = dir.write(
+        "projects/proj/agent-w1.jsonl",
+        &[
+            json!({"type":"user","isSidechain":true,"agentId":"w1","sessionId":claude_sid,"timestamp":"2026-12-12T23:45:00.000Z","message":{"role":"user","content":"Audit module"}}),
+            json!({"type":"assistant","isSidechain":true,"agentId":"w1","sessionId":claude_sid,"timestamp":"2026-12-13T01:10:00.000Z","message":{"id":"mw1","role":"assistant","model":"claude-fable-5-2","stop_reason":"end_turn","content":[{"type":"text","text":"Checked"}],"usage":{"input_tokens":400,"cache_read_input_tokens":1600,"cache_creation_input_tokens":0,"output_tokens":50}}}),
+        ],
+        false,
+    );
+    sync_file(&db, "claude", &claude_parent, &SyncOptions::default()).unwrap();
+    sync_file(&db, "claude", &claude_worker, &SyncOptions::default()).unwrap();
+
+    // 2. Antigravity parent turn + subagent worker that is later repurposed by a human turn.
+    let agy_parent_uuid = "aaaa1111-2222-4333-8444-555555555555";
+    let agy_worker_uuid = "bbbb1111-2222-4333-8444-555555555555";
+    fs::create_dir_all(dir.0.join(format!("brain/{agy_parent_uuid}/.system_generated/logs"))).unwrap();
+    fs::create_dir_all(dir.0.join(format!("brain/{agy_worker_uuid}/.system_generated/logs"))).unwrap();
+    let agy_parent = dir.write(
+        &format!("brain/{agy_parent_uuid}/.system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"source":"USER_EXPLICIT","type":"USER_INPUT","step_index":0,"created_at":"2026-12-13T10:00:00.000Z","content":"<USER_REQUEST>Check vapor trail</USER_REQUEST>"}),
+            json!({"source":"MODEL","type":"PLANNER_RESPONSE","step_index":1,"created_at":"2026-12-13T10:05:00.000Z","model":"gemini-4-hydrogen-tiered-xhigh","input_tokens":2000,"cache_read_tokens":8000,"output_tokens":300,"status":"DONE","content":"Done"}),
+        ],
+        false,
+    );
+    let agy_worker = dir.write(
+        &format!("brain/{agy_worker_uuid}/.system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"source":"SYSTEM","type":"SYSTEM_MESSAGE","step_index":0,"created_at":"2026-12-13T10:01:00.000Z","content":"Subagent brief"}),
+            json!({"source":"MODEL","type":"PLANNER_RESPONSE","step_index":1,"created_at":"2026-12-13T10:02:00.000Z","model":"gemini-4-neon-xhigh","input_tokens":1500,"cache_read_tokens":4500,"output_tokens":150,"status":"DONE","content":"Worker output"}),
+            json!({"source":"USER_EXPLICIT","type":"USER_INPUT","step_index":2,"created_at":"2026-12-13T10:04:00.000Z","content":"<USER_REQUEST>Repurposed by owner</USER_REQUEST>"}),
+            json!({"source":"MODEL","type":"PLANNER_RESPONSE","step_index":3,"created_at":"2026-12-13T10:04:30.000Z","model":"gemini-4-neon-xhigh","input_tokens":9999,"cache_read_tokens":0,"output_tokens":999,"status":"DONE","content":"Post-takeover"}),
+        ],
+        false,
+    );
+    sync_file(&db, "antigravity", &agy_parent, &SyncOptions::default()).unwrap();
+    sync_file(&db, "antigravity", &agy_worker, &SyncOptions::default()).unwrap();
+
+    let claude_key = parser::session_key("claude", claude_sid);
+    let agy_worker_sid = parser::session_key("antigravity", agy_worker_uuid);
+    let digest = "a".repeat(64);
+    let c_start = 1_797_118_200_000_i64; // 2026-12-12T23:30:00Z
+    let c_end = 1_797_120_900_000_i64; // 2026-12-13T00:15:00Z
+    let a_start = 1_797_156_000_000_i64; // 2026-12-13T10:00:00Z
+    let a_end = 1_797_156_300_000_i64; // 2026-12-13T10:05:00Z
+
+    // v1 stays byte-compatible (no hours, rejects workers field).
+    let bad_v1 = json!({
+        "schema": "vapor-trail.buildlog.scope.v1",
+        "eventsSha256": digest,
+        "events": [{"id": format!("aaaa11:{a_start}:0"), "provider": "antigravity", "sessionKey": "aaaa11", "startMs": a_start, "endMs": a_end, "workers": []}]
+    });
+    assert!(scoped_export(&db, &bad_v1).is_err());
+
+    let scope_v2 = json!({
+        "schema": "vapor-trail.buildlog.scope.v2",
+        "eventsSha256": digest,
+        "events": [
+            {
+                "id": format!("{claude_key}:{c_start}"),
+                "provider": "claude",
+                "sessionKey": claude_key,
+                "startMs": c_start,
+                "endMs": c_end
+            },
+            {
+                "id": format!("aaaa11:{a_start}:0"),
+                "provider": "antigravity",
+                "sessionKey": "aaaa11",
+                "startMs": a_start,
+                "endMs": a_end,
+                "workers": [{"sessionId": agy_worker_sid, "startMs": a_start + 60_000}]
+            }
+        ]
+    });
+    let exported = scoped_export(&db, &scope_v2).unwrap();
+    assert_eq!(exported["schema"], "vapor-trail.buildlog.scoped.v2");
+    let receipts = exported["receipts"].as_array().unwrap();
+    assert_eq!(receipts.len(), 2);
+
+    // Claude receipt spans 3 distinct UTC hours (23:00Z parent, 00:00Z parent, 01:00Z worker).
+    let crec = &receipts[0];
+    assert_eq!(crec["calls"], 3);
+    assert_eq!(crec["workerCalls"], 1);
+    assert_eq!(crec["pricedCalls"], 3);
+    assert_eq!(crec["inputTokens"], 3000 + 3500 + 2000);
+    assert_eq!(crec["outputTokens"], 100 + 200 + 50);
+    let chours = crec["hours"].as_array().unwrap();
+    assert_eq!(chours.len(), 3);
+    assert_eq!(chours[0]["hourMs"], 1_797_116_400_000_i64);
+    assert_eq!(chours[1]["hourMs"], 1_797_120_000_000_i64);
+    assert_eq!(chours[2]["hourMs"], 1_797_123_600_000_i64);
+    assert_eq!(chours[2]["workerCalls"], 1);
+    let sum_in: i64 = chours.iter().map(|h| h["inputTokens"].as_i64().unwrap()).sum();
+    let sum_fuel: i64 = chours.iter().map(|h| h["microfuel"].as_i64().unwrap()).sum();
+    assert_eq!(Some(sum_in), crec["inputTokens"].as_i64());
+    assert_eq!(Some(sum_fuel), crec["microfuel"].as_i64());
+
+    // Antigravity receipt prices both -tiered-xhigh parent and -xhigh worker, excluding post-takeover turn.
+    let arec = &receipts[1];
+    assert_eq!(arec["calls"], 2);
+    assert_eq!(arec["workerCalls"], 1);
+    assert_eq!(arec["pricedCalls"], 2);
+    assert_eq!(arec["inputTokens"], 10_000 + 6_000);
+    assert_eq!(arec["outputTokens"], 300 + 150);
+    assert!(arec["microfuel"].as_i64().unwrap() > 0);
+
+    // Negative v2 boundary checks: workers on non-Antigravity, out-of-range worker startMs,
+    // duplicate worker sessionId across events, and parent/worker sessionId collision.
+    let non_agy_workers = json!({
+        "schema": "vapor-trail.buildlog.scope.v2",
+        "eventsSha256": digest,
+        "events": [{
+            "id": format!("{claude_key}:{c_start}"),
+            "provider": "claude",
+            "sessionKey": claude_key,
+            "startMs": c_start,
+            "endMs": c_end,
+            "workers": [{"sessionId": agy_worker_sid, "startMs": c_start}]
+        }]
+    });
+    assert!(scoped_export(&db, &non_agy_workers).is_err());
+
+    let out_of_window_worker = json!({
+        "schema": "vapor-trail.buildlog.scope.v2",
+        "eventsSha256": digest,
+        "events": [{
+            "id": format!("aaaa11:{a_start}:0"),
+            "provider": "antigravity",
+            "sessionKey": "aaaa11",
+            "startMs": a_start,
+            "endMs": a_end,
+            "workers": [{"sessionId": agy_worker_sid, "startMs": a_start - 1}]
+        }]
+    });
+    assert!(scoped_export(&db, &out_of_window_worker).is_err());
+
+    let duplicate_worker = json!({
+        "schema": "vapor-trail.buildlog.scope.v2",
+        "eventsSha256": digest,
+        "events": [
+            {
+                "id": format!("aaaa11:{a_start}:0"),
+                "provider": "antigravity",
+                "sessionKey": "aaaa11",
+                "startMs": a_start,
+                "endMs": a_end,
+                "workers": [{"sessionId": agy_worker_sid, "startMs": a_start + 60_000}]
+            },
+            {
+                "id": format!("aaaa11:{}:2", a_end + 1000),
+                "provider": "antigravity",
+                "sessionKey": "aaaa11",
+                "startMs": a_end + 1000,
+                "endMs": a_end + 2000,
+                "workers": [{"sessionId": agy_worker_sid, "startMs": a_end + 1500}]
+            }
+        ]
+    });
+    assert!(scoped_export(&db, &duplicate_worker).is_err());
+
+    let parent_worker_collision = json!({
+        "schema": "vapor-trail.buildlog.scope.v2",
+        "eventsSha256": digest,
+        "events": [
+            {
+                "id": format!("aaaa11:{a_start}:0"),
+                "provider": "antigravity",
+                "sessionKey": "aaaa11",
+                "startMs": a_start,
+                "endMs": a_end,
+                "workers": [{"sessionId": agy_worker_sid, "startMs": a_start + 60_000}]
+            },
+            {
+                "id": format!("bbbb11:{}:2", a_start + 240_000),
+                "provider": "antigravity",
+                "sessionKey": "bbbb11",
+                "startMs": a_start + 240_000,
+                "endMs": a_start + 270_000
+            }
+        ]
+    });
+    assert!(scoped_export(&db, &parent_worker_collision).is_err());
+}

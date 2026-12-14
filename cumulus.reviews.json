@@ -103,9 +103,9 @@
   },
   "release.citation": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "Cargo.toml, the local trail --version output, and CITATION.cff agree on 0.6.7. The planned publication date is 2026-12-13 UTC. GitHub checks the v prefix and package version before the build. A simulated Cargo bump left all 20 previous claims quiet.",
-    "fingerprint": "ec2dc2a399d8f8c6fd916bd8ba2996c16874ae1d044164d94dd2c5a66f4a67a7"
+    "date": "2026-12-14",
+    "evidence": "Cargo.toml and CITATION.cff both set version \"0.6.8\" with date-released \"2026-12-14\" UTC, target/release/trail --version prints \"vapor-trail 0.6.8\", and tests/cli.rs citation_names_the_package_version passes.",
+    "fingerprint": "6faa1a588121cdf4810e937ba829742024986ff60b231b48f1fb542c3c5dd6db"
   },
   "replay.source": {
     "assessment": "supported",
