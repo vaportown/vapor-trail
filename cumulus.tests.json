@@ -1,6 +1,258 @@
 {
   "version": 1,
   "cases": {
+    "export.subject": {
+      "path": "src/parser.rs",
+      "before": "from|subject|message-id",
+      "after": "from|message-id",
+      "expect": ["export.filters"],
+      "expectBroken": []
+    },
+    "export.match-prompt": {
+      "path": "src/parser.rs",
+      "before": "|| words.is_some_and(|w| !w.is_empty() && MAIL.is_match(w))",
+      "after": "|| false",
+      "expect": ["export.filters"],
+      "expectBroken": []
+    },
+    "export.later-prompt": {
+      "path": "src/parser.rs",
+      "before": "self.s.get(\"mail_turn\").unwrap_or(&Value::Null)",
+      "after": "self.s.get(\"other_turn\").unwrap_or(&Value::Null)",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.first-block": {
+      "path": "src/parser.rs",
+      "before": "Sql::Integer(i64::from(blocked)),",
+      "after": "Sql::Integer(0),",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.block-call": {
+      "path": "src/parser.rs",
+      "before": "if blocked {\n            self.block()?;",
+      "after": "if false {\n            self.block()?;",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.block-turn": {
+      "path": "src/parser.rs",
+      "before": "blocked=1 WHERE src=? AND native_turn=?",
+      "after": "blocked=0 WHERE src=? AND native_turn=?",
+      "expect": ["export.filters"],
+      "expectBroken": []
+    },
+    "export.block-single": {
+      "path": "src/parser.rs",
+      "before": "blocked=1 WHERE src=? AND id=?",
+      "after": "blocked=0 WHERE src=? AND id=?",
+      "expect": ["export.filters"],
+      "expectBroken": []
+    },
+    "export.inspect-final": {
+      "path": "src/parser.rs",
+      "before": "self.keep_text || self.check_final_privacy",
+      "after": "self.check_final_privacy",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.match-answer": {
+      "path": "src/parser.rs",
+      "before": "!f.is_empty() && MAIL.is_match(f)",
+      "after": "false",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.mail-tool": {
+      "path": "src/parser.rs",
+      "before": "if MAIL.is_match(&label) || MAIL_PATH.is_match(&label) {",
+      "after": "if false {",
+      "expect": ["export.filters"],
+      "expectBroken": []
+    },
+    "export.codex-answer": {
+      "path": "src/parser.rs",
+      "before": "phase == Some(\"final_answer\") && self.inspect_final()",
+      "after": "phase == Some(\"final_answer\") && false",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.tool-record": {
+      "path": "src/index.rs",
+      "before": "Value::Array(tools.into_iter().map(Value::Object).collect())",
+      "after": "Value::Null",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.visible-only": {
+      "path": "src/index.rs",
+      "before": "e.native_turn,e.harness,e.kind FROM trail_exchanges e{clause}",
+      "after": "e.native_turn,e.harness,e.kind FROM exchanges e{clause}",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.segments": {
+      "path": "src/index.rs",
+      "before": "SELECT * FROM trail_exchanges WHERE session_id=? AND native_turn=?",
+      "after": "SELECT * FROM exchanges WHERE session_id=? AND native_turn=?",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.neighbor-status": {
+      "path": "src/parser.rs",
+      "before": "SET status='superseded' WHERE src=?",
+      "after": "SET status='changed' WHERE src=?",
+      "expect": [],
+      "expectBroken": []
+    },
+    "export.neighbor-span": {
+      "path": "src/index.rs",
+      "before": "let total_tools = tools.len();",
+      "after": "let total_tools = 0;",
+      "expect": [],
+      "expectBroken": []
+    },
+    "report.status-clock": {
+      "path": "src/status.rs",
+      "before": ".map(|d| d.as_secs_f64())",
+      "after": ".map(|d| (d.as_secs_f64() / 86400.0).floor() * 86400.0)",
+      "expect": ["report.status"],
+      "expectBroken": []
+    },
+    "report.status-starts": {
+      "path": "src/status.rs",
+      "before": "FROM trail_exchanges WHERE started>=?\",",
+      "after": "FROM trail_exchanges WHERE started<?\",",
+      "expect": ["report.status"],
+      "expectBroken": []
+    },
+    "report.status-span": {
+      "path": "src/status.rs",
+      "before": "SELECT started,ended FROM trail_exchanges WHERE started>=?",
+      "after": "SELECT started,ended FROM trail_exchanges WHERE started<?",
+      "expect": ["report.status"],
+      "expectBroken": ["report.status"]
+    },
+    "report.status-usage": {
+      "path": "src/status.rs",
+      "before": "SELECT * FROM trail_usage WHERE timestamp>=?",
+      "after": "SELECT * FROM trail_usage WHERE timestamp<?",
+      "expect": ["report.status"],
+      "expectBroken": ["report.status"]
+    },
+    "report.status-tools": {
+      "path": "src/status.rs",
+      "before": "FROM trail_tools WHERE started>=?",
+      "after": "FROM trail_tools WHERE started<?",
+      "expect": ["report.status"],
+      "expectBroken": []
+    },
+    "report.status-payer": {
+      "path": "src/status.rs",
+      "before": "FROM trail_usage WHERE timestamp>=? AND account IS NOT NULL",
+      "after": "FROM trail_usage WHERE timestamp<? AND account IS NOT NULL",
+      "expect": ["report.status"],
+      "expectBroken": []
+    },
+    "report.status-decimals": {
+      "path": "src/status.rs",
+      "before": "group_digits(&format!(\"{x:.2}\"))",
+      "after": "group_digits(&format!(\"{x:.1}\"))",
+      "expect": [],
+      "expectBroken": []
+    },
+    "report.date-epoch": {
+      "path": "src/parser.rs",
+      "before": "era * 146097 + doe - 719468",
+      "after": "era * 146097 + doe - 719467",
+      "expect": ["report.fee", "report.list"],
+      "expectBroken": ["report.fee", "report.list"]
+    },
+    "report.list-midnight": {
+      "path": "src/index.rs",
+      "before": "parser::iso_date(value).map(|days| (days * 86400) as f64)",
+      "after": "parser::iso_date(value).map(|days| ((days + 1) * 86400) as f64)",
+      "expect": ["report.list"],
+      "expectBroken": ["report.list"]
+    },
+    "report.list-ordinal": {
+      "path": "src/parser.rs",
+      "before": "Ok(days_from_civil(year, m, d))",
+      "after": "Ok(days_from_civil(year, m, d + 1))",
+      "expect": ["report.list"],
+      "expectBroken": ["report.list"]
+    },
+    "report.list-filter": {
+      "path": "src/index.rs",
+      "before": "let (mut clause, mut values) = filters(args, \"e\")?;",
+      "after": "let (mut clause, mut values) = filters(&Filters::default(), \"e\")?;",
+      "expect": ["report.list"],
+      "expectBroken": ["report.list"]
+    },
+    "report.list-take": {
+      "path": "src/index.rs",
+      "before": "values.push(int(limit + 1));",
+      "after": "values.push(int(limit - 1));",
+      "expect": ["report.list"],
+      "expectBroken": ["report.list"]
+    },
+    "report.list-cursor": {
+      "path": "src/index.rs",
+      "before": "(e.started,e.id)<(?,?)",
+      "after": "(e.started,e.id)<=(?,?)",
+      "expect": [],
+      "expectBroken": []
+    },
+    "report.list-until": {
+      "path": "src/index.rs",
+      "before": "clauses.push(format!(\"{alias}.started<?\"));",
+      "after": "clauses.push(format!(\"{alias}.started<=?\"));",
+      "expect": [],
+      "expectBroken": []
+    },
+    "report.fee-new-year": {
+      "path": "src/tasks.rs",
+      "before": "if m == 12 { (y + 1, 1) }",
+      "after": "if m == 12 { (y, 1) }",
+      "expect": ["report.fee"],
+      "expectBroken": []
+    },
+    "report.fee-both-filters": {
+      "path": "src/tasks.rs",
+      "before": "query.push_str(&clauses.join(\" AND \"));",
+      "after": "query.push_str(&clauses.join(\" OR \"));",
+      "expect": ["report.fee"],
+      "expectBroken": []
+    },
+    "report.fee-priced": {
+      "path": "src/tasks.rs",
+      "before": "let priced = result[\"priced_fuel\"].as_f64().unwrap_or(0.0);",
+      "after": "let priced = result[\"priced_fuel\"].as_f64().unwrap_or(0.0) * 10.0;",
+      "expect": ["report.fee"],
+      "expectBroken": ["report.fee"]
+    },
+    "report.fee-first": {
+      "path": "src/parser.rs",
+      "before": "Some(days_from_civil(y, m, d))",
+      "after": "Some(days_from_civil(y, m, d + 1))",
+      "expect": ["report.fee"],
+      "expectBroken": ["report.fee"]
+    },
+    "report.fee-budget": {
+      "path": "src/tasks.rs",
+      "before": "round_to(budget - priced, 6)",
+      "after": "round_to(budget - priced, 8)",
+      "expect": [],
+      "expectBroken": []
+    },
+    "report.week-number": {
+      "path": "src/parser.rs",
+      "before": "return Ok(monday + (week - 1) * 7 + day - 1);",
+      "after": "return Ok(monday + (week - 1) * 7 + day);",
+      "expect": [],
+      "expectBroken": []
+    },
     "export.select-direct": {
       "path": "src/index.rs",
       "before": "if !is_symlink(&root) && root.extension().is_some_and",
@@ -309,11 +561,32 @@
       "after": "your monthly fee in cents",
       "expect": ["report.fee"]
     },
+    "report.fee-inline": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "For that payer and UTC month, `trail fuel`",
+      "after": "For every payer over the last 30 days, `trail fuel`",
+      "expect": ["report.fee"]
+    },
+    "report.fee-missing-payer": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "trail fuel --account PAYER_ALIAS --month 2026-12 --fee 200",
+      "after": "trail fuel --month 2026-12 --fee 200",
+      "expect": ["report.fee"]
+    },
     "report.fee-payer": {
+      "path": "src/tasks.rs",
+      "before": "if !(account && month.is_some() && fee != 0.0",
+      "after": "if !(month.is_some() && fee != 0.0",
+      "expect": ["report.fee"],
+      "expectBroken": []
+    },
+    "report.fee-month-option": {
       "kind": "document",
       "path": "README.md",
       "before": "--account PAYER_ALIAS --month 2026-12 --fee 200",
-      "after": "--account PAYER_ALIAS --fee 200",
+      "after": "--account PAYER_ALIAS --since 2026-12 --fee 200",
       "expect": ["report.fee"]
     },
     "report.fee-dispatch": {
@@ -2175,7 +2448,7 @@
       "path": "src/tasks.rs",
       "before": "let mut result = totals(&rows);",
       "after": "let mut result = totals(&[]);",
-      "expect": ["fuel.scale"],
+      "expect": ["fuel.scale", "report.fee"],
       "expectBroken": ["fuel.scale"]
     },
     "fuel.summary": {

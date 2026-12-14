@@ -14,8 +14,8 @@
   "export.filters": {
     "assessment": "supported",
     "date": "2026-12-14",
-    "evidence": "At eef55bfe, a synthetic Codex exchange under inbox disappeared while postmail stayed visible. Directory discovery skipped a matching filename. Direct selection of that file under an ordinary parent yielded one exchange. The CLI test kept the tool name and timing without the argument, output, or reasoning markers. Only the saved answer repeated the excerpt.",
-    "fingerprint": "da1ba551c72ea7c3d2495a5932ecae4f5ddaeab480599f5f1625697ca86adf04"
+    "evidence": "At 389ff6dd, directory discovery skipped an inbox filename that direct selection included. With text retention on, a Subject header in either message or a mail tool name suppressed the exchange. A late marker cleared both messages of one turn and also worked without a turn ID. The CLI test kept tool names and timings. Of the tool payloads, only an excerpt copied into a saved answer appeared with --include-text.",
+    "fingerprint": "3541a142335f97e2534671675725c899ce5dc7d7c35786e0956e90abc7523cf6"
   },
   "export.private": {
     "assessment": "supported",
@@ -37,9 +37,9 @@
   },
   "fuel.counts": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "Synthetic SQLite reports at 1,024, 1,025, 2,048, and 2,049 maximum-size calls emitted exact decimal integers in status and matched the reference in fuel. The estimate kept all four classes. Three equal input classes produced a 33.3 percent badge share at 341, 342, 1,025, and 2,049 calls. A numeric model name and nested text stayed strings. Verified that the library returns the count as a string when the JSON number cannot represent it. The reference estimator and the release build agreed on both percentiles for two outcomes with 2, 1,025, and 2,049 calls each. Calibration retained a positive output weight for 12 samples of 1,025 calls each.",
-    "fingerprint": "db512e1742c19c1c58ef586d1ca4963ac6ffd84a3728641a890a5b64e205fdc5"
+    "date": "2026-12-14",
+    "evidence": "At 389ff6dd, all nine wide_ Rust tests passed. Estimates kept four classes through 2,049 calls. The status JSON kept exact decimal integers at 1,024, 1,025, 2,048, and 2,049 calls. Equal input classes yielded a 33.3 percent cache share at 341, 342, 1,025, and 2,049 calls.",
+    "fingerprint": "d314cb2956b4eebddbdeff433dfed3a09a3bb3914dc0e92766af92eb06f4203b"
   },
   "fuel.coverage": {
     "assessment": "supported",
@@ -116,20 +116,20 @@
   "report.fee": {
     "assessment": "supported",
     "date": "2026-12-14",
-    "evidence": "The Trail 0.6.7 fixture priced one December call at 92.4 fuel. Dividing 0.924 dollars by a 200 dollar fee gave 0.005 after rounding to three decimals. A different alias or month returned zero calls. Omitting the payer returned exit 1.",
-    "fingerprint": "e91a36593565e9a22f4583a760aee44df8c0ce3d121850b1a367abe2e3c047f4"
+    "evidence": "At 389ff6dd, the November, December, and January filters counted 1, 2, and 1 calls at UTC boundaries. A second payer left the counts unchanged. The December value of 1.848 dollars divided by 200 rounded to 0.009. Omitting the payer or using month 13 returned exit 1.",
+    "fingerprint": "08d628bd1485c921a6a80890e673a6f2a71a22401f0c54d19d0ba5df0620b014"
   },
   "report.list": {
     "assessment": "supported",
     "date": "2026-12-14",
-    "evidence": "Trail 0.6.7 listed 11 synthetic exchanges. The December 1 UTC filter included midnight and omitted the exchange one second earlier. With limits of ten and five, the five newest IDs matched in order.",
-    "fingerprint": "e7ca8b8a7b270e4313ed5beef6eb769dceb88cda2f3565a13573b4fbbb153c55"
+    "evidence": "At 389ff6dd with Honolulu time, --since 2026-12-01 included midnight UTC and excluded the second before it. November 31 failed. In an 11-exchange fixture the ten results began with the same five IDs in order as --limit 5.",
+    "fingerprint": "ab6576c1e881aad6fc1f5f174b426a903fcc8537d51604d549597cce9615a396"
   },
   "report.status": {
     "assessment": "supported",
     "date": "2026-12-14",
-    "evidence": "At eef55bfe, text and JSON status reports each counted one priced call in a temporary database. The JSON start time was seven days earlier. The report omitted a second call eight days old.",
-    "fingerprint": "13ab8a46a4aa42133941ff36516ea9908ac696ee75d1bb2c8fa3f4c2c05466b8"
+    "evidence": "At 389ff6dd, synthetic exchanges two minutes before and after the rolling cutoff yielded one exchange, one tool call, and one priced call. Text and JSON agreed. The JSON start was 168 hours before the run. An explicit December 1 date started at midnight UTC.",
+    "fingerprint": "d063a27d689c42dacba6a5afb08accdeb1bf63c424b5dbd49702dc9c48a757f2"
   },
   "review.passages": {
     "assessment": "supported",

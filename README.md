@@ -138,7 +138,9 @@ trail estimate --kind docs --budget 100
 trail fuel --account PAYER_ALIAS --month 2026-12 --fee 200
 ```
 
-`trail estimate` reports sample size, observed fuel, token-class and elapsed-time percentiles, priced fuel per accepted outcome, and counts of unfinished work. `trail fuel --month YYYY-MM --fee USD` divides priced API-equivalent output by the subscription fee you paid.
+`trail estimate` reports sample size, observed fuel, token-class and elapsed-time percentiles, priced fuel per accepted outcome, and counts of unfinished work.
+
+Replace `PAYER_ALIAS` with your payer alias and `200` with your monthly fee in US dollars. For that payer and UTC month, `trail fuel` divides the priced API-equivalent output by the fee.
 
 Run `trail estimate --kind docs --validate-fuel` to see how earlier costs predicted later work of the same kind.
 Trail pools model choices and includes failed and abandoned attempts.

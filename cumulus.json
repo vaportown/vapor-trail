@@ -255,52 +255,74 @@
       "maxAgeDays": 365,
       "statement": "Trail omits exchanges it flags as mail. A filename alone can be insufficient for a file selected directly. The export omits tool payloads and reasoning traces as separate fields, but saved answers can repeat them.",
       "sources": [
-        {"path": "src/parser.rs", "line": "LazyLock::new(|| Regex::new(r\"(?i)(?:^|[/\\\\._-])(?:inbox|protonmail|email|mail)(?:$|[/\\\\._-])\").unwrap());"},
+        {"path": "src/parser.rs", "range": {"start": "pub static MAIL: LazyLock<Regex> = LazyLock::new(|| {", "end": "LazyLock::new(|| Regex::new(r\"(?i)(?:^|[/\\\\._-])(?:inbox|protonmail|email|mail)(?:$|[/\\\\._-])\").unwrap());"}},
         {"path": "src/index.rs", "line": "if !matches!(name.as_str(), \"tool-results\" | \"file-history\" | \"debug\" | \"memory\") && !MAIL_PATH.is_match(&name) {"},
         {"path": "src/index.rs", "line": "&& !MAIL_PATH.is_match(&name)"},
         {"path": "src/index.rs", "range": {"start": "if fs::metadata(&root).map(|m| m.is_file()).unwrap_or(false) {", "end": "out.push(root);"}},
         {"path": "src/index.rs", "line": "state.insert(\"mail_path\".into(), Value::Bool(MAIL_PATH.is_match(&parent)));"},
         {"path": "src/parser.rs", "range": {"start": "let cwd = p.get(\"cwd\");", "end": "self.s.insert(\"own\".into(), Value::String(key_of(native)));"}},
         {"path": "src/parser.rs", "range": {"start": "let cwd = row.get(\"cwd\");", "end": "self.s.insert(\"own\".into(), Value::String(key(&[sid])));"}},
-        {"path": "src/parser.rs", "line": "let blocked = truthy_opt(self.s.get(\"mail_path\"))"},
+        {"path": "src/parser.rs", "range": {"start": "let blocked = truthy_opt(self.s.get(\"mail_path\"))", "end": "|| (truthy_opt(turn) && py::eq(turn.unwrap(), self.s.get(\"mail_turn\").unwrap_or(&Value::Null)));"}},
+        {"path": "src/parser.rs", "line": "Sql::Integer(i64::from(blocked)),"},
+        {"path": "src/parser.rs", "contains": "if blocked {\n            self.block()?;"},
+        {"path": "src/parser.rs", "range": {"start": "fn block(&mut self) -> Result<()> {", "end": "self.keep_text || self.check_final_privacy"}},
+        {"path": "src/parser.rs", "contains": "if self.inspect_final() && final_text.as_deref().is_some_and(|f| !f.is_empty() && MAIL.is_match(f)) {\n            self.block()?;"},
+        {"path": "src/parser.rs", "range": {"start": "if truthy_opt(tool_name) {", "end": "Some(3), // tool name"}},
+        {"path": "src/parser.rs", "line": "return self.exchange(Some(t), &identity, Some(&msg), false);"},
+        {"path": "src/parser.rs", "line": "let final_text = (phase == Some(\"final_answer\") && self.inspect_final()).then(|| text_content(p.get(\"content\")));"},
         {"path": "src/parser.rs", "range": {"start": "} else if typ == Some(\"response_item\") && matches!(event, Some(\"function_call\" | \"custom_tool_call\" | \"web_search_call\")) {", "end": "self.tool(t, p.get(\"call_id\"), None, Some(\"returned\"))?;"}},
         {"path": "src/index.rs", "line": "JOIN sources s ON s.src=e.src WHERE s.active=1 AND e.blocked=0;"},
         {"path": "src/index.rs", "range": {"start": "CREATE VIEW IF NOT EXISTS trail_usage AS", "end": "JOIN exchanges e ON e.src=c.src AND e.id=c.exchange_id AND e.blocked=0"}},
         {"path": "src/index.rs", "range": {"start": "CREATE VIEW IF NOT EXISTS trail_tools AS", "end": "JOIN sources s ON s.src=t.src AND s.active=1 JOIN exchanges e ON e.src=t.src AND e.id=t.exchange_id AND e.blocked=0;"}},
         {"path": "src/index.rs", "line": "\"SELECT * FROM trail_tools"},
+        {"path": "src/index.rs", "line": "let Some(row) = db::first(db, \"SELECT * FROM trail_exchanges WHERE id=?\", [eid])? else {"},
+        {"path": "src/index.rs", "line": "\"SELECT * FROM trail_exchanges WHERE session_id=? AND native_turn=?"},
+        {"path": "src/index.rs", "line": "result.insert(\"tools\".into(), Value::Array(tools.into_iter().map(Value::Object).collect()));"},
+        {"path": "src/index.rs", "line": "&format!(\"SELECT e.id,e.session_id,e.native_turn,e.harness,e.kind FROM trail_exchanges e{clause} ORDER BY e.started,e.id\"),"},
         {"path": "tests/cli.rs", "range": {"start": "for excluded in [\"private diff\", \"private output\", \"private reasoning\", \"Saved prompt filtered\"] {", "end": "assert!(!body.contains(excluded), \"unexpected {excluded}\");"}}
       ],
       "targets": [
         {"path": "README.md", "quote": "**Mail filtering.**", "context": "line"},
         {"path": "README.md", "quote": "**Excluded fields.**", "context": "line"}
       ],
-      "review": "Run the exchange export CLI test in a disposable home. Compare inbox and postmail paths, then directory discovery and direct selection of the same synthetic file. Confirm the tool name and timing survive without its arguments, output, or private reasoning. Copy a tool excerpt into a final answer and compare both export modes."
+      "review": "Run the exchange export CLI test in a disposable home. Compare direct selection and discovery of a synthetic inbox filename in a postmail directory. With text retention on, try a Subject header in a prompt or final answer and a mail tool name. Check suppression across the turn and without a turn ID. Compare exports with and without text for tool metadata, payloads, reasoning, and an answer that quotes tool output."
     },
     "report.status": {
       "maxAgeDays": 365,
-      "statement": "The status report covers the last seven days by default. The skill uses trail status --json to read the report as JSON.",
+      "statement": "By default, trail status counts activity from 168 hours before the command runs. The skill requests the report as JSON.",
       "sources": [
         {"path": "src/cli.rs", "contains": "sub(\"status\", \"show local activity, modeled fuel and measurement coverage\")\n                .arg(opt(\"since\").help(\"inclusive UTC date, defaults to seven days ago\"))\n                .arg(flag(\"json\")),"},
         {"path": "src/cli.rs", "line": "\"status\" => status::display(db, s(m, \"since\").as_deref(), m.get_flag(\"json\"), out),"},
-        {"path": "src/status.rs", "line": "- 7.0 * 86400.0"},
+        {"path": "src/status.rs", "range": {"start": "let counts: (i64, i64, Option<i64>, Option<i64>, Option<i64>) = db.query_row(", "end": "|r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),"}},
+        {"path": "src/status.rs", "range": {"start": "\"SELECT started,ended FROM trail_exchanges WHERE started>=?", "end": "let spans = statement.query_map([since], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?)))?;"}},
+        {"path": "src/status.rs", "line": "let usage = db::maps(db, \"SELECT * FROM trail_usage WHERE timestamp>=?\", [since])?;"},
+        {"path": "src/status.rs", "range": {"start": "let tools: (i64, Option<i64>, Option<i64>, Option<f64>) = db.query_row(", "end": "|r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),"}},
+        {"path": "src/status.rs", "range": {"start": "let bound: i64 = db.query_row(", "end": "|r| r.get(0),"}},
+        {"path": "src/status.rs", "range": {"start": "let since = match since.filter(|s| !s.is_empty()) {", "end": "- 7.0 * 86400.0"}},
         {"path": "src/status.rs", "range": {"start": "let data = summary(db, since)?;", "end": "return Ok(());"}}
       ],
       "targets": [
         {"path": "README.md", "quote": "summary of exchanges, tool calls, and priced fuel", "context": "line"},
         {"path": "skills/vapor-trail/SKILL.md", "quote": "   trail status", "context": "line"}
       ],
-      "review": "Run the status examples with a temporary database. Compare the text report with the JSON object, including activity and priced calls."
+      "review": "In a temporary database, place calls on either side of the rolling seven-day cutoff. Compare text and JSON totals for exchanges, tool calls, and priced usage. Compare since_utc with the time of the run."
     },
     "report.list": {
       "maxAgeDays": 365,
-      "statement": "The listing examples request up to five or ten exchanges. The date filter includes the first day.",
+      "statement": "The examples request up to five or ten recent exchanges. With --since, Trail includes exchanges that start at or after midnight UTC on the selected date.",
       "sources": [
         {"path": "src/cli.rs", "line": "c.arg(opt(\"since\").value_name(\"YYYY-MM-DD\"))"},
         {"path": "src/cli.rs", "contains": "filters(sub(\"list\", \"Page through indexed exchanges\"))\n                .arg(opt(\"limit\").value_parser(parse_int)"},
         {"path": "src/cli.rs", "line": "since: s(m, \"since\"),"},
         {"path": "src/cli.rs", "line": "\"list\" => index::cmd_list(db, &filters(), *m.get_one::<i64>(\"limit\").unwrap(), s(m, \"after\").as_deref(), out),"},
+        {"path": "src/parser.rs", "range": {"start": "fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {", "end": "era * 146097 + doe - 719468"}},
+        {"path": "src/parser.rs", "line": "(10, true) if b[7] == b'-' => (num(5..7), num(8..10)),"},
+        {"path": "src/parser.rs", "line": "Ok(days_from_civil(year, m, d))"},
+        {"path": "src/index.rs", "line": "parser::iso_date(value).map(|days| (days * 86400) as f64).map_err(Error::Value)"},
         {"path": "src/index.rs", "range": {"start": "if let Some(since) = args.since.as_deref().filter(|s| !s.is_empty()) {", "end": "values.push(Sql::Real(validate_date(since)?));"}},
         {"path": "src/index.rs", "line": "if !(1..=1000).contains(&limit) {"},
+        {"path": "src/index.rs", "line": "let (mut clause, mut values) = filters(args, \"e\")?;"},
+        {"path": "src/index.rs", "line": "values.push(int(limit + 1));"},
         {"path": "src/index.rs", "line": "\"SELECT e.* FROM trail_exchanges e{clause} ORDER BY e.started DESC,e.id DESC LIMIT ?\""},
         {"path": "src/index.rs", "range": {"start": "let n = limit as usize;", "end": "let exchanges: Vec<Value> = rows.into_iter().take(n).map(Value::Object).collect();"}}
       ],
@@ -321,18 +343,23 @@
         {"path": "src/cli.rs", "line": "\"fuel\" => {"},
         {"path": "src/cli.rs", "contains": "&tasks::ReportArgs {\n                    account: s(m, \"account\"),"},
         {"path": "src/cli.rs", "range": {"start": "month: s(m, \"month\"),", "end": "fee: m.get_one::<f64>(\"fee\").copied(),"}},
-        {"path": "src/tasks.rs", "range": {"start": "for (column, val) in [(\"account\", &a.account), (\"exchange_id\", &a.exchange_id)] {", "end": "values.push(Sql::Real(end));"}},
+        {"path": "src/parser.rs", "range": {"start": "fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {", "end": "era * 146097 + doe - 719468"}},
+        {"path": "src/parser.rs", "line": "10 if b[4] == b'-' && b[7] == b'-' => (digits(0..4)?, digits(5..7)?, digits(8..10)?),"},
+        {"path": "src/parser.rs", "range": {"start": "pub fn date_ordinal_days(s: &str) -> Option<i64> {", "end": "Some(days_from_civil(y, m, d))"}},
+        {"path": "src/tasks.rs", "range": {"start": "let (y, m): (i64, i64) = (c[1].parse().unwrap_or(0), c[2].parse().unwrap_or(0));", "end": "Ok((start as f64, end as f64))"}},
+        {"path": "src/tasks.rs", "range": {"start": "for (column, val) in [(\"account\", &a.account), (\"exchange_id\", &a.exchange_id)] {", "end": "let priced = result[\"priced_fuel\"].as_f64().unwrap_or(0.0);"}},
         {"path": "src/tasks.rs", "range": {"start": "if let Some(fee) = a.fee {", "end": "py::float_value(round_to(priced / (100.0 * fee), 3)),"}},
         {"path": "README.md", "contains": "\ntrail fuel\n"},
         {"path": "skills/vapor-trail/SKILL.md", "contains": "\n   trail fuel\n"}
       ],
       "targets": [
-        {"path": "README.md", "quote": "trail fuel --account PAYER_ALIAS", "context": "line"},
+        {"path": "README.md", "quote": "2026-12 --fee 200", "context": "line"},
+        {"path": "README.md", "quote": "Replace `PAYER_ALIAS`", "context": "line"},
         {"path": "README.md", "quote": "Pass `--month YYYY-MM --fee 200`", "context": "line"},
         {"path": "skills/vapor-trail/SKILL.md", "quote": "Replace `work` with your payer alias,", "context": "line"},
         {"path": "skills/vapor-trail/SKILL.md", "quote": "   trail fuel --account", "context": "line"}
       ],
-      "review": "Run both fuel commands with a synthetic priced receipt. Compare the monthly multiple with the priced fuel in dollars divided by the fee. Try a different alias and month and omit a required option."
+      "review": "Use synthetic calls for two payers on both sides of midnight UTC at the start and end of December. Check each monthly total and divide its dollar value by the fee. Confirm that omitting the payer fails."
     },
     "quota.inputs": {
       "maxAgeDays": 365,
