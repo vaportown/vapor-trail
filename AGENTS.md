@@ -26,9 +26,24 @@ Vapor Trail (`vaportown/vapor-trail`) is a Rust command-line tool and library (`
 ## Names and required behaviour (`vapor-spec`)
 
 - [`vaportown/vapor-spec`](https://github.com/vaportown/vapor-spec) defines the name of each Vapor concept and the behaviour each product must show. `.spec/` pins one commit of it. Use the glossary's words in new code, interface text, and documents: a harness is one AI subscription set up on a machine, a session is one conversation with a harness, a trail is the portable record of a session, and fuel is the normalized cost.
-- CI runs the spec check on every pull request. It fails when a change adds a use of a name the glossary retired (the counts in `.spec/ledger.json` may only fall), cites a statement that does not exist, or edits the pinned copy. Run it before pushing, with a clone of vapor-spec beside this repository: `VAPOR_SPEC_DIR=../vapor-spec sh ../vapor-spec/tool/ci-check.sh origin/main`.
-- Cite the statement a change implements or tests with a marker comment. The vapor-spec README shows the form, and `python3 ../vapor-spec/tool/vapor_spec show <id>` prints a statement or a term.
+- CI runs the spec check on every pull request. It rejects new uses of retired names, unknown statement IDs, and changes that conflict with the pin.
+- Cite the statement a change implements or tests with a marker comment. The vapor-spec README shows the form.
 - Never edit `.spec/index.json` or `.spec/lock.json` by hand, and never raise a count in `.spec/ledger.json`. An exception in `.spec/repo.json` needs a reason a reviewer would accept.
+
+<!-- claim[review.spec] -->
+The pinned proposal counts the person’s text as a prompt and excludes the context Vapor adds. Expect `proposed` in the output. Check the implementation separately before describing shipped behavior.
+
+<!-- watch[review.spec] -->
+From the Trail root, use [Cumulus](https://github.com/vaportown/cumulus) 0.13 or later to read the statement and check the pin. Keep a trusted vapor-spec clone containing the locked commit at `../vapor-spec`. A local checksum alone can miss a wrong commit.
+
+<!-- watch[review.spec] -->
+```sh
+cumulus spec show trail.event.vapor-text
+cumulus spec check --verify-pin ../vapor-spec --diff-base origin/main
+```
+
+<!-- watch[review.spec] -->
+Before pushing, also run `VAPOR_SPEC_DIR=../vapor-spec sh ../vapor-spec/tool/ci-check.sh origin/main`. It runs the checker from the commit in `.spec/lock.json`.
 
 ## Verification commands
 
@@ -56,7 +71,7 @@ cargo run --example refresh_prices -- reference/models.dev-2026-12-13.json.gz --
 
 ## Check the README and agent instructions
 
-From the repository root, use [Cumulus](https://github.com/vaportown/cumulus) 0.10 or later to find edits to instructions and their sources.
+From the repository root, use Cumulus to find edits to instructions and their sources.
 
 <!-- watch[review.passages] -->
 ```sh

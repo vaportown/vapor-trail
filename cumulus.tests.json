@@ -1,12 +1,75 @@
 {
   "version": 1,
   "cases": {
+    "review.ci-installer": {
+      "path": ".github/workflows/check.yml",
+      "before": "uses: vaportown/cumulus@",
+      "after": "uses: example/cumulus@",
+      "expect": ["review.passages"],
+      "expectBroken": []
+    },
+    "spec.ci-checker": {
+      "path": ".github/workflows/check.yml",
+      "before": "uses: vaportown/vapor-spec@",
+      "after": "uses: example/vapor-spec@",
+      "expect": ["review.spec"],
+      "expectBroken": ["review.spec"]
+    },
+    "spec.status": {
+      "path": ".spec/index.json",
+      "pointer": "/statements/trail.event.vapor-text/status",
+      "value": "accepted",
+      "expect": ["review.spec"],
+      "expectBroken": ["review.spec"]
+    },
+    "spec.text": {
+      "path": ".spec/index.json",
+      "pointer": "/statements/trail.event.vapor-text/text",
+      "value": "Vapor context counts as a prompt from the person.",
+      "expect": ["review.spec"],
+      "expectBroken": []
+    },
+    "spec.line": {
+      "path": ".spec/index.json",
+      "pointer": "/statements/trail.event.vapor-text/line",
+      "value": 10000,
+      "expect": [],
+      "expectBroken": []
+    },
+    "spec.example": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "excludes the context",
+      "after": "includes the context",
+      "expect": ["review.spec"]
+    },
+    "spec.show": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "cumulus spec show trail.event.vapor-text",
+      "after": "cumulus spec show trail.event.vapor-text.missing",
+      "expect": ["review.spec"]
+    },
+    "spec.verify-pin": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "cumulus spec check --verify-pin ../vapor-spec",
+      "after": "cumulus spec check",
+      "expect": ["review.spec"]
+    },
+    "spec.pre-push": {
+      "kind": "document",
+      "path": "AGENTS.md",
+      "before": "tool/ci-check.sh origin/main",
+      "after": "tool/ci-check.sh HEAD",
+      "expect": ["review.spec"]
+    },
     "review.minimum": {
       "kind": "document",
       "path": "AGENTS.md",
-      "before": "0.10 or later",
-      "after": "0.6 or later",
-      "expect": ["review.passages"]
+      "before": "0.13 or later",
+      "after": "0.12 or later",
+      "expect": ["review.spec"]
     },
     "review.record-flag": {
       "kind": "document",

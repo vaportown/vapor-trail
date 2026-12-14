@@ -97,9 +97,15 @@
   },
   "review.passages": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "The opt-in qualifier reopened sync.privacy on disk and in memory. Only the full report listed it. The saved cases passed and the required review failed. A change to the next bullet stayed quiet. Changing the retention rule appeared in both reports. Inspected the chunk locations. Recording into a separate file preserved the input. Compared all 264 simulated edits with fresh disk scans using the 0.10.1 release.",
-    "fingerprint": "a39ce4020af83efd8b0c33c00d1eebeb7e5133b8fa79b525342a7406ced05063"
+    "date": "2026-12-14",
+    "evidence": "Cumulus 0.13.0 passed 273 cases. Adding a folder limit to the README reopened sync.privacy in the full report and failed the required review. The next bullet stayed quiet. A retention change appeared in both reports. Writing the decision to a separate file preserved the input.",
+    "fingerprint": "33ccb92f329c87e25184be52d2b7a3759149d572818031c8a72c5f21b5412ec5"
+  },
+  "review.spec": {
+    "assessment": "supported",
+    "date": "2026-12-14",
+    "evidence": "Cumulus 0.13.0 showed trail.event.vapor-text as proposed at 28011742f5. The native pin check and ci-check.sh passed. With only the lock commit changed to 96dcc8ce55, the local checksum passed and both pin checks rejected the index.",
+    "fingerprint": "5649209c0d7fc5b414011baa6f447b8f7dcc51e8231a71ca23c06b5e572ada23"
   },
   "summary.revision": {
     "assessment": "supported",

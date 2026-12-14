@@ -2,6 +2,19 @@
   "version": 1,
   "documents": ["CITATION.cff", "README.md", "AGENTS.md", "skills/vapor-trail/SKILL.md"],
   "claims": {
+    "review.spec": {
+      "statement": "The pinned proposal counts the person’s text as a prompt and excludes the context Vapor adds. The native check compares the local index with the locked commit. The pre-push check runs that commit’s checker.",
+      "sources": [
+        {"path": ".spec/index.json", "pointer": "/statements/trail.event.vapor-text/status", "equals": "proposed"},
+        {"path": ".spec/index.json", "pointer": "/statements/trail.event.vapor-text/text"},
+        {"path": ".github/workflows/check.yml", "contains": "uses: vaportown/vapor-spec@"}
+      ],
+      "targets": [
+        {"path": "AGENTS.md", "quote": "CI runs the spec check", "context": "line"}
+      ],
+      "maxAgeDays": 365,
+      "review": "Read the pinned statement and its status. Run both checks against a trusted clone. In a disposable copy, change only the locked commit to one with another index. Confirm both checks reject the mismatch."
+    },
     "review.passages": {
       "maxAgeDays": 365,
       "statement": "An edit to a tracked passage can reopen a review while every simulated edit passes. The default affected list includes that review, and CI requires current evidence.",
