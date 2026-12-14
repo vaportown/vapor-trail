@@ -23,7 +23,18 @@ const MODELS_DEV_URL: &str = "https://models.dev/api.json";
 const AUTO_REFRESH_COOLDOWN: Duration = Duration::from_secs(6 * 60 * 60);
 const PRICED_RATE_KEYS: [&str; 4] = ["input", "cache_read", "cache_write", "output"];
 const MAX_RATE_RATIO: i128 = 100;
-const GOOGLE_EFFORT_SUFFIXES: [&str; 6] = ["-tiered-high", "-minimal", "-low", "-medium", "-high", "-xhigh"];
+const GOOGLE_EFFORT_SUFFIXES: [&str; 10] = [
+    "-tiered-minimal",
+    "-tiered-low",
+    "-tiered-medium",
+    "-tiered-high",
+    "-tiered-xhigh",
+    "-minimal",
+    "-low",
+    "-medium",
+    "-high",
+    "-xhigh",
+];
 
 pub const RATES_JSON: &str = include_str!("../data/rates.json");
 pub const BENCHMARKS_JSON: &str = include_str!("../data/benchmarks.json");
@@ -809,7 +820,18 @@ mod tests {
     #[test]
     fn google_effort_suffixes_strip_to_base_model() {
         let base_hydrogen = reference_rates(Some("google"), Some("gemini-4-hydrogen")).expect("gemini-4-hydrogen");
-        for suffix in ["-minimal", "-low", "-medium", "-high", "-xhigh", "-tiered-high"] {
+        for suffix in [
+            "-minimal",
+            "-low",
+            "-medium",
+            "-high",
+            "-xhigh",
+            "-tiered-minimal",
+            "-tiered-low",
+            "-tiered-medium",
+            "-tiered-high",
+            "-tiered-xhigh",
+        ] {
             let suffixed = format!("gemini-4-hydrogen{suffix}");
             assert_eq!(reference_rates(Some("google"), Some(&suffixed)), Some(base_hydrogen), "{suffixed}");
         }
@@ -819,8 +841,10 @@ mod tests {
         assert_eq!(reference_rates(Some("google"), Some("gemini-4-neon-xhigh")), Some(base_neon));
         let base_carbon = reference_rates(Some("google"), Some("gemini-4-carbon")).expect("gemini-4-carbon");
         assert_eq!(reference_rates(Some("google"), Some("gemini-4-carbon-medium")), Some(base_carbon));
+        assert_eq!(reference_rates(Some("google"), Some("gemini-4-carbon-high")), Some(base_carbon));
         // Unknown suffix or non-google provider must not strip.
         assert!(reference_rates(Some("google"), Some("gemini-4-hydrogen-ultra")).is_none());
+        assert!(reference_rates(Some("google"), Some("gemini-4-hydrogen-tiered-ultra")).is_none());
         assert!(reference_rates(Some("openai"), Some("gpt-6.3-astra-high")).is_none());
         assert!(reference_rates(Some("anthropic"), Some("claude-fable-5-2-low")).is_none());
     }
