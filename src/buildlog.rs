@@ -311,6 +311,8 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
     let mut parent_exchanges: IndexMap<String, Map<String, Value>> = IndexMap::new();
     let mut root_turns: IndexMap<(String, String), Option<Map<String, Value>>> = IndexMap::new();
     let mut repeated_roots: HashSet<(String, String)> = HashSet::new();
+    let mut v2_root_turns_raw: IndexMap<(String, String), Vec<(i64, Map<String, Value>)>> = IndexMap::new();
+    let mut excluded_parent_starts: HashMap<String, Vec<i64>> = HashMap::new();
     let mut claude_turns: HashMap<String, Vec<(i64, i64, Map<String, Value>)>> = HashMap::new();
     let mut session_ids: HashMap<String, Value> = HashMap::new();
     let session_keys: Vec<String> = {
@@ -338,16 +340,30 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
         if *known != parent["session_id"] {
             return value("Ambiguous Buildlog session identity.");
         }
+        let sid = py::str_of(&parent["session_id"]);
         let start = ms(&parent["started"]);
         let event = start
             .and_then(|s| boundaries.get(&(py::str_of(&parent["harness"]), session.clone(), s)))
             .cloned();
+        if event.is_none() {
+            if let Some(s) = start {
+                excluded_parent_starts.entry(sid.clone()).or_default().push(s);
+            }
+        }
         if py::truthy(&parent["native_turn"]) {
-            let k = (py::str_of(&parent["session_id"]), py::str_of(&parent["native_turn"]));
+            let k = (sid.clone(), py::str_of(&parent["native_turn"]));
             if root_turns.contains_key(&k) {
                 repeated_roots.insert(k.clone());
             }
-            root_turns.insert(k, event.clone());
+            root_turns.insert(k.clone(), event.clone());
+            if v2 {
+                if let Some(ref ev) = event {
+                    v2_root_turns_raw
+                        .entry(k)
+                        .or_default()
+                        .push((ev["startMs"].as_i64().unwrap_or(0), ev.clone()));
+                }
+            }
         }
         let Some(event) = event else { continue };
         let event_id = py::str_of(&event["id"]);
@@ -368,6 +384,31 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
     for turns in claude_turns.values_mut() {
         turns.sort_by(|a, b| (a.0, a.2["id"].as_str()).cmp(&(b.0, b.2["id"].as_str())));
     }
+    for starts in excluded_parent_starts.values_mut() {
+        starts.sort_unstable();
+        starts.dedup();
+    }
+    let mut v2_root_turns: IndexMap<(String, String), Vec<(i64, i64, Map<String, Value>)>> = IndexMap::new();
+    if v2 {
+        for ((sid, rturn), mut group) in v2_root_turns_raw {
+            group.sort_by(|a, b| (a.0, a.1["id"].as_str()).cmp(&(b.0, b.1["id"].as_str())));
+            let excluded = excluded_parent_starts.get(&sid);
+            let mut bounded = Vec::with_capacity(group.len());
+            for (start_ms, ev) in group {
+                let next_excluded = excluded.and_then(|u| u.iter().copied().find(|s| *s > start_ms));
+                let limit = match next_excluded {
+                    Some(s) => cutoff.min(s - 1),
+                    None => cutoff,
+                };
+                if start_ms <= limit {
+                    bounded.push((start_ms, limit, ev));
+                }
+            }
+            if !bounded.is_empty() {
+                v2_root_turns.insert((sid, rturn), bounded);
+            }
+        }
+    }
     // A direct worker link requires BOTH a matching parent session and a matching
     // root turn on the usage record. Timing or nearby launches alone cannot admit it.
     let root_turns: IndexMap<(String, String), Map<String, Value>> = root_turns
@@ -376,7 +417,12 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
         .map(|(k, e)| (k, e.unwrap()))
         .collect();
     let mut worker_sessions: Vec<String> = Vec::new();
-    for (session, _) in root_turns.keys() {
+    let root_keys: Box<dyn Iterator<Item = &(String, String)>> = if v2 {
+        Box::new(v2_root_turns.keys())
+    } else {
+        Box::new(root_turns.keys())
+    };
+    for (session, _) in root_keys {
         if !worker_sessions.contains(session) {
             worker_sessions.push(session.clone());
         }
@@ -515,6 +561,12 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
             Some((p, false, p["startMs"].as_i64().unwrap_or(0), p["endMs"].as_i64().unwrap_or(0)))
         } else if let Some((ev, wstart, wlimit)) = direct_workers.get(&exchange) {
             Some((ev, true, *wstart, *wlimit))
+        } else if v2 {
+            worker_parent
+                .get(&exchange)
+                .and_then(|session| v2_root_turns.get(&(py::str_of(session), py::str_of(&row["root_turn"]))))
+                .and_then(|turns| turns.iter().rfind(|(s, limit, _)| *s <= stamp && stamp <= *limit))
+                .map(|(s, limit, ev)| (ev, true, *s, *limit))
         } else {
             worker_parent
                 .get(&exchange)

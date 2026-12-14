@@ -812,4 +812,91 @@ fn buildlog_v2_exports_hourly_buckets_and_claude_and_antigravity_workers() {
         ]
     });
     assert!(scoped_export(&db, &parent_worker_collision).is_err());
+
+    // 3. Codex multi-steering root turn + unadmitted human boundary cutoff (v2 attributes worker calls
+    // across steered turns in the same root_turn and stops before an unadmitted parent turn; v1 keeps
+    // repeated_roots suppression intact).
+    let codex_parent_id = "cccc1111-2222-4333-8444-555555555555";
+    let codex_worker_id = "dddd1111-2222-4333-8444-555555555555";
+    let codex_parent_file = dir.write(
+        "codex_parent.jsonl",
+        &[
+            codex("session_meta", json!({"id": codex_parent_id}), 0),
+            codex("turn_context", json!({"turn_id": "shared-root", "model": "gpt-6.2-sol"}), 0),
+            codex("event_msg", json!({"type": "user_message", "message": "Start swarm"}), 10),
+            codex(
+                "token_usage_record",
+                json!({"thread_id": codex_parent_id, "turn_id": "shared-root", "root_turn_id": "shared-root", "response_id": "rp1", "model": "gpt-6.2-sol",
+                       "usage": {"input_tokens": 1000, "cached_input_tokens": 500, "cache_write_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 0}}),
+                12,
+            ),
+            codex("event_msg", json!({"type": "user_message", "message": "Keep going"}), 20),
+            codex(
+                "token_usage_record",
+                json!({"thread_id": codex_parent_id, "turn_id": "shared-root", "root_turn_id": "shared-root", "response_id": "rp2", "model": "gpt-6.2-sol",
+                       "usage": {"input_tokens": 2000, "cached_input_tokens": 1000, "cache_write_input_tokens": 0, "output_tokens": 200, "reasoning_output_tokens": 0}}),
+                22,
+            ),
+            codex("event_msg", json!({"type": "user_message", "message": "Off-project turn"}), 30),
+        ],
+        false,
+    );
+    let codex_worker_file = dir.write(
+        "codex_worker.jsonl",
+        &[
+            codex(
+                "session_meta",
+                json!({"id": codex_worker_id, "thread_source": "subagent", "parent_thread_id": codex_parent_id}),
+                11,
+            ),
+            codex("turn_context", json!({"turn_id": "wturn1", "model": "gpt-6.2-sol"}), 11),
+            codex(
+                "token_usage_record",
+                json!({"thread_id": codex_worker_id, "turn_id": "wturn1", "root_turn_id": "shared-root", "response_id": "rw1", "model": "gpt-6.2-sol",
+                       "usage": {"input_tokens": 3000, "cached_input_tokens": 1500, "cache_write_input_tokens": 0, "output_tokens": 300, "reasoning_output_tokens": 0}}),
+                15,
+            ),
+            codex(
+                "token_usage_record",
+                json!({"thread_id": codex_worker_id, "turn_id": "wturn1", "root_turn_id": "shared-root", "response_id": "rw2", "model": "gpt-6.2-sol",
+                       "usage": {"input_tokens": 4000, "cached_input_tokens": 2000, "cache_write_input_tokens": 0, "output_tokens": 400, "reasoning_output_tokens": 0}}),
+                25,
+            ),
+            codex(
+                "token_usage_record",
+                json!({"thread_id": codex_worker_id, "turn_id": "wturn1", "root_turn_id": "shared-root", "response_id": "rw3_after_unadmitted", "model": "gpt-6.2-sol",
+                       "usage": {"input_tokens": 9000, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 900, "reasoning_output_tokens": 0}}),
+                32,
+            ),
+        ],
+        false,
+    );
+    sync_file(&db, "codex", &codex_parent_file, &SyncOptions::default()).unwrap();
+    sync_file(&db, "codex", &codex_worker_file, &SyncOptions::default()).unwrap();
+
+    let codex_key = parser::session_key("codex", codex_parent_id);
+    let t0 = 1_790_856_000_000_i64; // 2026-10-01T12:00:00Z
+    let codex_events = json!([
+        {"id": format!("{codex_key}:{}", t0 + 10_000), "provider": "codex", "sessionKey": codex_key, "startMs": t0 + 10_000, "endMs": t0 + 19_000},
+        {"id": format!("{codex_key}:{}", t0 + 20_000), "provider": "codex", "sessionKey": codex_key, "startMs": t0 + 20_000, "endMs": t0 + 40_000}
+    ]);
+    let codex_v1 = scoped_export(
+        &db,
+        &json!({"schema": "vapor-trail.buildlog.scope.v1", "eventsSha256": digest, "events": codex_events}),
+    )
+    .unwrap();
+    assert_eq!(codex_v1["receipts"][0]["workerCalls"], 0);
+    assert_eq!(codex_v1["receipts"][1]["workerCalls"], 0);
+
+    let codex_v2 = scoped_export(
+        &db,
+        &json!({"schema": "vapor-trail.buildlog.scope.v2", "eventsSha256": digest, "events": codex_events}),
+    )
+    .unwrap();
+    assert_eq!(codex_v2["receipts"][0]["calls"], 2);
+    assert_eq!(codex_v2["receipts"][0]["workerCalls"], 1);
+    assert_eq!(codex_v2["receipts"][0]["inputTokens"], 1000 + 3000);
+    assert_eq!(codex_v2["receipts"][1]["calls"], 2);
+    assert_eq!(codex_v2["receipts"][1]["workerCalls"], 1);
+    assert_eq!(codex_v2["receipts"][1]["inputTokens"], 2000 + 4000);
 }
