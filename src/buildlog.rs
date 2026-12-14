@@ -325,15 +325,25 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
         seen
     };
     let cutoff = boundaries.values().filter_map(|e| e["endMs"].as_i64()).max().unwrap_or(0);
-    let parents = rows(
-        db,
+    let exchange_cols: HashSet<String> = db
+        .prepare("PRAGMA table_info(trail_exchanges)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<_>>()?;
+    let has_word_counts = exchange_cols.contains("words") && exchange_cols.contains("chars");
+    let parent_sql = if v2 && has_word_counts {
+        "
+        SELECT id, session_id, session_key, harness, native_turn, started, words, chars
+        FROM trail_exchanges WHERE kind='parent'
+        AND session_key IN (SELECT value FROM json_each(?))
+    "
+    } else {
         "
         SELECT id, session_id, session_key, harness, native_turn, started
         FROM trail_exchanges WHERE kind='parent'
         AND session_key IN (SELECT value FROM json_each(?))
-    ",
-        session_keys,
-    )?;
+    "
+    };
+    let parents = rows(db, parent_sql, session_keys)?;
     for parent in parents {
         let session = py::str_of(&parent["session_key"]);
         let known = session_ids.entry(session.clone()).or_insert_with(|| parent["session_id"].clone());
@@ -345,9 +355,18 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
         let event = start
             .and_then(|s| boundaries.get(&(py::str_of(&parent["harness"]), session.clone(), s)))
             .cloned();
-        if event.is_none() {
-            if let Some(s) = start {
-                excluded_parent_starts.entry(sid.clone()).or_default().push(s);
+        if v2 && event.is_none() {
+            let human_turn = if has_word_counts {
+                let words = integer(&parent["words"]).unwrap_or(0);
+                let chars = integer(&parent["chars"]).unwrap_or(0);
+                words > 0 || chars > 0
+            } else {
+                true
+            };
+            if human_turn {
+                if let Some(s) = start {
+                    excluded_parent_starts.entry(sid.clone()).or_default().push(s);
+                }
             }
         }
         if py::truthy(&parent["native_turn"]) {

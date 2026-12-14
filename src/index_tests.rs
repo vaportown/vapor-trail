@@ -813,9 +813,10 @@ fn buildlog_v2_exports_hourly_buckets_and_claude_and_antigravity_workers() {
     });
     assert!(scoped_export(&db, &parent_worker_collision).is_err());
 
-    // 3. Codex multi-steering root turn + unadmitted human boundary cutoff (v2 attributes worker calls
-    // across steered turns in the same root_turn and stops before an unadmitted parent turn; v1 keeps
-    // repeated_roots suppression intact).
+    // 3. Codex multi-steering root turn + non-human subagent wake + unadmitted human boundary cutoff
+    // (v2 attributes worker calls across steered turns and past 0-word subagent notification wakes in
+    // the same root_turn while stopping before an unadmitted human parent turn; v1 keeps repeated_roots
+    // suppression intact).
     let codex_parent_id = "cccc1111-2222-4333-8444-555555555555";
     let codex_worker_id = "dddd1111-2222-4333-8444-555555555555";
     let codex_parent_file = dir.write(
@@ -830,6 +831,21 @@ fn buildlog_v2_exports_hourly_buckets_and_claude_and_antigravity_workers() {
                        "usage": {"input_tokens": 1000, "cached_input_tokens": 500, "cache_write_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 0}}),
                 12,
             ),
+            // Non-human subagent notification wake on a new turn_id (words = 0, chars = 0) must not truncate running workers.
+            codex("turn_context", json!({"turn_id": "subagent-wake-1", "model": "gpt-6.2-sol"}), 16),
+            codex(
+                "event_msg",
+                json!({"type": "user_message", "message": "<subagent_notification>{\"agent_id\":\"w1\",\"status\":\"completed\"}</subagent_notification>"}),
+                16,
+            ),
+            codex(
+                "token_usage_record",
+                json!({"thread_id": codex_parent_id, "turn_id": "subagent-wake-1", "root_turn_id": "shared-root", "response_id": "rp_wake1", "model": "gpt-6.2-sol",
+                       "usage": {"input_tokens": 500, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 0}}),
+                17,
+            ),
+            // Reset back onto shared-root for mid-turn human steering.
+            codex("turn_context", json!({"turn_id": "shared-root", "model": "gpt-6.2-sol"}), 20),
             codex("event_msg", json!({"type": "user_message", "message": "Keep going"}), 20),
             codex(
                 "token_usage_record",
@@ -837,6 +853,19 @@ fn buildlog_v2_exports_hourly_buckets_and_claude_and_antigravity_workers() {
                        "usage": {"input_tokens": 2000, "cached_input_tokens": 1000, "cache_write_input_tokens": 0, "output_tokens": 200, "reasoning_output_tokens": 0}}),
                 22,
             ),
+            codex("turn_context", json!({"turn_id": "subagent-wake-2", "model": "gpt-6.2-sol"}), 23),
+            codex(
+                "event_msg",
+                json!({"type": "user_message", "message": "<subagent_notification>{\"agent_id\":\"w2\",\"status\":\"completed\"}</subagent_notification>"}),
+                23,
+            ),
+            codex(
+                "token_usage_record",
+                json!({"thread_id": codex_parent_id, "turn_id": "subagent-wake-2", "root_turn_id": "shared-root", "response_id": "rp_wake2", "model": "gpt-6.2-sol",
+                       "usage": {"input_tokens": 500, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 0}}),
+                24,
+            ),
+            codex("turn_context", json!({"turn_id": "off-project-turn", "model": "gpt-6.2-sol"}), 30),
             codex("event_msg", json!({"type": "user_message", "message": "Off-project turn"}), 30),
         ],
         false,
@@ -855,6 +884,12 @@ fn buildlog_v2_exports_hourly_buckets_and_claude_and_antigravity_workers() {
                 json!({"thread_id": codex_worker_id, "turn_id": "wturn1", "root_turn_id": "shared-root", "response_id": "rw1", "model": "gpt-6.2-sol",
                        "usage": {"input_tokens": 3000, "cached_input_tokens": 1500, "cache_write_input_tokens": 0, "output_tokens": 300, "reasoning_output_tokens": 0}}),
                 15,
+            ),
+            codex(
+                "token_usage_record",
+                json!({"thread_id": codex_worker_id, "turn_id": "wturn1", "root_turn_id": "shared-root", "response_id": "rw1b_after_wake", "model": "gpt-6.2-sol",
+                       "usage": {"input_tokens": 700, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 70, "reasoning_output_tokens": 0}}),
+                18,
             ),
             codex(
                 "token_usage_record",
@@ -877,7 +912,7 @@ fn buildlog_v2_exports_hourly_buckets_and_claude_and_antigravity_workers() {
     let codex_key = parser::session_key("codex", codex_parent_id);
     let t0 = 1_790_856_000_000_i64; // 2026-10-01T12:00:00Z
     let codex_events = json!([
-        {"id": format!("{codex_key}:{}", t0 + 10_000), "provider": "codex", "sessionKey": codex_key, "startMs": t0 + 10_000, "endMs": t0 + 19_000},
+        {"id": format!("{codex_key}:{}", t0 + 10_000), "provider": "codex", "sessionKey": codex_key, "startMs": t0 + 10_000, "endMs": t0 + 18_500},
         {"id": format!("{codex_key}:{}", t0 + 20_000), "provider": "codex", "sessionKey": codex_key, "startMs": t0 + 20_000, "endMs": t0 + 40_000}
     ]);
     let codex_v1 = scoped_export(
@@ -893,9 +928,9 @@ fn buildlog_v2_exports_hourly_buckets_and_claude_and_antigravity_workers() {
         &json!({"schema": "vapor-trail.buildlog.scope.v2", "eventsSha256": digest, "events": codex_events}),
     )
     .unwrap();
-    assert_eq!(codex_v2["receipts"][0]["calls"], 2);
-    assert_eq!(codex_v2["receipts"][0]["workerCalls"], 1);
-    assert_eq!(codex_v2["receipts"][0]["inputTokens"], 1000 + 3000);
+    assert_eq!(codex_v2["receipts"][0]["calls"], 3);
+    assert_eq!(codex_v2["receipts"][0]["workerCalls"], 2);
+    assert_eq!(codex_v2["receipts"][0]["inputTokens"], 1000 + 3000 + 700);
     assert_eq!(codex_v2["receipts"][1]["calls"], 2);
     assert_eq!(codex_v2["receipts"][1]["workerCalls"], 1);
     assert_eq!(codex_v2["receipts"][1]["inputTokens"], 2000 + 4000);
