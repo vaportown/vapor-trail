@@ -111,7 +111,9 @@ trail export --format exchanges --output exchanges.jsonl
 
 - **On-demand inspection.** With `--include-text`, `trail show` uses saved text when available. It can read missing text from the local transcript in memory without writing it to SQLite. For a custom location, pass `--source PATH`.
 - **Explicit local opt-in.** `trail sync --include-text` saves prompts and final answers locally for selected sources. Later metadata-only runs can preserve those fields, even with `--rebuild`.
-- **Excluded fields.** Tool arguments, file diffs, tool outputs, reasoning traces, and recognized inbound-mail paths stay out of the exported summary. Keep private databases and `exchanges` exports outside shared repositories.
+- **Private exchange exports.** By default, `trail export --format exchanges` writes metadata such as session IDs and tool names. Add `--include-text` to include saved prompts and final answers. Missing text stays `null`. Buildlog exports reject `--include-text`.
+- **Mail filtering.** Trail omits exchanges it flags as mail. Review files you select directly. A mail-related filename alone may leave an exchange visible.
+- **Excluded fields.** Trail omits tool arguments, file diffs, tool outputs, and reasoning traces as separate fields. A saved prompt or answer can repeat that material. Keep private databases and `exchanges` exports outside shared repositories.
 
 ## Fuel, budgets, and subscription value
 
@@ -420,7 +422,9 @@ Yes. Pass `--month YYYY-MM --fee 200` to `trail fuel` (with your payer alias, as
 
 ### Does Vapor Trail upload my prompts or proxy API requests?
 
-No. `trail` reads local transcripts and writes metadata to a `0600` SQLite database. By default, new exchanges have `NULL` prompt and final answer fields. Running a default sync after `--include-text` can preserve text you saved earlier. Tool arguments, file diffs, and reasoning traces stay out of exports.
+No. `trail` reads local transcripts and writes metadata to a `0600` SQLite database. By default, new exchanges have `NULL` prompt and final answer fields. Running a default sync after `--include-text` can preserve text you saved earlier.
+
+Keep [exchange exports](#privacy-and-local-metadata) private. With `--include-text`, an export can include a saved answer that quotes a tool’s output.
 
 ## Vapor suite
 

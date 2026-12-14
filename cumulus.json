@@ -227,6 +227,133 @@
       ],
       "review": "Compare PRAGMA user_version with the documented database version. Check parser revision changes separately."
     },
+    "export.private": {
+      "maxAgeDays": 365,
+      "statement": "An exchange export omits saved text by default. With --include-text, it returns stored prompts and final answers, leaving missing text null. Buildlogs reject this flag.",
+      "sources": [
+        {"path": "src/cli.rs", "range": {"start": "filters(sub(\"export\", \"Export private exchanges or aggregate receipts\"))", "end": ".arg(flag(\"include-text\").help(\"include opted-in private text for exchanges only\")),"}},
+        {"path": "src/cli.rs", "contains": "\"export\" => index::cmd_export(\n            db,\n            &ExportArgs {\n                filters: filters(),\n                format: s(m, \"format\").unwrap_or_default(),\n                scope: s(m, \"scope\"),\n                output: s(m, \"output\"),\n                include_text: m.get_flag(\"include-text\"),"},
+        {"path": "src/index.rs", "line": "let mut record = exchange_detail(db, row[0].as_str().unwrap_or_default(), args.include_text)?;"},
+        {"path": "src/index.rs", "range": {"start": "SELECT e.id,s.sid AS session_id,s.session_key,s.harness,s.kind,s.parent AS parent_session,e.native_turn,", "end": "e.started,e.ended,e.status,e.words,e.chars,s.project,e.model,e.effort,e.service_tier,e.speed FROM exchanges e"}},
+        {"path": "src/index.rs", "range": {"start": "let mut prompts: Vec<Map<String, Value>> = segments", "end": "let usage = db::maps("}},
+        {"path": "src/index.rs", "range": {"start": "if args.include_text && args.format != \"exchanges\" {", "end": "Some(daily(db, &args.filters)?)"}},
+        {"path": "src/index.rs", "line": "None => write_exchanges(db, args, w),"},
+        {"path": "src/index.rs", "line": "Some(output) => atomic_write(&expanduser(output), write),"},
+        {"path": "tests/cli.rs", "line": "assert_eq!(unsaved.get(\"final\"), Some(&Value::Null));"},
+        {"path": "tests/cli.rs", "range": {"start": "assert_eq!(row[\"prompt\"], \"Saved prompt visible\");", "end": "assert!(row[\"prompts\"][0].get(\"text\").is_none());"}},
+        {"path": "tests/cli.rs", "range": {"start": "assert_eq!(rejected.status.code(), Some(1));", "end": "assert!(rejected.stdout.is_empty());"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "trail export --format exchanges --output", "context": "line"},
+        {"path": "README.md", "quote": "**Private exchange exports.**", "context": "line"},
+        {"path": "README.md", "quote": "Keep [exchange exports]", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "`trail export --format exchanges` files", "context": "line"}
+      ],
+      "review": "Run the exchange export CLI test with synthetic transcripts. Compare saved and unsaved text with and without --include-text. Inspect prompt entries as well as the final answer. Check stdout and a temporary output file. Verify that buildlogs reject the text flag without writing an export."
+    },
+    "export.filters": {
+      "maxAgeDays": 365,
+      "statement": "Trail omits exchanges it flags as mail. A filename alone can be insufficient for a file selected directly. The export omits tool payloads and reasoning traces as separate fields, but saved answers can repeat them.",
+      "sources": [
+        {"path": "src/parser.rs", "line": "LazyLock::new(|| Regex::new(r\"(?i)(?:^|[/\\\\._-])(?:inbox|protonmail|email|mail)(?:$|[/\\\\._-])\").unwrap());"},
+        {"path": "src/index.rs", "line": "if !matches!(name.as_str(), \"tool-results\" | \"file-history\" | \"debug\" | \"memory\") && !MAIL_PATH.is_match(&name) {"},
+        {"path": "src/index.rs", "line": "&& !MAIL_PATH.is_match(&name)"},
+        {"path": "src/index.rs", "range": {"start": "if fs::metadata(&root).map(|m| m.is_file()).unwrap_or(false) {", "end": "out.push(root);"}},
+        {"path": "src/index.rs", "line": "state.insert(\"mail_path\".into(), Value::Bool(MAIL_PATH.is_match(&parent)));"},
+        {"path": "src/parser.rs", "range": {"start": "let cwd = p.get(\"cwd\");", "end": "self.s.insert(\"own\".into(), Value::String(key_of(native)));"}},
+        {"path": "src/parser.rs", "range": {"start": "let cwd = row.get(\"cwd\");", "end": "self.s.insert(\"own\".into(), Value::String(key(&[sid])));"}},
+        {"path": "src/parser.rs", "line": "let blocked = truthy_opt(self.s.get(\"mail_path\"))"},
+        {"path": "src/parser.rs", "range": {"start": "} else if typ == Some(\"response_item\") && matches!(event, Some(\"function_call\" | \"custom_tool_call\" | \"web_search_call\")) {", "end": "self.tool(t, p.get(\"call_id\"), None, Some(\"returned\"))?;"}},
+        {"path": "src/index.rs", "line": "JOIN sources s ON s.src=e.src WHERE s.active=1 AND e.blocked=0;"},
+        {"path": "src/index.rs", "range": {"start": "CREATE VIEW IF NOT EXISTS trail_usage AS", "end": "JOIN exchanges e ON e.src=c.src AND e.id=c.exchange_id AND e.blocked=0"}},
+        {"path": "src/index.rs", "range": {"start": "CREATE VIEW IF NOT EXISTS trail_tools AS", "end": "JOIN sources s ON s.src=t.src AND s.active=1 JOIN exchanges e ON e.src=t.src AND e.id=t.exchange_id AND e.blocked=0;"}},
+        {"path": "src/index.rs", "line": "\"SELECT * FROM trail_tools"},
+        {"path": "tests/cli.rs", "range": {"start": "for excluded in [\"private diff\", \"private output\", \"private reasoning\", \"Saved prompt filtered\"] {", "end": "assert!(!body.contains(excluded), \"unexpected {excluded}\");"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "**Mail filtering.**", "context": "line"},
+        {"path": "README.md", "quote": "**Excluded fields.**", "context": "line"}
+      ],
+      "review": "Run the exchange export CLI test in a disposable home. Compare inbox and postmail paths, then directory discovery and direct selection of the same synthetic file. Confirm the tool name and timing survive without its arguments, output, or private reasoning. Copy a tool excerpt into a final answer and compare both export modes."
+    },
+    "report.status": {
+      "maxAgeDays": 365,
+      "statement": "The status report covers the last seven days by default. The skill uses trail status --json to read the report as JSON.",
+      "sources": [
+        {"path": "src/cli.rs", "contains": "sub(\"status\", \"show local activity, modeled fuel and measurement coverage\")\n                .arg(opt(\"since\").help(\"inclusive UTC date, defaults to seven days ago\"))\n                .arg(flag(\"json\")),"},
+        {"path": "src/cli.rs", "line": "\"status\" => status::display(db, s(m, \"since\").as_deref(), m.get_flag(\"json\"), out),"},
+        {"path": "src/status.rs", "line": "- 7.0 * 86400.0"},
+        {"path": "src/status.rs", "range": {"start": "let data = summary(db, since)?;", "end": "return Ok(());"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "summary of exchanges, tool calls, and priced fuel", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "   trail status", "context": "line"}
+      ],
+      "review": "Run the status examples with a temporary database. Compare the text report with the JSON object, including activity and priced calls."
+    },
+    "report.list": {
+      "maxAgeDays": 365,
+      "statement": "The listing examples request up to five or ten exchanges. The date filter includes the first day.",
+      "sources": [
+        {"path": "src/cli.rs", "line": "c.arg(opt(\"since\").value_name(\"YYYY-MM-DD\"))"},
+        {"path": "src/cli.rs", "contains": "filters(sub(\"list\", \"Page through indexed exchanges\"))\n                .arg(opt(\"limit\").value_parser(parse_int)"},
+        {"path": "src/cli.rs", "line": "since: s(m, \"since\"),"},
+        {"path": "src/cli.rs", "line": "\"list\" => index::cmd_list(db, &filters(), *m.get_one::<i64>(\"limit\").unwrap(), s(m, \"after\").as_deref(), out),"},
+        {"path": "src/index.rs", "range": {"start": "if let Some(since) = args.since.as_deref().filter(|s| !s.is_empty()) {", "end": "values.push(Sql::Real(validate_date(since)?));"}},
+        {"path": "src/index.rs", "line": "if !(1..=1000).contains(&limit) {"},
+        {"path": "src/index.rs", "line": "\"SELECT e.* FROM trail_exchanges e{clause} ORDER BY e.started DESC,e.id DESC LIMIT ?\""},
+        {"path": "src/index.rs", "range": {"start": "let n = limit as usize;", "end": "let exchanges: Vec<Value> = rows.into_iter().take(n).map(Value::Object).collect();"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "trail list --limit", "context": "line"},
+        {"path": "README.md", "quote": "most recent exchanges.", "context": "line"},
+        {"path": "README.md", "quote": "trail list --since", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "   trail list", "context": "line"}
+      ],
+      "review": "Use a temporary database with exchanges before, on, and after the UTC date boundary. Compare both limits, ordering, and the first included day."
+    },
+    "report.fee": {
+      "maxAgeDays": 365,
+      "statement": "The fuel report can compare priced usage for one payer and UTC month with a subscription fee in US dollars.",
+      "sources": [
+        {"path": "src/cli.rs", "contains": "sub(\"fuel\", \"report token classes, priced fuel, and pricing coverage\")\n                .arg(opt(\"account\"))"},
+        {"path": "src/cli.rs", "range": {"start": ".arg(opt(\"month\").help(\"UTC calendar month, YYYY-MM\"))", "end": ".arg(opt(\"fee\").value_parser(finite_number).help(\"actual monthly fee in USD\")),"}},
+        {"path": "src/cli.rs", "line": "\"fuel\" => {"},
+        {"path": "src/cli.rs", "contains": "&tasks::ReportArgs {\n                    account: s(m, \"account\"),"},
+        {"path": "src/cli.rs", "range": {"start": "month: s(m, \"month\"),", "end": "fee: m.get_one::<f64>(\"fee\").copied(),"}},
+        {"path": "src/tasks.rs", "range": {"start": "for (column, val) in [(\"account\", &a.account), (\"exchange_id\", &a.exchange_id)] {", "end": "values.push(Sql::Real(end));"}},
+        {"path": "src/tasks.rs", "range": {"start": "if let Some(fee) = a.fee {", "end": "py::float_value(round_to(priced / (100.0 * fee), 3)),"}},
+        {"path": "README.md", "contains": "\ntrail fuel\n"},
+        {"path": "skills/vapor-trail/SKILL.md", "contains": "\n   trail fuel\n"}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "trail fuel --account PAYER_ALIAS", "context": "line"},
+        {"path": "README.md", "quote": "Pass `--month YYYY-MM --fee 200`", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "Replace `work` with your payer alias,", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "   trail fuel --account", "context": "line"}
+      ],
+      "review": "Run both fuel commands with a synthetic priced receipt. Compare the monthly multiple with the priced fuel in dollars divided by the fee. Try a different alias and month and omit a required option."
+    },
+    "quota.inputs": {
+      "maxAgeDays": 365,
+      "statement": "The meter report groups observations by payer, provider, window, and plan. The baseline command reads published measurements from the bundled benchmark file.",
+      "sources": [
+        {"path": "src/cli.rs", "line": "\"accounts\","},
+        {"path": "src/cli.rs", "line": ".subcommand(sub(\"baseline\", \"show dated public plan/model measurements\"))"},
+        {"path": "src/cli.rs", "line": "\"accounts\" => print(out, &quota::accounts(db)?),"},
+        {"path": "src/cli.rs", "line": "\"baseline\" => print(out, &crate::pricing::benchmarks()),"},
+        {"path": "src/quota.rs", "range": {"start": "pub fn accounts(db: &Connection) -> Result<Value> {", "end": "Ok(object([(\"meters\", Value::Array(rows.into_iter().map(Value::Object).collect()))]))"}},
+        {"path": "src/pricing.rs", "line": "pub const BENCHMARKS_JSON: &str = include_str!(\"../data/benchmarks.json\");"},
+        {"path": "src/pricing.rs", "line": "serde_json::from_str(BENCHMARKS_JSON).expect(\"bundled benchmarks.json\")"},
+        {"path": "README.md", "contains": "\ntrail accounts\ntrail baseline\n"}
+      ],
+      "targets": [
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "which quota windows have observations", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "   trail accounts", "context": "line"},
+        {"path": "skills/vapor-trail/SKILL.md", "quote": "   trail baseline", "context": "line"}
+      ],
+      "review": "Run the skill’s meter report on an empty database and after two synthetic readings in one window. Compare baseline output with data/benchmarks.json and confirm the local readings leave it unchanged."
+    },
     "sync.privacy": {
       "maxAgeDays": 365,
       "statement": "A default sync skips text for new exchanges and can preserve earlier opt-ins. On-demand reads save no new text.",

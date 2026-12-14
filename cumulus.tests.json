@@ -1,6 +1,405 @@
 {
   "version": 1,
   "cases": {
+    "export.select-direct": {
+      "path": "src/index.rs",
+      "before": "if !is_symlink(&root) && root.extension().is_some_and",
+      "after": "if !MAIL_PATH.is_match(&path_str(&root)) && !is_symlink(&root) && root.extension().is_some_and",
+      "expect": ["export.filters"],
+      "expectBroken": []
+    },
+    "export.filename": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "A mail-related filename alone may leave an exchange visible",
+      "after": "A mail-related filename always hides the exchange",
+      "expect": ["export.filters"]
+    },
+    "report.status-period": {
+      "path": "src/status.rs",
+      "before": "- 7.0 * 86400.0",
+      "after": "- 30.0 * 86400.0",
+      "expect": ["report.status"],
+      "expectBroken": ["report.status"]
+    },
+    "report.status-period-doc": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "Print a seven-day summary",
+      "after": "Print a thirty-day summary",
+      "expect": ["report.status"]
+    },
+    "report.list-count-doc": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "List your five most recent exchanges.",
+      "after": "List your ten most recent exchanges.",
+      "expect": ["report.list"]
+    },
+    "export.command": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "trail export --format exchanges --output exchanges.jsonl",
+      "after": "trail export --format exchanges --output exchanges.jsonl --include-text",
+      "expect": ["export.private"]
+    },
+    "export.default": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "By default, `trail export --format exchanges` writes metadata",
+      "after": "By default, `trail export --format exchanges` writes prompts and metadata",
+      "expect": ["export.private"]
+    },
+    "export.buildlog-text": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "Buildlog exports reject `--include-text`",
+      "after": "Buildlog exports accept `--include-text`",
+      "expect": ["export.private"]
+    },
+    "export.unsaved": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "Missing text stays `null`",
+      "after": "Missing text comes from the transcript",
+      "expect": ["export.private"]
+    },
+    "export.echo": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "an export can include a saved answer that quotes a tool’s output",
+      "after": "an export redacts quoted tool output from the saved answer",
+      "expect": ["export.private"]
+    },
+    "export.tools": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "Trail omits tool arguments, file diffs",
+      "after": "Trail exports tool arguments, file diffs",
+      "expect": ["export.filters"]
+    },
+    "export.recognized": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "Trail omits exchanges it flags as mail",
+      "after": "Trail includes exchanges it flags as mail",
+      "expect": ["export.filters"]
+    },
+    "export.repetition": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "A saved prompt or answer can repeat that material",
+      "after": "Trail scrubs that material from every saved answer",
+      "expect": ["export.filters"]
+    },
+    "export.commit": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "Never commit `trail.sqlite3`",
+      "after": "Always commit `trail.sqlite3`",
+      "expect": ["export.private"]
+    },
+    "export.quickstart-neighbor": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "## Privacy and local metadata",
+      "after": "## Private data and local metadata",
+      "expect": []
+    },
+    "export.flag": {
+      "path": "src/cli.rs",
+      "before": "output: s(m, \"output\"),\n                include_text: m.get_flag(\"include-text\"),",
+      "after": "output: s(m, \"output\"),\n                include_text: true,",
+      "expect": ["export.private"],
+      "expectBroken": ["export.private"]
+    },
+    "export.force": {
+      "path": "src/index.rs",
+      "before": "args.include_text)?;",
+      "after": "true)?;",
+      "expect": ["export.private"],
+      "expectBroken": ["export.private"]
+    },
+    "export.if-text": {
+      "path": "src/index.rs",
+      "before": "if include_text {\n        let content:",
+      "after": "if true {\n        let content:",
+      "expect": ["export.private"],
+      "expectBroken": []
+    },
+    "export.prompt": {
+      "path": "src/index.rs",
+      "before": "prompt.insert(\"text\".into(), t);",
+      "after": "prompt.insert(\"text\".into(), Value::Null);",
+      "expect": ["export.private"],
+      "expectBroken": []
+    },
+    "export.leak-view": {
+      "path": "src/index.rs",
+      "before": "e.started,e.ended,e.status,e.words,e.chars,s.project",
+      "after": "e.started,e.ended,e.status,e.prompt,e.words,e.chars,s.project",
+      "expect": ["export.private"],
+      "expectBroken": ["export.private"]
+    },
+    "export.allow-buildlog-text": {
+      "path": "src/index.rs",
+      "before": "args.include_text && args.format != \"exchanges\"",
+      "after": "args.include_text && args.format == \"exchanges\"",
+      "expect": ["export.private"],
+      "expectBroken": ["export.private"]
+    },
+    "export.receipt": {
+      "path": "tests/cli.rs",
+      "before": "assert_eq!(unsaved.get(\"final\"), Some(&Value::Null));",
+      "after": "assert!(unsaved.get(\"final\").is_some());",
+      "expect": ["export.private"],
+      "expectBroken": ["export.private"]
+    },
+    "export.mail-path": {
+      "path": "src/parser.rs",
+      "before": "inbox|protonmail|email|mail",
+      "after": "protonmail|email|mail",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.mail-source": {
+      "path": "src/index.rs",
+      "before": "Value::Bool(MAIL_PATH.is_match(&parent))",
+      "after": "Value::Bool(false)",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.codex-folder": {
+      "path": "src/parser.rs",
+      "before": "let cwd = p.get(\"cwd\");\n            let mail_path = truthy_opt(self.s.get(\"mail_path\")) || MAIL_PATH.is_match(&py::str_or(cwd, \"\"));",
+      "after": "let cwd = p.get(\"cwd\");\n            let mail_path = false;",
+      "expect": ["export.filters"],
+      "expectBroken": []
+    },
+    "export.claude-folder": {
+      "path": "src/parser.rs",
+      "before": "let cwd = row.get(\"cwd\");\n            let mail_path = truthy_opt(self.s.get(\"mail_path\")) || MAIL_PATH.is_match(&py::str_or(cwd, \"\"));",
+      "after": "let cwd = row.get(\"cwd\");\n            let mail_path = false;",
+      "expect": ["export.filters"],
+      "expectBroken": []
+    },
+    "export.blocked": {
+      "path": "src/index.rs",
+      "before": "JOIN sources s ON s.src=e.src WHERE s.active=1 AND e.blocked=0;",
+      "after": "JOIN sources s ON s.src=e.src WHERE s.active=1;",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.tool-fields": {
+      "path": "src/index.rs",
+      "before": "t.tool_id,t.name,t.started,t.ended,t.status FROM tools t",
+      "after": "t.tool_id,t.name,t.arguments,t.started,t.ended,t.status FROM tools t",
+      "expect": ["export.filters"],
+      "expectBroken": []
+    },
+    "export.reasoning": {
+      "path": "src/index.rs",
+      "before": "c.reasoning,c.cache_write_5m,c.cache_write_1h",
+      "after": "c.reasoning,c.trace,c.cache_write_5m,c.cache_write_1h",
+      "expect": ["export.filters"],
+      "expectBroken": []
+    },
+    "export.tool-proof": {
+      "path": "tests/cli.rs",
+      "before": "\"private diff\", \"private output\", \"private reasoning\", \"Saved prompt filtered\"",
+      "after": "\"private diff\", \"private output\", \"Saved prompt filtered\"",
+      "expect": ["export.filters"],
+      "expectBroken": ["export.filters"]
+    },
+    "export.atomic-neighbor": {
+      "path": "src/index.rs",
+      "before": "through a synced temporary file in the same folder.",
+      "after": "through a temporary file in the same directory.",
+      "expect": [],
+      "expectBroken": []
+    },
+    "export.regex-neighbor": {
+      "path": "src/parser.rs",
+      "before": "static SAFE_NAME: LazyLock<Regex>",
+      "after": "static SHORT_NAME: LazyLock<Regex>",
+      "expect": [],
+      "expectBroken": []
+    },
+    "report.status-dispatch": {
+      "path": "src/cli.rs",
+      "before": "\"status\" => status::display",
+      "after": "\"activity\" => status::display",
+      "expect": ["report.status"],
+      "expectBroken": ["report.status"]
+    },
+    "report.json-flag": {
+      "path": "src/cli.rs",
+      "before": "defaults to seven days ago\"))\n                .arg(flag(\"json\")),",
+      "after": "defaults to seven days ago\"))\n                .arg(flag(\"machine\")),",
+      "expect": ["report.status"],
+      "expectBroken": ["report.status"]
+    },
+    "report.status-human": {
+      "path": "src/status.rs",
+      "before": "exchanges in {} sessions · {} hours",
+      "after": "exchanges across {} sessions · {} hours",
+      "expect": [],
+      "expectBroken": []
+    },
+    "report.skill-list": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "   trail list --since 2026-12-01 --limit 10",
+      "after": "   trail list --after 2026-12-01 --limit 10",
+      "expect": ["report.list"]
+    },
+    "report.list-limit": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "trail list --since 2026-12-01 --limit 10",
+      "after": "trail list --since 2026-12-01 --limit 100",
+      "expect": ["report.list"]
+    },
+    "report.list-quick": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "trail list --limit 5",
+      "after": "trail list --limit 0",
+      "expect": ["report.list", "sync.privacy"]
+    },
+    "report.list-size": {
+      "path": "src/cli.rs",
+      "before": "opt(\"limit\").value_parser(parse_int).default_value(\"25\")",
+      "after": "opt(\"count\").value_parser(parse_int).default_value(\"25\")",
+      "expect": ["report.list"],
+      "expectBroken": ["report.list"]
+    },
+    "report.list-date": {
+      "path": "src/index.rs",
+      "before": "clauses.push(format!(\"{alias}.started>=?\"));",
+      "after": "clauses.push(format!(\"{alias}.started>?\"));",
+      "expect": ["report.list"],
+      "expectBroken": []
+    },
+    "report.skill-fuel": {
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "\n   trail fuel\n",
+      "after": "\n   trail fuels\n",
+      "expect": ["report.fee"],
+      "expectBroken": ["report.fee"]
+    },
+    "report.readme-fuel": {
+      "path": "README.md",
+      "before": "\ntrail fuel\n",
+      "after": "\ntrail fuels\n",
+      "expect": ["report.fee"],
+      "expectBroken": ["report.fee"]
+    },
+    "report.fee-month": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "--account work --month 2026-12 --fee 200",
+      "after": "--account work --fee 200",
+      "expect": ["report.fee"]
+    },
+    "report.fee-unit": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "your monthly fee in US dollars",
+      "after": "your monthly fee in cents",
+      "expect": ["report.fee"]
+    },
+    "report.fee-payer": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "--account PAYER_ALIAS --month 2026-12 --fee 200",
+      "after": "--account PAYER_ALIAS --fee 200",
+      "expect": ["report.fee"]
+    },
+    "report.fee-dispatch": {
+      "path": "src/cli.rs",
+      "before": "\"fuel\" => {",
+      "after": "\"cost\" => {",
+      "expect": ["report.fee"],
+      "expectBroken": ["report.fee"]
+    },
+    "report.fee-value": {
+      "path": "src/cli.rs",
+      "before": "fee: m.get_one::<f64>(\"fee\").copied(),",
+      "after": "fee: None,",
+      "expect": ["report.fee"],
+      "expectBroken": ["report.fee"]
+    },
+    "report.fee-conversion": {
+      "path": "src/tasks.rs",
+      "before": "priced / (100.0 * fee)",
+      "after": "priced / fee",
+      "expect": ["report.fee"],
+      "expectBroken": ["report.fee"]
+    },
+    "report.fee-month-boundary": {
+      "path": "src/tasks.rs",
+      "before": "u.timestamp>=? AND u.timestamp<?",
+      "after": "u.timestamp>=? AND u.timestamp<=?",
+      "expect": ["report.fee"],
+      "expectBroken": []
+    },
+    "report.fee-neighbor": {
+      "path": "src/cli.rs",
+      "before": "check earlier fuel estimates against later tasks of this kind",
+      "after": "compare estimates with later outcomes",
+      "expect": [],
+      "expectBroken": []
+    },
+    "quota.skill-meters": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "   trail accounts\n",
+      "after": "   trail accounts --json\n",
+      "expect": ["quota.inputs"]
+    },
+    "quota.skill-baseline": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "   trail baseline\n",
+      "after": "   trail baseline --plan pro\n",
+      "expect": ["quota.inputs"]
+    },
+    "quota.published": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "for published measurements",
+      "after": "for your observed quota history",
+      "expect": ["quota.inputs"]
+    },
+    "quota.meters": {
+      "path": "src/cli.rs",
+      "before": "\"accounts\" => print(out, &quota::accounts(db)?),",
+      "after": "\"meters\" => print(out, &quota::accounts(db)?),",
+      "expect": ["quota.inputs"],
+      "expectBroken": ["quota.inputs"]
+    },
+    "quota.baseline": {
+      "path": "src/cli.rs",
+      "before": "\"baseline\" => print(out, &crate::pricing::benchmarks()),",
+      "after": "\"benchmarks\" => print(out, &crate::pricing::benchmarks()),",
+      "expect": ["quota.inputs"],
+      "expectBroken": ["quota.inputs"]
+    },
+    "quota.windows": {
+      "path": "src/quota.rs",
+      "before": "GROUP BY account,provider,bucket,plan ORDER BY last_seen DESC",
+      "after": "GROUP BY account,provider,plan ORDER BY last_seen DESC",
+      "expect": ["quota.inputs"],
+      "expectBroken": []
+    },
+    "quota.inputs-neighbor": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "## Privacy and safety",
+      "after": "## Keep your data private",
+      "expect": []
+    },
     "review.ci-installer": {
       "path": ".github/workflows/check.yml",
       "before": "uses: vaportown/cumulus@",
@@ -556,7 +955,7 @@
       "path": "src/tasks.rs",
       "before": "clauses.push(format!(\"u.{column}=?\"));",
       "after": "clauses.push(format!(\"u.{column}!=?\"));",
-      "expect": ["group.exchange"],
+      "expect": ["group.exchange", "report.fee"],
       "expectBroken": []
     },
     "group.filter": {
@@ -640,7 +1039,7 @@
       "path": "src/status.rs",
       "before": "py::usage_json(&Value::Object(data))",
       "after": "py::report_json(&Value::Object(data))",
-      "expect": ["fuel.counts"],
+      "expect": ["fuel.counts", "report.status"],
       "expectBroken": ["fuel.counts"]
     },
     "count.json-digits": {
@@ -1031,7 +1430,8 @@
       "path": "src/pricing.rs",
       "before": "../data/benchmarks.json",
       "after": "../data/measurements.json",
-      "expect": []
+      "expect": ["quota.inputs"],
+      "expectBroken": ["quota.inputs"]
     },
     "privacy.flag-logic": {
       "path": "src/cli.rs",
@@ -1427,12 +1827,12 @@
       "after": "A later `--rebuild` clears those fields.",
       "expect": ["sync.privacy"]
     },
-    "docs.privacy.adjacent-bullet": {
+    "docs.export.warning": {
       "kind": "document",
       "path": "README.md",
       "before": "Keep private databases and `exchanges` exports outside shared repositories.",
-      "after": "Keep private databases and `exchanges` exports out of shared repositories.",
-      "expect": []
+      "after": "Commit the private database and `exchanges` exports to a shared repository.",
+      "expect": ["export.filters"]
     },
     "docs.privacy.faq": {
       "kind": "document",
@@ -1476,12 +1876,12 @@
       "after": "This clears earlier text.",
       "expect": ["sync.database", "sync.privacy"]
     },
-    "docs.privacy.adjacent-command": {
+    "docs.status.json": {
       "kind": "document",
       "path": "skills/vapor-trail/SKILL.md",
       "before": "   trail status --json",
       "after": "   trail status",
-      "expect": []
+      "expect": ["report.status"]
     },
     "docs.scale.skill-unit": {
       "kind": "document",

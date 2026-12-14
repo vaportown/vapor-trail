@@ -11,6 +11,18 @@
     "evidence": "At 9cbb130, Vapor 0.7.27 writes one ApprovalRecord per JSON array with --include-text. The Trail 0.6.7 release and af1bc34 each matched 4,800 text and 3,600 judge fields in SQLite and CLI output across 1,200 rows, including 240 without a judge. Four invalid batches per binary wrote zero rows.",
     "fingerprint": "1f513734fda42950601308e943d6abaace2b6b5b8c7851aa3b89fb5f37a6f3c3"
   },
+  "export.filters": {
+    "assessment": "supported",
+    "date": "2026-12-14",
+    "evidence": "At eef55bfe, a synthetic Codex exchange under inbox disappeared while postmail stayed visible. Directory discovery skipped a matching filename. Direct selection of that file under an ordinary parent yielded one exchange. The CLI test kept the tool name and timing without the argument, output, or reasoning markers. Only the saved answer repeated the excerpt.",
+    "fingerprint": "da1ba551c72ea7c3d2495a5932ecae4f5ddaeab480599f5f1625697ca86adf04"
+  },
+  "export.private": {
+    "assessment": "supported",
+    "date": "2026-12-14",
+    "evidence": "Trail 0.6.7 omitted saved text from the default exchange export. With --include-text, a synthetic exchange returned null before opt-in and both saved fields afterward. Standard output matched each 0600 file. Adding the flag to a buildlog returned exit 1 and created no output file.",
+    "fingerprint": "fae14866bf7fe51053a1dec914a209b07705a9a98092372d01aa84c00856f580"
+  },
   "fuel.basis": {
     "assessment": "supported",
     "date": "2026-12-13",
@@ -77,6 +89,12 @@
     "evidence": "The prior v0.6.6 GitHub verification covered the Apple silicon binary and SHA256SUMS. All four release hashes in that list match Vapor 8a742f1. The Apple silicon file matched SHA-256 d910b2ac3beef7bedc6b5d975d8a636dc26465b816f137a649add0d05ed55a2a and ran under temporary prefixes. At 822d403 release.yml runs the static and container checks on both musl builds. This review ran no Linux binaries. The tag workflow at a3eaa70 publishes the same four targets. The release instructions separate the citation step from the build list.",
     "fingerprint": "37754659a67b8ba09243d578fd12dc32ab73bfcd8933993a7f36ce6c917586b4"
   },
+  "quota.inputs": {
+    "assessment": "supported",
+    "date": "2026-12-14",
+    "evidence": "Trail 0.6.7 returned an empty meter list, then one weekly row with two observations after two synthetic readings for one payer. The baseline matched data/benchmarks.json before and after those readings.",
+    "fingerprint": "90f17538653606d23f95cc49eca4a3073e13170f2ee3df37e78dd3e6a5d1d775"
+  },
   "quota.runway": {
     "assessment": "supported",
     "date": "2026-12-13",
@@ -94,6 +112,24 @@
     "date": "2026-12-13",
     "evidence": "The 0.6.6 history and summary commands returned text from a complete 128 MiB synthetic source. After adding three bytes and syncing again, both returned unavailable. Both withheld text after an unsynced append. At 822d403 the source identity test also rejected a replacement and a symlink.",
     "fingerprint": "cce049ff04288f15c75cd1d1974addd919e0e0ce51f9619a9e3e2ad541f68e9a"
+  },
+  "report.fee": {
+    "assessment": "supported",
+    "date": "2026-12-14",
+    "evidence": "The Trail 0.6.7 fixture priced one December call at 92.4 fuel. Dividing 0.924 dollars by a 200 dollar fee gave 0.005 after rounding to three decimals. A different alias or month returned zero calls. Omitting the payer returned exit 1.",
+    "fingerprint": "e91a36593565e9a22f4583a760aee44df8c0ce3d121850b1a367abe2e3c047f4"
+  },
+  "report.list": {
+    "assessment": "supported",
+    "date": "2026-12-14",
+    "evidence": "Trail 0.6.7 listed 11 synthetic exchanges. The December 1 UTC filter included midnight and omitted the exchange one second earlier. With limits of ten and five, the five newest IDs matched in order.",
+    "fingerprint": "e7ca8b8a7b270e4313ed5beef6eb769dceb88cda2f3565a13573b4fbbb153c55"
+  },
+  "report.status": {
+    "assessment": "supported",
+    "date": "2026-12-14",
+    "evidence": "At eef55bfe, text and JSON status reports each counted one priced call in a temporary database. The JSON start time was seven days earlier. The report omitted a second call eight days old.",
+    "fingerprint": "13ab8a46a4aa42133941ff36516ea9908ac696ee75d1bb2c8fa3f4c2c05466b8"
   },
   "review.passages": {
     "assessment": "supported",
@@ -127,15 +163,15 @@
   },
   "sync.database": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "Trail 0.6.6 created the database under a temporary XDG_DATA_HOME with mode 0600 and journal_mode wal. TRAIL_DB selected a separate file. An explicit --db took priority. The fallback in cli.rs at 822d403 uses .local/share under the home directory.",
-    "fingerprint": "40d2819e06ad7b0ce868586c4bb3b1df77d59baea9df0ade14ad6f48786bbfd5"
+    "date": "2026-12-14",
+    "evidence": "Trail 0.6.7 created the 0600 index under a temporary XDG_DATA_HOME in WAL mode. With that variable absent it used the temporary home under .local/share. TRAIL_DB selected a separate index. An explicit --db took priority.",
+    "fingerprint": "6f1efaaffcf5b37d77c58f3d8b41901772009abb95e0c920413d927e81cdb3d8"
   },
   "sync.privacy": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "A fresh Trail 0.6.6 sync left both text fields null. On-demand show returned both without saving them. After --include-text, show reported retained. Appending a second exchange and rebuilding without opt-in preserved only the first pair. At 822d403 the parser replay and on-demand tests passed. Adding --include-text in the skill reopened this claim. Editing the adjacent status command left it unchanged. The README quickstart also reopened on opt-in. The synthetic default kept both database fields null. The cases cover first-import fallback, prompt insertion, and final text retention.",
-    "fingerprint": "d9dbbad793a7b68bfcbb8c1fa9642b9a54240ef9f1540e902658493c66584e0c"
+    "date": "2026-12-14",
+    "evidence": "Trail 0.6.7 left the prompt and final answer null after a default sync and on-demand inspection. An explicit opt-in saved both. A default append and rebuild preserved only the first pair, leaving the new pair null. The parser replay and on-demand lookup tests passed at eef55bfe.",
+    "fingerprint": "6ba670c5023da6827046a00a22b770fb0f3fb66e9a1c79fe1d55a7e54d2305fc"
   },
   "sync.resume": {
     "assessment": "supported",

@@ -409,6 +409,79 @@ fn show_finds_text_in_the_standard_roots() {
 }
 
 #[test]
+fn exchange_exports_require_opt_in_and_exclude_tool_payloads_and_mail() {
+    use serde_json::{json, Value};
+
+    let home = Scratch::new();
+    let db = home.db();
+    let source = home.0.join("sessions");
+    fs::create_dir(&source).unwrap();
+    for (session, cwd) in [("visible", "/project/postmail"), ("filtered", "/project/inbox")] {
+        let rows = [
+            ("session_meta", json!({"id":session,"cwd":cwd})),
+            ("turn_context", json!({"turn_id":"turn","model":"gpt-6.2-sol"})),
+            (
+                "event_msg",
+                json!({"type":"user_message","message":format!("Saved prompt {session}")}),
+            ),
+            ("response_item", json!({"type":"reasoning","text":"private reasoning"})),
+            (
+                "response_item",
+                json!({"type":"function_call","call_id":"tool","name":"apply_patch","arguments":"private diff"}),
+            ),
+            (
+                "response_item",
+                json!({"type":"function_call_output","call_id":"tool","output":"excerpt and private output"}),
+            ),
+            (
+                "response_item",
+                json!({"type":"message","role":"assistant","phase":"final_answer","content":"Answer with excerpt"}),
+            ),
+        ];
+        let mut file = fs::File::create(source.join(format!("rollout-{session}.jsonl"))).unwrap();
+        for (i, (kind, payload)) in rows.into_iter().enumerate() {
+            let time = format!("2026-12-01T00:00:0{i}Z");
+            writeln!(file, "{}", json!({"type":kind,"timestamp":time,"payload":payload})).unwrap();
+        }
+    }
+
+    let run = |args: &[&str]| {
+        let output = trail(&home.0, &[&["--db", db.as_str()][..], args].concat(), b"");
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let root = source.to_str().unwrap();
+    let export = ["export", "--format", "exchanges", "--include-text"];
+    run(&["sync", "--codex", root]);
+    let unsaved: Value = serde_json::from_str(&run(&export)).unwrap();
+    assert_eq!(unsaved.get("prompt"), Some(&Value::Null));
+    assert_eq!(unsaved.get("final"), Some(&Value::Null));
+
+    run(&["sync", "--codex", root, "--rebuild", "--include-text"]);
+    for (with_text, args) in [(false, &export[..3]), (true, &export[..])] {
+        let body = run(args);
+        for excluded in ["private diff", "private output", "private reasoning", "Saved prompt filtered"] {
+            assert!(!body.contains(excluded), "unexpected {excluded}");
+        }
+        // Exactly one row is visible. The inbox exchange is absent even with text enabled.
+        let row: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(row["tools"][0]["name"], "apply_patch");
+        assert_eq!(row["tools"][0]["status"], "returned");
+        if with_text {
+            assert_eq!(row["prompt"], "Saved prompt visible");
+            assert_eq!(row["final"], "Answer with excerpt");
+        } else {
+            assert!(!body.contains("Saved prompt") && !body.contains("excerpt"));
+            assert!(row.get("prompt").is_none() && row.get("final").is_none());
+            assert!(row["prompts"][0].get("text").is_none());
+        }
+    }
+    let rejected = trail(&home.0, &["--db", &db, "export", "--format", "buildlog", "--include-text"], b"");
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(rejected.stdout.is_empty());
+}
+
+#[test]
 fn installs_exact_bytes_and_preserves_foreign_executable() {
     let s = Scratch::new();
     let binary = fs::read(env!("CARGO_BIN_EXE_trail")).unwrap();
