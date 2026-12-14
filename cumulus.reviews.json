@@ -140,8 +140,8 @@
   "review.spec": {
     "assessment": "supported",
     "date": "2026-12-14",
-    "evidence": "Cumulus 0.13.0 showed trail.event.vapor-text as proposed at 28011742f5. The native pin check and ci-check.sh passed. With only the lock commit changed to 96dcc8ce55, the local checksum passed and both pin checks rejected the index.",
-    "fingerprint": "5649209c0d7fc5b414011baa6f447b8f7dcc51e8231a71ca23c06b5e572ada23"
+    "evidence": "Cumulus 0.13.0 showed trail.event.vapor-text as proposed at bafa013e05. The native check and ci-check.sh from action 28011742f5 accepted the pin and rejected the same index under 96dcc8ce55. The glibc job runs on pull requests. Simulating action removal, a skipped step, a changed revision, or ignored failures reopened review.spec.",
+    "fingerprint": "6057ebd7b1c62db9ef295237745aac87b75df2f3faf8e636adcf366ec7b7b3b8"
   },
   "summary.revision": {
     "assessment": "supported",

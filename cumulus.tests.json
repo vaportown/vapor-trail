@@ -687,6 +687,69 @@
       "expect": ["review.spec"],
       "expectBroken": ["review.spec"]
     },
+    "spec.ci-remove": {
+      "path": ".github/workflows/check.yml",
+      "before": "      - name: Check names and citations against the pinned spec\n        uses: vaportown/vapor-spec@28011742f54a70034dc5a91e240535ba237aa0bc # main 2026-12-10\n",
+      "after": "",
+      "expect": ["review.spec"],
+      "expectBroken": ["review.spec"]
+    },
+    "spec.ci-repin": {
+      "path": ".github/workflows/check.yml",
+      "before": "vapor-spec@28011742f54a70034dc5a91e240535ba237aa0bc",
+      "after": "vapor-spec@main",
+      "expect": ["review.spec"],
+      "expectBroken": ["review.spec"]
+    },
+    "spec.ci-skip": {
+      "path": ".github/workflows/check.yml",
+      "before": "      - name: Install Cumulus",
+      "after": "        if: false\n      - name: Install Cumulus",
+      "expect": ["review.spec"],
+      "expectBroken": []
+    },
+    "spec.ci-ignore": {
+      "path": ".github/workflows/check.yml",
+      "before": "      - name: Install Cumulus",
+      "after": "        continue-on-error: true\n      - name: Install Cumulus",
+      "expect": ["review.spec"],
+      "expectBroken": []
+    },
+    "spec.ci-job": {
+      "path": ".github/workflows/check.yml",
+      "before": "  check:\n",
+      "after": "  check:\n    if: false\n",
+      "expect": ["review.spec"],
+      "expectBroken": []
+    },
+    "spec.ci-trigger": {
+      "path": ".github/workflows/check.yml",
+      "before": "on: [push, pull_request, workflow_dispatch]",
+      "after": "on: [push, workflow_dispatch]",
+      "expect": ["review.spec"],
+      "expectBroken": ["review.spec"]
+    },
+    "spec.ci-control": {
+      "path": ".github/workflows/check.yml",
+      "before": "CARGO_TERM_COLOR: always",
+      "after": "CARGO_TERM_COLOR: auto",
+      "expect": [],
+      "expectBroken": []
+    },
+    "spec.lock-commit": {
+      "path": ".spec/lock.json",
+      "pointer": "/commit",
+      "value": "96dcc8ce55fc678467c1c36bbda4721e118981eb",
+      "expect": ["review.spec"],
+      "expectBroken": []
+    },
+    "spec.lock-date": {
+      "path": ".spec/lock.json",
+      "pointer": "/date",
+      "value": "2026-01-01",
+      "expect": [],
+      "expectBroken": []
+    },
     "spec.status": {
       "path": ".spec/index.json",
       "pointer": "/statements/trail.event.vapor-text/status",

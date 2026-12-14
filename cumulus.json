@@ -3,17 +3,20 @@
   "documents": ["CITATION.cff", "README.md", "AGENTS.md", "skills/vapor-trail/SKILL.md"],
   "claims": {
     "review.spec": {
-      "statement": "The pinned proposal counts the person’s text as a prompt and excludes the context Vapor adds. The native check compares the local index with the locked commit. The pre-push check runs that commit’s checker.",
+      "statement": "The pinned proposal counts the person’s text as a prompt and excludes the context Vapor adds. The native check compares the local index with the locked commit. CI and the pre-push check run that commit’s checker.",
       "sources": [
         {"path": ".spec/index.json", "pointer": "/statements/trail.event.vapor-text/status", "equals": "proposed"},
         {"path": ".spec/index.json", "pointer": "/statements/trail.event.vapor-text/text"},
-        {"path": ".github/workflows/check.yml", "contains": "uses: vaportown/vapor-spec@"}
+        {"path": ".spec/lock.json", "pointer": "/commit"},
+        {"path": ".github/workflows/check.yml", "line": "on: [push, pull_request, workflow_dispatch]"},
+        {"path": ".github/workflows/check.yml", "range": {"start": "check:", "end": "- name: Install Cumulus"}},
+        {"path": ".github/workflows/check.yml", "line": "uses: vaportown/vapor-spec@28011742f54a70034dc5a91e240535ba237aa0bc # main 2026-12-10"}
       ],
       "targets": [
         {"path": "AGENTS.md", "quote": "CI runs the spec check", "context": "line"}
       ],
       "maxAgeDays": 365,
-      "review": "Read the pinned statement and its status. Run both checks against a trusted clone. In a disposable copy, change only the locked commit to one with another index. Confirm both checks reject the mismatch."
+      "review": "Read the pinned statement and its status. Check the pull request trigger, checkout, action revision, and failure handling. Run both checks against a trusted clone. In a disposable copy, change only the locked commit to one with another index. Confirm both checks reject the mismatch."
     },
     "review.passages": {
       "maxAgeDays": 365,
