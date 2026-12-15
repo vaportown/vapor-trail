@@ -5,7 +5,7 @@
 //! 0.2.1 and names the defect it covers. `parity/departures.py` lists the same
 //! departures for the differential harness.
 
-use super::tests::{codex, with_limits, Scratch};
+use super::tests::{codex, moment, with_limits, Scratch};
 use super::*;
 use crate::mission::{self, Unsettled};
 use crate::pricing::price_call;
@@ -362,6 +362,26 @@ fn only_the_persons_words_in_vapor_prompts_count() {
     let retry = "Continue the interrupted turn from the last confirmed result. Check completed work before repeating any action.";
     assert_eq!(parser::own_words(retry), "");
 
+    // Vapor status, landing, selection, and peer messages typed behind Vapor's reserved prefix.
+    for notice in [
+        "Vapor: Pull request #178 merged.",
+        "Vapor: The check Fast-Linux failed on pull request #151 at commit 2233c54.",
+        "Vapor: [from vapor-56470-1797082076 | reply: vapor msg reply m-1 \"<answer>\"] Status check",
+        "/btw Vapor: [from vapor-56470-1797082076] Side-chat update",
+    ] {
+        assert_eq!(parser::own_words(notice), "", "{notice}");
+    }
+    // Automatic approval judge prompts (full and compact local shapes).
+    let full_judge = "You decide whether Vapor approves a coding agent's request for permission on the person's behalf. \
+                      The person is away and wants their sessions to keep moving.\n\nApprove safe work.\n\
+                      Answer with one JSON object and nothing else: {\"decision\": \"approve\" or \"escalate\", \"rationale\": one sentence}.\n\n\
+                      DATA:\n{\"client\": \"codex\", \"kind\": \"shell\", \"request\": \"cargo test\"}";
+    assert_eq!(parser::own_words(full_judge), "");
+    let local_judge = "You decide whether Vapor approves a coding agent's permission request. Answer with exactly one JSON object and nothing else: {\"decision\":\"approve\" or \"escalate\",\"rationale\":\"one short sentence\"}.\nRequest: cargo test";
+    assert_eq!(parser::own_words(local_judge), "");
+    let compact_judge = "You decide whether Vapor approves a coding agent request. Do not use any tools. Answer JSON only.\nDATA: {\"client\":\"codex\",\"kind\":\"shell\"}";
+    assert_eq!(parser::own_words(compact_judge), "");
+
     assert_eq!(parser::own_words(&mission()), "Fix stale links");
     // A title may span lines, or hold the heading itself, and never counts.
     assert_eq!(parser::own_words(&mission_prompt("Docs\nand links", "Fix them")), "Fix them");
@@ -392,6 +412,13 @@ fn only_the_persons_words_in_vapor_prompts_count() {
         "Mission: docs\nOwner's instructions:\nkeep going".to_string(),
         format!("{}\nand one more thing", mission()),
         "Please check why it says You are continuing an active coding session in the log".to_string(),
+        "Vapor: check this\nand also look at the second line".to_string(),
+        "/btw Vapor: check this\nand also look at the second line".to_string(),
+        "Why did Vapor: Pull request #178 merged appear twice?".to_string(),
+        "You decide whether Vapor approves a coding agent's request for permission on the person's behalf. Let's edit that rule."
+            .to_string(),
+        "You decide whether Vapor approves a coding agent's permission request. Answer with exactly one JSON object and nothing else: {\"decision\":\"approve\" or \"escalate\",\"rationale\":\"one short sentence\"}. Let's change that wording."
+            .to_string(),
     ] {
         assert_eq!(parser::own_words(&own), own, "{own}");
     }
@@ -423,6 +450,135 @@ fn only_the_persons_words_in_vapor_prompts_count() {
         (&found[1]["words"], &found[1]["chars"], &found[1]["prompt"]),
         (&json!(0), &json!(0), &Value::Null)
     );
+}
+
+#[test]
+fn injected_harness_envelopes_do_not_open_exchanges_and_claude_forks_skip_inherited_rows() {
+    let (dir, db) = scratch();
+    let keep = SyncOptions {
+        keep_text: true,
+        ..Default::default()
+    };
+
+    // 1. Antigravity no-tool nudge must not open a second exchange.
+    let agy_id = "cccc1111-2222-4333-8444-555555555555";
+    fs::create_dir_all(dir.0.join(format!("brain/{agy_id}/.system_generated/logs"))).unwrap();
+    let agy_path = dir.write(
+        &format!("brain/{agy_id}/.system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"source":"USER_EXPLICIT","type":"USER_INPUT","step_index":0,"created_at":"2026-12-13T10:00:00.000Z","content":"<USER_REQUEST>Run the check</USER_REQUEST>"}),
+            json!({"source":"USER_EXPLICIT","type":"USER_INPUT","step_index":1,"created_at":"2026-12-13T10:00:05.000Z","content":"<USER_REQUEST>You did not call any tools. You should continue calling tools until you've completed your task. If you have completed your task call the finish tool.</USER_REQUEST>"}),
+            json!({"source":"MODEL","type":"PLANNER_RESPONSE","step_index":2,"created_at":"2026-12-13T10:00:10.000Z","model":"gemini-4-neon-medium","input_tokens":500,"cache_read_tokens":0,"output_tokens":50,"status":"DONE","content":"All checked."}),
+        ],
+        false,
+    );
+    sync_file(&db, "antigravity", &agy_path, &keep).unwrap();
+    let agy_count: i64 = db
+        .query_row("SELECT count(*) FROM trail_exchanges WHERE harness='antigravity'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(agy_count, 1);
+
+    // 2. Codex daemon recovery envelope must not open a second exchange.
+    let codex_rows = codex_session(
+        "daemon-rec",
+        vec![
+            codex_turn("t1", Some("gpt-6.2-sol"), "Fix the parser", 1),
+            vec![codex(
+                "event_msg",
+                json!({"type": "user_message", "message": "<codex_internal_context source=\"daemon_recovery\">\nThe server restarted.</codex_internal_context>"}),
+                5,
+            )],
+        ],
+    );
+    let codex_path = dir.write("rollout-daemon-rec.jsonl", &codex_rows, false);
+    sync_file(&db, "codex", &codex_path, &keep).unwrap();
+    let codex_count: i64 = db
+        .query_row("SELECT count(*) FROM trail_exchanges WHERE harness='codex'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(codex_count, 1);
+
+    // 3. Claude bash-escape I/O, interrupt marker, and forkedFrom inherited rows are skipped.
+    let forked_parent = json!({
+        "type": "user", "timestamp": moment(1), "uuid": "u-inherited", "sessionId": "s-fork",
+        "forkedFrom": {"sessionId": "s-parent", "messageUuid": "u-inherited"},
+        "message": {"role": "user", "content": "Inherited parent prompt"}
+    });
+    let forked_reply = json!({
+        "type": "assistant", "timestamp": moment(2), "uuid": "a-inherited", "sessionId": "s-fork",
+        "forkedFrom": {"sessionId": "s-parent", "messageUuid": "a-inherited"},
+        "message": reply("m-inherited", "end_turn", done())
+    });
+    let claude_path = dir.write(
+        "s-fork.jsonl",
+        &[
+            forked_parent,
+            forked_reply,
+            claude_as("s-fork", "user", 3, json!({"role": "user", "content": "Real fork prompt"}), None),
+            claude_as(
+                "s-fork",
+                "user",
+                4,
+                json!({"role": "user", "content": "<bash-input>git status</bash-input>"}),
+                None,
+            ),
+            claude_as(
+                "s-fork",
+                "user",
+                5,
+                json!({"role": "user", "content": "<bash-stdout>On branch main</bash-stdout>"}),
+                None,
+            ),
+            claude_as(
+                "s-fork",
+                "user",
+                6,
+                json!({"role": "user", "content": "<bash-stderr>fatal: not a git repository</bash-stderr>"}),
+                None,
+            ),
+            claude_as(
+                "s-fork",
+                "user",
+                7,
+                json!({"role": "user", "content": "[Request interrupted by user]"}),
+                None,
+            ),
+            claude_as(
+                "s-fork",
+                "user",
+                8,
+                json!({"role": "user", "content": "[Request interrupted by user for tool use]"}),
+                None,
+            ),
+            claude_as("s-fork", "assistant", 9, reply("m-fork", "end_turn", done()), None),
+            claude_as(
+                "s-fork",
+                "user",
+                10,
+                json!({"role": "user", "content": "[Request interrupted by user] why did that happen?"}),
+                None,
+            ),
+        ],
+        false,
+    );
+    sync_file(&db, "claude", &claude_path, &keep).unwrap();
+    let claude_exchanges = db::maps(
+        &db,
+        "SELECT e.words, e.prompt FROM exchanges e JOIN sources s ON s.src=e.src WHERE s.harness='claude' ORDER BY e.started",
+        [],
+    )
+    .unwrap();
+    assert_eq!(claude_exchanges.len(), 2);
+    assert_eq!(claude_exchanges[0]["words"], json!(3));
+    assert_eq!(claude_exchanges[0]["prompt"], json!("Real fork prompt"));
+    assert_eq!(claude_exchanges[1]["words"], json!(8));
+    assert_eq!(
+        claude_exchanges[1]["prompt"],
+        json!("[Request interrupted by user] why did that happen?")
+    );
+    let claude_calls: i64 = db
+        .query_row("SELECT count(*) FROM trail_usage WHERE provider='anthropic'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(claude_calls, 1, "inherited forkedFrom assistant usage must not be double-counted");
 }
 
 #[test]

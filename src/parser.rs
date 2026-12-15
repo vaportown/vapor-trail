@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 pub const TOKEN_LIMIT: i64 = (1 << 53) - 1;
 
 static INJECTED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:# AGENTS\.md instructions|<INSTRUCTIONS>|<user_instructions>|<developer_instructions>|<environment_(?:context|details)>|<turn_aborted>|<local-command-|<command-name>|<system-reminder>|<task-notification>|<subagent_notification>|\[Message\]|PR watch:|This session is being continued|The following is a summary|You are a (?:newly spawned child agent|subagent)|Message Type: (?:NEW_TASK|MESSAGE))").unwrap()
+    Regex::new(r"(?i)^(?:# AGENTS\.md instructions|<INSTRUCTIONS>|<user_instructions>|<developer_instructions>|<environment_(?:context|details)>|<codex_internal_context\b|<turn_aborted>|<local-command-|<command-name>|<bash-(?:input|stdout|stderr)>|<system-reminder>|<task-notification>|<subagent_notification>|\[Message\]|\[Request interrupted by user(?:\s+for tool use)?\]\z|PR watch:|This session is being continued|The following is a summary|You did not call any tools\. You should continue calling tools until you've completed your task\.|You are a (?:newly spawned child agent|subagent)|Message Type: (?:NEW_TASK|MESSAGE))").unwrap()
 });
 
 // Text that Vapor types into a session, from vaportown/vapor. Each still opens an
@@ -34,6 +34,11 @@ static INJECTED: LazyLock<Regex> = LazyLock::new(|| {
 //   with its optional screen output.
 // - The sentence typed to retry an interrupted turn (`CONTINUE_PROMPT` in
 //   `crates/vapor-providers/src/interrupted.rs`).
+// - Single-line status, landing, selection, and peer messages typed behind Vapor's
+//   reserved prefix (`Vapor: ` or `/btw Vapor: ` from `crates/vapor-proto/src/selection_effects.rs`
+//   and `crates/vapor-core/src/messaging.rs`).
+// - Automatic approval judge prompts (`judge_prompt` in `crates/vapor-core/src/approval.rs`
+//   and `LOCAL_COMPLETE_SYSTEM` in `crates/vapor-providers/src/judge.rs`).
 // - A Mission pass prompt (`pass_prompt` in `crates/vapord/src/missions.rs`), where the
 //   owner's instructions are the person's words.
 const ROTATION_OPEN: &str = "You are continuing an active coding session in `";
@@ -61,20 +66,51 @@ const MISSION_RUN: &str = "\n\nComplete one bounded piece of work. At a safe sto
 const MISSION_END: &str = ", a result with evidence, goals (title, done, optional work_class), and next_wake (manual, at, interval, event with a key, or an exact Forum question). Set next_work_class to taste, complex, or routine when the next goal calls for different work. For an owner's decision, run `vapor mission ask-question --text 'QUESTION'` and set next_wake to the returned question ID. Choose manual to wait indefinitely. After the checkpoint, finish this turn.";
 /// Vapor's default Mission title: the first this many characters of the instructions.
 const MISSION_TITLE_CHARS: usize = 72;
+const VAPOR_NOTICE_PREFIXES: [&str; 2] = ["Vapor: ", "/btw Vapor: "];
+const JUDGE_OPEN: &str = "You decide whether Vapor approves a coding agent's request for permission on the person's behalf. The person is away and wants their sessions to keep moving.\n";
+const JUDGE_ANSWER: &str = "\nAnswer with one JSON object and nothing else: {\"decision\": \"approve\" or \"escalate\", \"rationale\": ";
+const JUDGE_DATA: &str = "\n\nDATA:\n{";
+const JUDGE_LOCAL: &str = "You decide whether Vapor approves a coding agent's permission request. Answer with exactly one JSON object and nothing else: {\"decision\":\"approve\" or \"escalate\",\"rationale\":\"one short sentence\"}.";
+const JUDGE_COMPACT_OPEN: &str = "You decide whether Vapor approves a coding agent request. ";
+const JUDGE_COMPACT_DATA: &str = "Answer JSON only.\nDATA: {";
 
 /// The person's own words in a prompt.
 ///
-/// Vapor's continuation, handoff and retry prompts have none. In a Mission pass prompt
-/// they are the owner's instructions. Vapor writes the context as one JSON line, so the
-/// last context heading is its own. The title may span lines and may itself hold
-/// `Owner's instructions:`; a split where the title is Vapor's default (the start of the
+/// Vapor's continuation, handoff, retry, status-notice, and approval-judge prompts have none.
+/// In a Mission pass prompt they are the owner's instructions. Vapor writes the context as one
+/// JSON line, so the last context heading is its own. The title may span lines and may itself
+/// hold `Owner's instructions:`; a split where the title is Vapor's default (the start of the
 /// instructions) wins, and otherwise the last heading does, so a title never counts.
 // spec[impl trail.event.vapor-text]
 pub fn own_words(prompt: &str) -> &str {
-    if prompt == INTERRUPTED || is_rotation(prompt) || is_handoff(prompt) {
+    if prompt == INTERRUPTED || is_rotation(prompt) || is_handoff(prompt) || is_vapor_notice(prompt) || is_approval_judge(prompt) {
         return "";
     }
     mission_instructions(prompt).unwrap_or(prompt)
+}
+
+fn is_vapor_notice(prompt: &str) -> bool {
+    VAPOR_NOTICE_PREFIXES
+        .iter()
+        .find_map(|prefix| prompt.strip_prefix(prefix))
+        .is_some_and(|body| !body.is_empty() && !body.contains('\n'))
+}
+
+fn is_approval_judge(prompt: &str) -> bool {
+    if prompt == JUDGE_LOCAL || prompt.strip_prefix(JUDGE_LOCAL).is_some_and(|rest| rest.starts_with('\n')) {
+        return true;
+    }
+    if prompt.starts_with(JUDGE_COMPACT_OPEN) && prompt.contains(JUDGE_COMPACT_DATA) && prompt.ends_with('}') {
+        return true;
+    }
+    let Some(rest) = prompt.strip_prefix(JUDGE_OPEN) else {
+        return false;
+    };
+    let Some(ans_at) = rest.find(JUDGE_ANSWER) else {
+        return false;
+    };
+    let tail = &rest[ans_at + JUDGE_ANSWER.len()..];
+    tail.contains(JUDGE_DATA) && tail.ends_with('}')
 }
 
 fn is_rotation(prompt: &str) -> bool {
@@ -1379,6 +1415,9 @@ impl<'a> Decoder<'a> {
         };
         if t.is_none() || !matches!(typ, Some("user" | "assistant")) {
             return Ok(());
+        }
+        if truthy_opt(row.get("forkedFrom")) {
+            return Ok(()); // Inherited rows from a forked parent belong to the parent transcript.
         }
         let worker = row.get("isSidechain") == Some(&Value::Bool(true)) || truthy_opt(row.get("agentId"));
         let worker_file = truthy_opt(self.s.get("worker_file"));

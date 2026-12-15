@@ -15,6 +15,7 @@ that does nothing, or that does not explain the difference, fails the run.
 """
 
 import json
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -50,6 +51,22 @@ MISSION_END = (", a result with evidence, goals (title, done, optional work_clas
                "routine when the next goal calls for different work. For an owner's decision, run `vapor mission "
                "ask-question --text 'QUESTION'` and set next_wake to the returned question ID. Choose manual to "
                "wait indefinitely. After the checkpoint, finish this turn.")
+VAPOR_NOTICE_PREFIXES = ("Vapor: ", "/btw Vapor: ")
+JUDGE_OPEN = ("You decide whether Vapor approves a coding agent's request for permission on the "
+              "person's behalf. The person is away and wants their sessions to keep moving.\n")
+JUDGE_ANSWER = '\nAnswer with one JSON object and nothing else: {"decision": "approve" or "escalate", "rationale": '
+JUDGE_DATA = "\n\nDATA:\n{"
+JUDGE_LOCAL = ("You decide whether Vapor approves a coding agent's permission request. Answer with "
+               'exactly one JSON object and nothing else: {"decision":"approve" or "escalate",'
+               '"rationale":"one short sentence"}.')
+JUDGE_COMPACT_OPEN = "You decide whether Vapor approves a coding agent request. "
+JUDGE_COMPACT_DATA = "Answer JSON only.\nDATA: {"
+EXTRA_INJECTED = re.compile(
+    r"^(?:<codex_internal_context\b|<bash-(?:input|stdout|stderr)>|"
+    r"\[Request interrupted by user(?:\s+for tool use)?\]\Z|"
+    r"You did not call any tools\. You should continue calling tools until you've completed your task\.)",
+    re.IGNORECASE,
+)
 REASONS = (  # src/mission.rs Unsettled
     "unsupported_source", "session_mismatch", "incomplete_source", "family_mismatch", "missing_worker",
     "session_without_exchange", "blocked_exchange", "exchange_before_start", "open_exchange",
@@ -156,10 +173,30 @@ def _claude_worker_handback(modules):
 
 def own_words(prompt):
     """The person's words in a prompt: src/parser.rs own_words."""
-    if prompt == INTERRUPTED or _is_rotation(prompt) or _is_handoff(prompt):
+    if (prompt == INTERRUPTED or _is_rotation(prompt) or _is_handoff(prompt)
+            or _is_vapor_notice(prompt) or _is_approval_judge(prompt)):
         return ""
     found = _mission_instructions(prompt)
     return prompt if found is None else found
+
+
+def _is_vapor_notice(prompt):
+    for prefix in VAPOR_NOTICE_PREFIXES:
+        if prompt.startswith(prefix):
+            body = prompt[len(prefix):]
+            return bool(body) and "\n" not in body
+    return False
+
+
+def _is_approval_judge(prompt):
+    if prompt == JUDGE_LOCAL or (prompt.startswith(JUDGE_LOCAL) and prompt[len(JUDGE_LOCAL):].startswith("\n")):
+        return True
+    if prompt.startswith(JUDGE_COMPACT_OPEN) and JUDGE_COMPACT_DATA in prompt and prompt.endswith("}"):
+        return True
+    if not prompt.startswith(JUDGE_OPEN):
+        return False
+    rest = _after(prompt[len(JUDGE_OPEN):], JUDGE_ANSWER)
+    return rest is not None and JUDGE_DATA in rest and rest.endswith("}")
 
 
 def _after(text, part):
@@ -256,6 +293,40 @@ def _vapor_prompts(modules):
 
     parser.Decoder.exchange = exchange
     return lambda: setattr(parser.Decoder, "exchange", original)
+
+
+def _injected_envelopes(modules):
+    """Harness-injected envelopes (no-tool nudges, daemon recovery, shell escapes, interrupts) do not open exchanges."""
+    parser = modules["parser"]
+    original = parser.human
+
+    def human(value):
+        text = original(value)
+        if text and EXTRA_INJECTED.match(text):
+            applied["injected-envelopes"] += 1
+            return ""
+        return text
+
+    parser.human = human
+    return lambda: setattr(parser, "human", original)
+
+
+def _claude_forked_rows(modules):
+    """Claude rows carrying `forkedFrom` are inherited parent history and are skipped."""
+    parser = modules["parser"]
+    original = parser.Decoder.claude
+
+    def claude(self, row, offset):
+        if (row.get("type") in ("user", "assistant")
+                and isinstance(row.get("sessionId"), str)
+                and parser.timestamp(row.get("timestamp")) is not None
+                and row.get("forkedFrom")):
+            applied["claude-forked-rows"] += 1
+            return None
+        return original(self, row, offset)
+
+    parser.Decoder.claude = claude
+    return lambda: setattr(parser.Decoder, "claude", original)
 
 
 def receipt(modules, db, manifest):
@@ -454,19 +525,40 @@ DEPARTURES = [
          _claude("user", 1, {"role": "user", "content": "Draft one section"}, "w1"),
          _claude("assistant", 2, _reply("m1", "tool_use", HANDBACK), "w1")])]),
     ("vapor-prompts",
-     "Vapor's continuation, handoff, retry and Mission pass prompts, in the whole shape Vapor writes, open the "
-     "same exchanges as before, but only the owner's instructions count as a person's words; 0.1 counted the "
-     "whole prompt.",
+     "Vapor's continuation, handoff, retry, status-notice, approval-judge, and Mission pass prompts, in the whole "
+     "shape Vapor writes, open the same exchanges as before, but only the owner's instructions count as a person's "
+     "words; 0.1 counted the whole prompt.",
      _vapor_prompts,
      [("claude", "s-fixture.jsonl", [
          _claude("user", 1, {"role": "user", "content": f"{MISSION}Keep the docs current{OWNER}Fix links"
                              f"{MISSION_CONTEXT}{{}}{MISSION_RUN}run-1{MISSION_END}"}),
-         _claude("assistant", 2, _reply("m1", "end_turn", DONE))]),
+         _claude("assistant", 2, _reply("m1", "end_turn", DONE)),
+         _claude("user", 3, {"role": "user", "content": "Vapor: Pull request #178 merged."})]),
       ("codex", "rollout-continue.jsonl", [
           _codex("session_meta", {"id": "continue"}, 0),
           _codex("event_msg", {"type": "user_message", "message":
                                f"{ROTATION_OPEN}/w/app{ROTATION_REASONS[0]}{ROTATION_BUNDLE}/w/h.json"
-                               f"{ROTATION_READ}{ROTATION_ENDINGS[0]}"}, 1)])]),
+                               f"{ROTATION_READ}{ROTATION_ENDINGS[0]}"}, 1),
+          _codex("event_msg", {"type": "user_message", "message":
+                               f'{JUDGE_OPEN}\nApprove safe work.{JUDGE_ANSWER}one sentence}}.{JUDGE_DATA}"kind":"shell"}}'}, 2)])]),
+    ("injected-envelopes",
+     "Antigravity no-tool nudges, Codex daemon recovery envelopes, Claude bash-escape I/O, and interrupt markers "
+     "are synthetic envelopes and do not open exchanges; 0.1 counted them as prompts.",
+     _injected_envelopes,
+     [("claude", "s-injected.jsonl", [
+         _claude("user", 1, {"role": "user", "content": "Fix the build"}),
+         _claude("user", 2, {"role": "user", "content": "<bash-input>git status</bash-input>"}),
+         _claude("user", 3, {"role": "user", "content": "[Request interrupted by user for tool use]"}),
+         _claude("assistant", 4, _reply("m1", "end_turn", DONE))])]),
+    ("claude-forked-rows",
+     "Claude rows stamped with forkedFrom are copied from a parent session and are skipped so forked transcripts "
+     "do not double-count parent exchanges or usage; 0.1 indexed them again.",
+     _claude_forked_rows,
+     [("claude", "s-forked.jsonl", [
+         {**_claude("user", 1, {"role": "user", "content": "Parent prompt"}),
+          "forkedFrom": {"sessionId": "parent-sid", "messageUuid": "u1"}},
+         _claude("user", 2, {"role": "user", "content": "Fork follow-up"}),
+         _claude("assistant", 3, _reply("m2", "end_turn", DONE))])]),
     ("receipt-basis",
      "A settled Mission receipt names the price basis used to compute its microfuel.",
      None,
