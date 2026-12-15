@@ -11,22 +11,23 @@ env:
   REFERENCE_COMMIT: 297550991169232bce21b1fbb0f237a54730397e
 jobs:
   # "Check Trail" is the check the main branch requires. It passes only when the glibc
-  # checks, both musl jobs, and the macOS tests passed, so none of them can break unnoticed.
+  # checks, the musl qualification and reproducibility jobs, and macOS passed.
   required:
     name: Check Trail
-    needs: [check, musl, macos]
+    needs: [check, musl, musl-reproducible, macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require the glibc checks, both musl jobs, and macOS
+      - name: Require the glibc checks, musl jobs, and macOS
         env:
           CHECK: ${{ needs.check.result }}
           MUSL: ${{ needs.musl.result }}
+          MUSL_REPRO: ${{ needs.musl-reproducible.result }}
           MACOS: ${{ needs.macos.result }}
         run: |
-          echo "glibc checks: $CHECK; musl jobs: $MUSL; macOS: $MACOS"
-          test "$CHECK" = success && test "$MUSL" = success && test "$MACOS" = success
+          echo "glibc checks: $CHECK; musl: $MUSL; musl reproducible: $MUSL_REPRO; macOS: $MACOS"
+          test "$CHECK" = success && test "$MUSL" = success && test "$MUSL_REPRO" = success && test "$MACOS" = success
 
   check:
     name: Check Trail on glibc
@@ -174,8 +175,6 @@ jobs:
         with:
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Test against the musl C library
-        run: cargo test --locked --target "${{ matrix.target }}"
       - name: Build the release binary and check it is static
         run: |
           set -eu
@@ -189,22 +188,6 @@ jobs:
           cmp "$binary" "$RUNNER_TEMP/prefix/bin/trail"
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           python3 -I tools/build-wheel.py --binary "$binary" --target "${{ matrix.target }}" --version "$version" --out-dir "$RUNNER_TEMP/wheels"
-      - name: Build the release binary again from clean and compare
-        run: |
-          set -eu
-          binary="target/${{ matrix.target }}/release/trail"
-          cp "$binary" "$RUNNER_TEMP/trail-first"
-          cargo clean --release --target "${{ matrix.target }}"
-          cargo build --release --locked --target "${{ matrix.target }}"
-          file -b "$RUNNER_TEMP/trail-first" "$binary"
-          sha256sum "$RUNNER_TEMP/trail-first" "$binary"
-          cmp "$RUNNER_TEMP/trail-first" "$binary"
-          echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH: two clean builds are identical"
-          # mimalloc's banner holds __DATE__ and __TIME__; they must come from the commit.
-          for stamp in "$(date -u -d "@$SOURCE_DATE_EPOCH" '+%b %e %Y')" "$(date -u -d "@$SOURCE_DATE_EPOCH" '+%H:%M:%S')"; do
-            strings -n 8 "$binary" | grep -Fxq "$stamp"
-            echo "build stamp from the commit found in the binary: $stamp"
-          done
       - name: Qualify containers, Trail 0.1 parity, and compile glibc comparison binary
         env:
           MUSL_TARGET: ${{ matrix.target }}
@@ -285,6 +268,56 @@ jobs:
             python3 -I tools/build-wheel.py --binary target/x86_64-unknown-linux-gnu/release/trail --target x86_64-unknown-linux-gnu --version "$version" --out-dir "$RUNNER_TEMP/wheels"
           fi
           sh tools/check-wheel-resolution.sh "$RUNNER_TEMP/wheels" "$version"
+
+  musl-reproducible:
+    name: Verify musl tests and reproducibility (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Date C build stamps from the commit, not the clock
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$HEAD_SHA")" >> "$GITHUB_ENV"
+      - name: Install the musl toolchain
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: repro-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test against the musl C library
+        run: cargo test --locked --target "${{ matrix.target }}"
+      - name: Build the release binary twice and compare against a clean build
+        run: |
+          set -eu
+          binary="target/${{ matrix.target }}/release/trail"
+          cargo build --release --locked --target "${{ matrix.target }}"
+          cp "$binary" "$RUNNER_TEMP/trail-first"
+          cargo clean --release --target "${{ matrix.target }}"
+          cargo build --release --locked --target "${{ matrix.target }}"
+          file -b "$RUNNER_TEMP/trail-first" "$binary"
+          sha256sum "$RUNNER_TEMP/trail-first" "$binary"
+          cmp "$RUNNER_TEMP/trail-first" "$binary"
+          echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH: two clean builds are identical"
+          # mimalloc's banner holds __DATE__ and __TIME__; they must come from the commit.
+          for stamp in "$(date -u -d "@$SOURCE_DATE_EPOCH" '+%b %e %Y')" "$(date -u -d "@$SOURCE_DATE_EPOCH" '+%H:%M:%S')"; do
+            strings -n 8 "$binary" | grep -Fxq "$stamp"
+            echo "build stamp from the commit found in the binary: $stamp"
+          done
 
   macos:
     name: Test on macOS
