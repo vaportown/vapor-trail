@@ -65,6 +65,22 @@ Upgrading from Trail 0.1 replaces the `trail` executable in the selected prefix 
 
 To give Claude Code, Codex, or Antigravity the [Trail skill](skills/vapor-trail/SKILL.md), run `npx skills add vaportown/vapor-trail`.
 
+### Ask your agent
+
+<!-- watch[install.targets,index.revision] -->
+```text
+Set up Vapor Trail from https://github.com/vaportown/vapor-trail.
+Check the OS and CPU. Use vapor trail if bundled with my host,
+or reuse a working standalone trail. For a fresh install, follow
+the README for this platform. Verify the binary and checksum
+list with the GitHub CLI before installing. Stop if verification
+fails or requires me to sign in.
+Run the command with --version. Then pass --db FILE status,
+using a new temporary database for FILE. Expect zero exchanges.
+Leave my histories, normal database, and background jobs alone.
+Show the command for a manual sync and wait for my approval.
+```
+
 ## Quickstart
 
 1. Index your local Claude Code, Codex, and Antigravity histories.

@@ -114,6 +114,8 @@ Trail stores `PARSER_REVISION` from `src/index.rs` with every source it indexes,
 
 ## Writing & documentation standards (`WRITING.md` & `STYLE.md`)
 
+Use the [Vapor README guide](https://github.com/vaportown/.github/blob/main/README_GUIDELINES.md#keep-readmes-and-vaportown-aligned) for the opening and first example. Keep a copyable [Ask your agent](https://github.com/vaportown/.github/blob/main/DOCUMENTATION_GUIDELINES.md#offer-a-copyable-agent-prompt) request beside the manual setup steps. After a shared section changes, [update the website from the merged README](https://github.com/vaportown/vaportown/blob/main/docs/engineering/content-review.md#update-a-developer-guide).
+
 All prose in `README.md`, documentation, CLI help strings, and pull requests must follow [`WRITING.md`](WRITING.md) and [`STYLE.md`](STYLE.md):
 
 - **Three-altitude progressive disclosure.** Lead at Altitude 1 with the workflow problem and outcome, then step into Altitude 2 cause-and-effect mechanics. Place SQLite schema views, pricing boundaries, and calibration details in Altitude 3 (`## Verification & architecture`).
