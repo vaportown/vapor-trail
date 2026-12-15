@@ -935,3 +935,58 @@ fn buildlog_v2_exports_hourly_buckets_and_claude_and_antigravity_workers() {
     assert_eq!(codex_v2["receipts"][1]["workerCalls"], 1);
     assert_eq!(codex_v2["receipts"][1]["inputTokens"], 2000 + 4000);
 }
+
+#[test]
+fn buildlog_v2_exports_vapor_notice_exchanges_with_zero_person_words() {
+    use crate::buildlog::scoped_export;
+    let dir = Scratch::new();
+    let db = open_db(&path_str(&dir.0.join("store.sqlite3"))).unwrap();
+
+    let sid = "22222222-2222-4222-8222-222222222222";
+    fs::create_dir_all(dir.0.join("projects/proj")).unwrap();
+    let transcript = dir.write(
+        "projects/proj/landing.jsonl",
+        &[
+            json!({"type":"user","uuid":"u1","sessionId":sid,"timestamp":"2026-12-13T10:00:00.000Z","message":{"role":"user","content":"Land PR 178"}}),
+            json!({"type":"assistant","uuid":"a1","sessionId":sid,"timestamp":"2026-12-13T10:01:00.000Z","message":{"id":"m1","role":"assistant","model":"claude-fable-5-2","stop_reason":"end_turn","content":[{"type":"text","text":"Waiting on CI"}],"usage":{"input_tokens":1000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":100}}}),
+            json!({"type":"user","uuid":"u2","sessionId":sid,"timestamp":"2026-12-13T10:05:00.000Z","message":{"role":"user","content":"Vapor: The check Fast-Linux failed on pull request #178 at commit abc1234."}}),
+            json!({"type":"assistant","uuid":"a2","sessionId":sid,"timestamp":"2026-12-13T10:08:00.000Z","message":{"id":"m2","role":"assistant","model":"claude-fable-5-2","stop_reason":"end_turn","content":[{"type":"text","text":"Fixed CI"}],"usage":{"input_tokens":2500,"cache_read_input_tokens":500,"cache_creation_input_tokens":0,"output_tokens":200}}}),
+            json!({"type":"user","uuid":"u3","sessionId":sid,"timestamp":"2026-12-13T10:12:00.000Z","message":{"role":"user","content":"Vapor: Pull request #178 merged."}}),
+            json!({"type":"assistant","uuid":"a3","sessionId":sid,"timestamp":"2026-12-13T10:12:30.000Z","message":{"id":"m3","role":"assistant","model":"claude-fable-5-2","stop_reason":"end_turn","content":[{"type":"text","text":"Merged."}],"usage":{"input_tokens":300,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":20}}}),
+        ],
+        false,
+    );
+    sync_file(&db, "claude", &transcript, &SyncOptions::default()).unwrap();
+
+    // Trail records all 3 exchanges for fuel/token accounting, with only 1 carrying person words.
+    let (total, human): (i64, i64) = db
+        .query_row(
+            "SELECT count(*), sum(CASE WHEN words > 0 THEN 1 ELSE 0 END) FROM trail_exchanges",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((total, human), (3, 1));
+
+    // Exporting scope_v2 with the human exchange plus the Vapor: exchanges preserves every
+    // call's tokens and fuel while words == 0 marks the Vapor: exchanges as non-human.
+    let skey = parser::session_key("claude", sid);
+    let t1 = 1_797_156_000_000_i64; // 2026-12-13T10:00:00Z
+    let t2 = 1_797_156_300_000_i64; // 2026-12-13T10:05:00Z
+    let t3 = 1_797_156_720_000_i64; // 2026-12-13T10:12:00Z
+    let scope_v2 = json!({
+        "schema": "vapor-trail.buildlog.scope.v2",
+        "eventsSha256": "b".repeat(64),
+        "events": [
+            {"id": format!("{skey}:{t1}"), "provider": "claude", "sessionKey": skey, "startMs": t1, "endMs": t1 + 60_000},
+            {"id": format!("{skey}:{t2}"), "provider": "claude", "sessionKey": skey, "startMs": t2, "endMs": t2 + 180_000},
+            {"id": format!("{skey}:{t3}"), "provider": "claude", "sessionKey": skey, "startMs": t3, "endMs": t3 + 30_000}
+        ]
+    });
+    let exported = scoped_export(&db, &scope_v2).unwrap();
+    let receipts = exported["receipts"].as_array().unwrap();
+    assert_eq!(receipts.len(), 3);
+    assert_eq!(receipts[0]["inputTokens"], 1000);
+    assert_eq!(receipts[1]["inputTokens"], 3000);
+    assert_eq!(receipts[2]["inputTokens"], 300);
+}
