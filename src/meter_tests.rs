@@ -379,6 +379,8 @@ fn only_the_persons_words_in_vapor_prompts_count() {
     assert_eq!(parser::own_words(full_judge), "");
     let local_judge = "You decide whether Vapor approves a coding agent's permission request. Answer with exactly one JSON object and nothing else: {\"decision\":\"approve\" or \"escalate\",\"rationale\":\"one short sentence\"}.\nRequest: cargo test";
     assert_eq!(parser::own_words(local_judge), "");
+    let compact_judge = "You decide whether Vapor approves a coding agent request. Do not use any tools. Answer JSON only.\nDATA: {\"client\":\"codex\",\"kind\":\"shell\"}";
+    assert_eq!(parser::own_words(compact_judge), "");
 
     assert_eq!(parser::own_words(&mission()), "Fix stale links");
     // A title may span lines, or hold the heading itself, and never counts.
@@ -411,8 +413,11 @@ fn only_the_persons_words_in_vapor_prompts_count() {
         format!("{}\nand one more thing", mission()),
         "Please check why it says You are continuing an active coding session in the log".to_string(),
         "Vapor: check this\nand also look at the second line".to_string(),
+        "/btw Vapor: check this\nand also look at the second line".to_string(),
         "Why did Vapor: Pull request #178 merged appear twice?".to_string(),
         "You decide whether Vapor approves a coding agent's request for permission on the person's behalf. Let's edit that rule."
+            .to_string(),
+        "You decide whether Vapor approves a coding agent's permission request. Answer with exactly one JSON object and nothing else: {\"decision\":\"approve\" or \"escalate\",\"rationale\":\"one short sentence\"}. Let's change that wording."
             .to_string(),
     ] {
         assert_eq!(parser::own_words(&own), own, "{own}");
@@ -527,23 +532,49 @@ fn injected_harness_envelopes_do_not_open_exchanges_and_claude_forks_skip_inheri
                 "s-fork",
                 "user",
                 6,
+                json!({"role": "user", "content": "<bash-stderr>fatal: not a git repository</bash-stderr>"}),
+                None,
+            ),
+            claude_as(
+                "s-fork",
+                "user",
+                7,
+                json!({"role": "user", "content": "[Request interrupted by user]"}),
+                None,
+            ),
+            claude_as(
+                "s-fork",
+                "user",
+                8,
                 json!({"role": "user", "content": "[Request interrupted by user for tool use]"}),
                 None,
             ),
-            claude_as("s-fork", "assistant", 7, reply("m-fork", "end_turn", done()), None),
+            claude_as("s-fork", "assistant", 9, reply("m-fork", "end_turn", done()), None),
+            claude_as(
+                "s-fork",
+                "user",
+                10,
+                json!({"role": "user", "content": "[Request interrupted by user] why did that happen?"}),
+                None,
+            ),
         ],
         false,
     );
     sync_file(&db, "claude", &claude_path, &keep).unwrap();
     let claude_exchanges = db::maps(
         &db,
-        "SELECT e.words, e.prompt FROM exchanges e JOIN sources s ON s.src=e.src WHERE s.harness='claude'",
+        "SELECT e.words, e.prompt FROM exchanges e JOIN sources s ON s.src=e.src WHERE s.harness='claude' ORDER BY e.started",
         [],
     )
     .unwrap();
-    assert_eq!(claude_exchanges.len(), 1);
+    assert_eq!(claude_exchanges.len(), 2);
     assert_eq!(claude_exchanges[0]["words"], json!(3));
     assert_eq!(claude_exchanges[0]["prompt"], json!("Real fork prompt"));
+    assert_eq!(claude_exchanges[1]["words"], json!(8));
+    assert_eq!(
+        claude_exchanges[1]["prompt"],
+        json!("[Request interrupted by user] why did that happen?")
+    );
     let claude_calls: i64 = db
         .query_row("SELECT count(*) FROM trail_usage WHERE provider='anthropic'", [], |r| r.get(0))
         .unwrap();

@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 pub const TOKEN_LIMIT: i64 = (1 << 53) - 1;
 
 static INJECTED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:# AGENTS\.md instructions|<INSTRUCTIONS>|<user_instructions>|<developer_instructions>|<environment_(?:context|details)>|<codex_internal_context\b|<turn_aborted>|<local-command-|<command-name>|<bash-(?:input|stdout|stderr)>|<system-reminder>|<task-notification>|<subagent_notification>|\[Message\]|\[Request interrupted by user(?:\s+for tool use)?\]|PR watch:|This session is being continued|The following is a summary|You did not call any tools\. You should continue calling tools until you've completed your task\.|You are a (?:newly spawned child agent|subagent)|Message Type: (?:NEW_TASK|MESSAGE))").unwrap()
+    Regex::new(r"(?i)^(?:# AGENTS\.md instructions|<INSTRUCTIONS>|<user_instructions>|<developer_instructions>|<environment_(?:context|details)>|<codex_internal_context\b|<turn_aborted>|<local-command-|<command-name>|<bash-(?:input|stdout|stderr)>|<system-reminder>|<task-notification>|<subagent_notification>|\[Message\]|\[Request interrupted by user(?:\s+for tool use)?\]\z|PR watch:|This session is being continued|The following is a summary|You did not call any tools\. You should continue calling tools until you've completed your task\.|You are a (?:newly spawned child agent|subagent)|Message Type: (?:NEW_TASK|MESSAGE))").unwrap()
 });
 
 // Text that Vapor types into a session, from vaportown/vapor. Each still opens an
@@ -71,6 +71,8 @@ const JUDGE_OPEN: &str = "You decide whether Vapor approves a coding agent's req
 const JUDGE_ANSWER: &str = "\nAnswer with one JSON object and nothing else: {\"decision\": \"approve\" or \"escalate\", \"rationale\": ";
 const JUDGE_DATA: &str = "\n\nDATA:\n{";
 const JUDGE_LOCAL: &str = "You decide whether Vapor approves a coding agent's permission request. Answer with exactly one JSON object and nothing else: {\"decision\":\"approve\" or \"escalate\",\"rationale\":\"one short sentence\"}.";
+const JUDGE_COMPACT_OPEN: &str = "You decide whether Vapor approves a coding agent request. ";
+const JUDGE_COMPACT_DATA: &str = "Answer JSON only.\nDATA: {";
 
 /// The person's own words in a prompt.
 ///
@@ -96,6 +98,9 @@ fn is_vapor_notice(prompt: &str) -> bool {
 
 fn is_approval_judge(prompt: &str) -> bool {
     if prompt == JUDGE_LOCAL || prompt.strip_prefix(JUDGE_LOCAL).is_some_and(|rest| rest.starts_with('\n')) {
+        return true;
+    }
+    if prompt.starts_with(JUDGE_COMPACT_OPEN) && prompt.contains(JUDGE_COMPACT_DATA) && prompt.ends_with('}') {
         return true;
     }
     let Some(rest) = prompt.strip_prefix(JUDGE_OPEN) else {

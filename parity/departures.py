@@ -59,9 +59,11 @@ JUDGE_DATA = "\n\nDATA:\n{"
 JUDGE_LOCAL = ("You decide whether Vapor approves a coding agent's permission request. Answer with "
                'exactly one JSON object and nothing else: {"decision":"approve" or "escalate",'
                '"rationale":"one short sentence"}.')
+JUDGE_COMPACT_OPEN = "You decide whether Vapor approves a coding agent request. "
+JUDGE_COMPACT_DATA = "Answer JSON only.\nDATA: {"
 EXTRA_INJECTED = re.compile(
     r"^(?:<codex_internal_context\b|<bash-(?:input|stdout|stderr)>|"
-    r"\[Request interrupted by user(?:\s+for tool use)?\]|"
+    r"\[Request interrupted by user(?:\s+for tool use)?\]\Z|"
     r"You did not call any tools\. You should continue calling tools until you've completed your task\.)",
     re.IGNORECASE,
 )
@@ -189,6 +191,8 @@ def _is_vapor_notice(prompt):
 def _is_approval_judge(prompt):
     if prompt == JUDGE_LOCAL or (prompt.startswith(JUDGE_LOCAL) and prompt[len(JUDGE_LOCAL):].startswith("\n")):
         return True
+    if prompt.startswith(JUDGE_COMPACT_OPEN) and JUDGE_COMPACT_DATA in prompt and prompt.endswith("}"):
+        return True
     if not prompt.startswith(JUDGE_OPEN):
         return False
     rest = _after(prompt[len(JUDGE_OPEN):], JUDGE_ANSWER)
@@ -313,7 +317,10 @@ def _claude_forked_rows(modules):
     original = parser.Decoder.claude
 
     def claude(self, row, offset):
-        if row.get("type") in ("user", "assistant") and parser.timestamp(row.get("timestamp")) is not None and row.get("forkedFrom"):
+        if (row.get("type") in ("user", "assistant")
+                and isinstance(row.get("sessionId"), str)
+                and parser.timestamp(row.get("timestamp")) is not None
+                and row.get("forkedFrom")):
             applied["claude-forked-rows"] += 1
             return None
         return original(self, row, offset)
