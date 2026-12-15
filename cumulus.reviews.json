@@ -67,9 +67,9 @@
   },
   "index.revision": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "Vapor 2976ead pins Python Trail 0.1.3. Python 2975509 and Rust 532d022 refuse cursors above 4. Vapor 074e055 pins Trail 0.3.0 and 4ac76b2 records reader 5. The revision 4 replay test passed at 822d403, the guard accepted fc4ddb0, and Trail 0.6.6 rejected a synthetic revision 99 cursor.",
-    "fingerprint": "5cde3b7215141d970227584b26c824ff0222ce80fdad5b05cdbb0bd1c87eb797"
+    "date": "2026-12-15",
+    "evidence": "Vapor 0.7.7 (2976ead) used Trail 0.1.3 at revision 4, which refuses newer cursors. Vapor 0.7.8 (074e055) bundled Trail 0.3.0 at revision 5. At e4dbf1b, checked the release guard and ran the revision and cursor tests. Bundled 0.6.7 and standalone 0.6.9 each reported zero exchanges on a separate temporary database.",
+    "fingerprint": "9cbb78fa28839b7adeca3f80ce1290ef2f23a7197cdaa11bc00c9b4c9da0e7a5"
   },
   "index.schema": {
     "assessment": "supported",
@@ -85,9 +85,9 @@
   },
   "install.targets": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "The prior v0.6.6 GitHub verification covered the Apple silicon binary and SHA256SUMS. All four release hashes in that list match Vapor 8a742f1. The Apple silicon file matched SHA-256 d910b2ac3beef7bedc6b5d975d8a636dc26465b816f137a649add0d05ed55a2a and ran under temporary prefixes. At 822d403 release.yml runs the static and container checks on both musl builds. This review ran no Linux binaries. The tag workflow at a3eaa70 publishes the same four targets. The release instructions separate the citation step from the build list.",
-    "fingerprint": "37754659a67b8ba09243d578fd12dc32ab73bfcd8933993a7f36ce6c917586b4"
+    "date": "2026-12-15",
+    "evidence": "At e4dbf1b, the four targets in release.yml matched the immutable v0.6.9 SHA256SUMS. Verified the Apple silicon executable and checksum list with gh release verify-asset. A bad digest failed, then two installations under a temporary home reported 0.6.9.",
+    "fingerprint": "ee761097ddb8632a392ba9823543da3ab64efdb45ef5dccc6f5f1c7d8183ee9a"
   },
   "quota.inputs": {
     "assessment": "supported",

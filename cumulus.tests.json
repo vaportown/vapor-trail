@@ -1,6 +1,20 @@
 {
   "version": 1,
   "cases": {
+    "setup.prompt": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "a new temporary database",
+      "after": "my usual database",
+      "expect": ["index.revision", "install.targets"]
+    },
+    "setup.heading": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "### Ask your agent",
+      "after": "### Give the request to your agent",
+      "expect": []
+    },
     "export.subject": {
       "path": "src/parser.rs",
       "before": "from|subject|message-id",
