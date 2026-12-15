@@ -1720,21 +1720,22 @@
     },
     "fuel.label": {
       "path": "src/pricing.rs",
-      "before": "pub const BASIS: &str = \"models.dev/2026-12-13/standard-text-v1\";",
-      "after": "pub const BASIS: &str = \"models.dev/2026-12-19/standard-text-v1\";",
-      "expect": ["fuel.basis"]
+      "before": "\"models.dev/20",
+      "after": "\"models.dev/21",
+      "expect": ["fuel.basis"],
+      "expectBroken": ["fuel.basis"]
     },
     "fuel.snapshot": {
       "path": "data/rates.json",
-      "before": "\"date\": \"2026-12-13\"",
-      "after": "\"date\": \"2026-12-19\"",
+      "pointer": "/date",
+      "value": "2001-01-01",
       "expect": ["fuel.basis"],
       "expectBroken": ["fuel.basis"]
     },
     "fuel.cache-example": {
       "path": "data/rates.json",
-      "before": "\"claude-sonnet-4-6\": {\n        \"cache_read\": 0.3",
-      "after": "\"claude-sonnet-4-6\": {\n        \"cache_read\": 0.8",
+      "pointer": "/providers/anthropic/claude-sonnet-4-6/cache_read",
+      "value": 0.812345,
       "expect": ["fuel.basis"],
       "expectBroken": []
     },
@@ -1752,14 +1753,14 @@
     },
     "fuel.another-model": {
       "path": "data/rates.json",
-      "before": "\"claude-sonnet-5\": {\n        \"cache_read\": 0.2",
-      "after": "\"claude-sonnet-5\": {\n        \"cache_read\": 0.4",
+      "pointer": "/providers/anthropic/claude-sonnet-5/cache_read",
+      "value": 0.412345,
       "expect": []
     },
     "fuel.json-spacing": {
       "path": "data/rates.json",
-      "before": "\"date\": \"2026-12-13\"",
-      "after": "\"date\":\"2026-12-13\"",
+      "before": "\"date\":",
+      "after": "\"date\" :",
       "expect": []
     },
     "fuel.benchmarks": {
@@ -2229,8 +2230,8 @@
     "docs.basis.snapshot": {
       "kind": "document",
       "path": "README.md",
-      "before": "`models.dev/2026-12-13/standard-text-v1`",
-      "after": "`models.dev/2026-12-14/standard-text-v1`",
+      "before": "`models.dev/20",
+      "after": "`models.dev/21",
       "expect": ["fuel.basis"]
     },
     "docs.coverage.helper-null": {
