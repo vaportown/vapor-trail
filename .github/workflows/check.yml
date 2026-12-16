@@ -78,6 +78,8 @@ jobs:
             echo "check-static-binary.sh accepted a dynamically linked binary" >&2
             exit 1
           fi
+      - name: Verify immediate fallback to digest-pinned mirrors
+        run: sh tools/test-pull-image.sh
       - name: Test the release guard for the parser revision
         run: python3 -I tools/parser-revision-guard.py --self-test
       - name: Reproduce the bundled reference rates
