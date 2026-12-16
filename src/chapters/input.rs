@@ -4,7 +4,7 @@
 //! Select the human request and final reply for one finished parent turn.
 //! The caller applies host consent and secret filtering before model dispatch.
 
-use super::indexed;
+use super::{indexed, media};
 use crate::error::{value, Error, Result};
 use crate::{history, index};
 use rusqlite::{params, Connection};
@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
-const MAX_TEXT: usize = 32 * 1024;
+const MAX_TEXT: usize = 64 * 1024;
 const MAX_SEGMENTS: usize = 32;
 
 #[derive(Deserialize)]
@@ -26,16 +26,34 @@ struct Request {
     expected_revision: Option<String>,
     #[serde(default)]
     metadata_only: bool,
+    #[serde(skip)]
+    attachment_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachmentRequest {
+    session_id: String,
+    exchange_id: String,
+    source: Option<PathBuf>,
+    expected_revision: String,
+    attachment_id: String,
 }
 
 #[derive(Serialize)]
 struct Segment {
     prompt: Option<String>,
     final_reply: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<media::Reference>,
 }
 
 fn unavailable(reason: &str) -> Value {
     json!({"action":"unavailable","reason":reason})
+}
+
+fn digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn project(db: &Connection, request: Request) -> Result<Value> {
@@ -43,10 +61,7 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
     if !matches!(harness, "claude" | "codex" | "antigravity")
         || !history::is_hash(native)
         || !request.exchange_id.strip_prefix("e_").is_some_and(history::is_hash)
-        || request
-            .expected_revision
-            .as_ref()
-            .is_some_and(|r| r.len() != 64 || !r.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)))
+        || request.expected_revision.as_deref().is_some_and(|s| !digest(s))
     {
         return value("Invalid summary source reference");
     }
@@ -76,7 +91,13 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
     if group.members.len() > MAX_SEGMENTS {
         return Ok(unavailable("turn_too_large"));
     }
-    let Some((replay, same_source)) = history::reread(&source, sid, request.source, &group.members, index::TextRead::Turn) else {
+    let mode = index::TextRead::Turn(
+        request
+            .attachment_id
+            .as_deref()
+            .map_or(media::Read::References, media::Read::Payload),
+    );
+    let Some((replay, same_source)) = history::reread(&source, sid, request.source, &group.members, mode) else {
         return Ok(unavailable("source_unavailable"));
     };
     let reread = indexed::groups(&replay, sid)?;
@@ -90,7 +111,7 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
         return Ok(unavailable("index_changed"));
     }
 
-    render_turn(
+    let report = render_turn(
         &replay,
         &source,
         sid,
@@ -98,7 +119,13 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
         ordinal,
         request.expected_revision.as_deref(),
         request.metadata_only,
-    )
+    )?;
+    if let (Some(attachment_id), Some(revision)) = (&request.attachment_id, &request.expected_revision) {
+        if report["action"] == "verified" {
+            return media::resolve(&replay, &group.members, attachment_id, revision);
+        }
+    }
+    Ok(report)
 }
 
 fn render_turn(
@@ -118,6 +145,7 @@ fn render_turn(
     )?;
     let mut segments = Vec::new();
     let mut total = 0;
+    let mut attachment_count = 0;
     let mut first = None;
     for member in &group.members {
         let mut rows = select.query(params![source.key, member])?;
@@ -130,16 +158,19 @@ fn render_turn(
         }
         first.get_or_insert(started as u64);
         total += row.get::<_, usize>(1)?;
-        if total > MAX_TEXT {
+        let attachments = media::references(replay, member)?;
+        attachment_count += attachments.len();
+        if total > MAX_TEXT || attachment_count > media::MAX_ATTACHMENTS {
             return Ok(unavailable("turn_too_large"));
         }
         segments.push(Segment {
             prompt: row.get(2)?,
             final_reply: row.get(3)?,
+            attachments,
         });
     }
     let has = |s: &Option<String>| s.as_ref().is_some_and(|v| !v.trim().is_empty());
-    if !segments.iter().any(|s| has(&s.prompt)) || !segments.iter().any(|s| has(&s.final_reply)) {
+    if !segments.iter().any(|s| has(&s.prompt)) || !segments.iter().any(|s| has(&s.final_reply) || !s.attachments.is_empty()) {
         return Ok(unavailable("incomplete_text"));
     }
     let previous = ordinal.checked_sub(1).map(|n| groups[n].id.as_str());
@@ -171,13 +202,37 @@ fn render_turn(
 }
 
 /// Return only the requested turn's selected text through the caller's local pipe.
-pub fn read(db: &Connection, input: impl Read, mut out: impl Write) -> Result<()> {
+pub fn read(db: &Connection, input: impl Read, out: impl Write) -> Result<()> {
+    read_request(db, input, out, false)
+}
+
+/// Read one captured payload only after checking the revision of the whole turn.
+pub fn attachment(db: &Connection, input: impl Read, out: impl Write) -> Result<()> {
+    read_request(db, input, out, true)
+}
+
+fn read_request(db: &Connection, input: impl Read, mut out: impl Write, attachment: bool) -> Result<()> {
     let mut bytes = Vec::new();
     input.take(16_385).read_to_end(&mut bytes)?;
     if bytes.len() > 16_384 {
         return value("Summary source request exceeds 16 KiB");
     }
-    let request = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid summary source request".into()))?;
+    let request = if attachment {
+        let content: AttachmentRequest = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid attachment request".into()))?;
+        if !digest(&content.attachment_id) {
+            return value("Invalid attachment reference");
+        }
+        Request {
+            session_id: content.session_id,
+            exchange_id: content.exchange_id,
+            source: content.source,
+            expected_revision: Some(content.expected_revision),
+            metadata_only: true,
+            attachment_id: Some(content.attachment_id),
+        }
+    } else {
+        serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid summary source request".into()))?
+    };
     let report = if db.is_autocommit() {
         let tx = db.unchecked_transaction()?;
         let report = project(&tx, request)?;
@@ -212,14 +267,10 @@ fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {
         || !history::is_hash(native)
         || prefix.revisions.is_empty()
         || prefix.revisions.len() > 8192
-        || prefix.revisions.iter().any(|r| {
-            !r.exchange_id.strip_prefix("e_").is_some_and(history::is_hash)
-                || r.expected_revision.len() != 64
-                || !r
-                    .expected_revision
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
+        || prefix
+            .revisions
+            .iter()
+            .any(|r| !r.exchange_id.strip_prefix("e_").is_some_and(history::is_hash) || !digest(&r.expected_revision))
     {
         return value("Invalid summary source prefix");
     }
@@ -248,7 +299,7 @@ fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {
     }
     // File descriptor identity and native membership must agree for the entire
     // prefix in one replay. An exchange ID can survive an in-place text rewrite.
-    let Some((replay, true)) = history::reread(&source, sid, prefix.source, &ids, index::TextRead::Turn) else {
+    let Some((replay, true)) = history::reread(&source, sid, prefix.source, &ids, index::TextRead::Turn(media::Read::References)) else {
         return Ok(unavailable("source_unavailable"));
     };
     let live = indexed::groups(&replay, sid)?;

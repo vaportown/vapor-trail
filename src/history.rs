@@ -84,7 +84,13 @@ pub(crate) fn locate(source: &Source, provided: Option<PathBuf>) -> Option<PathB
         .find(matches)
 }
 
-pub(crate) fn reread(s: &Source, sid: &str, path: Option<PathBuf>, ids: &[String], mode: index::TextRead) -> Option<(Connection, bool)> {
+pub(crate) fn reread(
+    s: &Source,
+    sid: &str,
+    path: Option<PathBuf>,
+    ids: &[String],
+    mode: index::TextRead<'_>,
+) -> Option<(Connection, bool)> {
     locate(s, path).and_then(|path| {
         // A disappearing, replaced, partial, or inaccessible file cannot authorize deletion.
         if fs::symlink_metadata(&path)
@@ -94,6 +100,9 @@ pub(crate) fn reread(s: &Source, sid: &str, path: Option<PathBuf>, ids: &[String
             return None;
         }
         let tmp = index::open_db(":memory:").ok()?;
+        if matches!(mode, index::TextRead::Turn(_)) {
+            crate::chapters::media::initialize(&tmp).ok()?;
+        }
         if mode == index::TextRead::Completion {
             tmp.execute_batch("CREATE TEMP TABLE completion_times(exchange TEXT PRIMARY KEY, stamp REAL NOT NULL)")
                 .ok()?;

@@ -674,6 +674,7 @@ pub struct Decoder<'a> {
     capture_all: bool,
     pub(crate) check_final_privacy: bool,
     pub(crate) record_completions: bool,
+    pub(crate) reply_media: Option<crate::chapters::media::Read<'a>>,
     codex_final_candidate: Option<String>,
     retained_text: Retained,
     retained_source: Option<String>,
@@ -694,6 +695,7 @@ impl<'a> Decoder<'a> {
             capture_all: keep_text,
             check_final_privacy: false,
             record_completions: false,
+            reply_media: None,
             codex_final_candidate: None,
             retained_text,
             retained_source: None,
@@ -844,6 +846,18 @@ impl<'a> Decoder<'a> {
 
     fn inspect_final(&self) -> bool {
         self.keep_text || self.check_final_privacy
+    }
+
+    fn media(&self) -> Option<crate::chapters::media::Capture<'_>> {
+        let mode = self.reply_media?;
+        if !self.keep_text || truthy_opt(self.s.get("mail")) {
+            return None;
+        }
+        Some(crate::chapters::media::Capture {
+            db: self.db,
+            exchange: get_str(&self.s, "exchange")?,
+            mode,
+        })
     }
 
     fn activity(&mut self, stamp: Option<f64>, status: Option<&str>, final_text: Option<String>) -> Result<()> {
@@ -1395,14 +1409,24 @@ impl<'a> Decoder<'a> {
             };
             return self.exchange(Some(t), &identity, Some(&msg), false);
         }
-        if self.record_completions
+        if (self.record_completions || self.reply_media.is_some())
             && p.get("turn_id")
                 .is_some_and(|id| get_str(&self.s, "turn") != Some(&key_of(Some(id))))
         {
             return Ok(());
         }
         let phase = p.get("phase").and_then(Value::as_str);
-        if typ == Some("response_item") && event == Some("message") && role == Some("assistant") {
+        if typ == Some("response_item")
+            && event == Some("image_generation_call")
+            && p.get("status").and_then(Value::as_str) == Some("completed")
+        {
+            if let (Some(capture), Some(result)) = (self.media(), p.get("result").and_then(Value::as_str)) {
+                capture.generated(result)?;
+            }
+        } else if typ == Some("response_item") && event == Some("message") && role == Some("assistant") {
+            if let Some(capture) = self.media().filter(|_| phase == Some("final_answer")) {
+                capture.reply(p.get("content"))?;
+            }
             let final_text = (phase == Some("final_answer") && self.inspect_final()).then(|| text_content(p.get("content")));
             if self.record_completions && final_text.as_ref().is_some_and(|text| !text.trim().is_empty()) {
                 self.codex_final_candidate = self.s.get("exchange").and_then(Value::as_str).map(str::to_owned);
@@ -1429,6 +1453,14 @@ impl<'a> Decoder<'a> {
             } else {
                 None
             };
+            if let (Some(capture), Some(last)) = (self.media(), p.get("last_agent_message")) {
+                // A terminal text fallback can follow richer native output.
+                if let Some(text) = last.as_str() {
+                    capture.diagrams(text)?;
+                } else if last.is_array() || last.is_object() {
+                    capture.reply(Some(last))?;
+                }
+            }
             self.activity(t, Some(status), final_text)?;
         } else if typ == Some("response_item") && matches!(event, Some("function_call" | "custom_tool_call" | "web_search_call")) {
             let fallback = Value::String(offset.to_string());
@@ -1622,6 +1654,9 @@ impl<'a> Decoder<'a> {
         } else {
             is_final.then_some("completed")
         };
+        if let Some(capture) = self.media().filter(|_| is_final && !synthetic && !worker) {
+            capture.reply(parts)?;
+        }
         self.activity(t, status, final_text)?;
         if let Some(part) = handback {
             let tool = part.get("id").cloned().unwrap_or(Value::Null);
@@ -1758,6 +1793,9 @@ impl<'a> Decoder<'a> {
             None
         };
         let final_text = ((is_final || candidate) && self.inspect_final()).then(|| text_content(row.get("content")));
+        if let Some(capture) = self.media().filter(|_| is_final) {
+            capture.reply(row.get("content"))?;
+        }
         self.activity(Some(t), status, final_text)
     }
 }

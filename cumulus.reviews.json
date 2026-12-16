@@ -61,9 +61,9 @@
   },
   "history.prompts": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "A Trail 0.6.6 request for 64 IDs returned one upsert without assistant text and 63 suppressions. Duplicate IDs and 65 IDs failed. The CLI accepted a 16 KiB request and rejected one extra byte. A 65536-byte prompt passed and 65537 bytes yielded unavailable. A padded valid request succeeded at 16384 bytes and failed at 16385. Removing the extra byte read reopened this claim.",
-    "fingerprint": "3ae09836898378c8baa3b405bcffb4801ff14bd723f63d6aceed67d5bc9fd482"
+    "date": "2026-12-16",
+    "evidence": "In 0.6.10 the history CLI accepted 64 distinct IDs and a 16 KiB request. It rejected 65 IDs, duplicates, or a 16385-byte request. It returned a 65536-byte prompt without the reply and withheld a longer prompt. History tests cover changed, excluded, and absent sources.",
+    "fingerprint": "aa7895c3f821a9bdeaa15fdce3583ae4e684acb898d4ea7f0c6dc0c3c72cc7c2"
   },
   "index.revision": {
     "assessment": "supported",
@@ -103,15 +103,15 @@
   },
   "release.citation": {
     "assessment": "supported",
-    "date": "2026-12-14",
-    "evidence": "Cargo.toml and CITATION.cff both declare version 0.6.9 with date-released 2026-12-14 matching today's UTC date, target/release/trail --version printed vapor-trail 0.6.9, and cargo test --test cli citation_names_the_package_version passed.",
-    "fingerprint": "950fbb4fbabfc815afc3fb2639d8d6080455823cefb1926e297e780e50e51c5d"
+    "date": "2026-12-16",
+    "evidence": "Cargo and trail --version both report 0.6.10. CITATION.cff matches that version and the planned UTC publication date of 2026-12-16. The release workflow checks the version against the tag.",
+    "fingerprint": "ae043acbf994ba0aa0fb190390db9d932ec86d2a32f2b00a3073e73d8ba6cb50"
   },
   "replay.source": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "The 0.6.6 history and summary commands returned text from a complete 128 MiB synthetic source. After adding three bytes and syncing again, both returned unavailable. Both withheld text after an unsynced append. At 822d403 the source identity test also rejected a replacement and a symlink.",
-    "fingerprint": "cce049ff04288f15c75cd1d1974addd919e0e0ce51f9619a9e3e2ad541f68e9a"
+    "date": "2026-12-16",
+    "evidence": "Trail 0.6.10 replayed a synthetic Codex source at 134217728 bytes and withheld a source one byte larger. History tests cover absent and changed paths. The protected replay still compares file identity and modification stamps after reading.",
+    "fingerprint": "0705a77f9c62c4ef72a7f04ea94cecfc0e5d17965364fa9a02ec1aca9545c208"
   },
   "report.fee": {
     "assessment": "supported",
@@ -139,27 +139,27 @@
   },
   "review.spec": {
     "assessment": "supported",
-    "date": "2026-12-14",
-    "evidence": "Cumulus 0.13.0 showed trail.event.vapor-text as proposed at bafa013e05. The native check and ci-check.sh from action 28011742f5 accepted the pin and rejected the same index under 96dcc8ce55. The glibc job runs on pull requests. Simulating action removal, a skipped step, a changed revision, or ignored failures reopened review.spec.",
-    "fingerprint": "6057ebd7b1c62db9ef295237745aac87b75df2f3faf8e636adcf366ec7b7b3b8"
+    "date": "2026-12-16",
+    "evidence": "At 6fcc69665fa0, trail.event.vapor-text is proposed and distinguishes added context from a user prompt. The locked checker and native verification both passed. Pairing this index with bafa013e0568 in a disposable copy failed both checks.",
+    "fingerprint": "50b9b9f9f00dd980e5d9ae9781986570c96312b0b65933459d81b07805422859"
   },
   "summary.revision": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "Trail 0.6.6 accepted 32 segments or 32768 combined text bytes and withheld 33 segments or 32769 bytes. The synthetic revision test at 822d403 changed one answer, invalidating that revision and preserving the earlier prefix.",
-    "fingerprint": "d4ee9876f4ac722e22e3d472b9ea50a455e00c0da4070db02cf8553367ad3577"
+    "date": "2026-12-16",
+    "evidence": "Trail 0.6.10 accepted 32 segments, 32 distinct attachments, and 65536 bytes of combined text. Each boundary rejected one more. Rewriting the final byte of a long answer or one video invalidated the previous revision.",
+    "fingerprint": "039d610eb907ce8f9f946f1f09c11e8327ae5cde6672275beecea3b2a72efae7"
   },
   "summary.turn": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "Trail 0.6.6 returned prompt and reply segments for a completed synthetic turn. Metadata and revision checks omitted the segments. The request passed at 16 KiB and failed one byte above. The CLI integration test at 822d403 withheld interrupted and failed turns.",
-    "fingerprint": "004691639b04dfc1c572db5402441363f94c7ecb9dfa9dd098b165541949cca2"
+    "date": "2026-12-16",
+    "evidence": "In 0.6.10 the CLI tests recovered one verified attachment from media-only replies across three harnesses. Metadata omitted all segments. A changed source, an interruption, or a private label withheld media. Only the selected payload entered the in-memory table.",
+    "fingerprint": "4431506f04e0c06b16748da6faa0bbffed1112fdd5734c5023bfc30dc1097e8e"
   },
   "summary.verify": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "The prefix test at 822d403 accepted two ordered turns and rejected swapped or changed turns. Trail 0.6.6 returned verified with count 1 and no transcript text for a 2 MiB request. One extra byte failed. Input validation accepted 8192 references and rejected 8193.",
-    "fingerprint": "42fd96736353354b879bf14a1edcfb3ad46d1c196f0546049fc78d7091637888"
+    "date": "2026-12-16",
+    "evidence": "In 0.6.10 the CLI returned a count without text for a verified pair. Swapping turns, changing the final reply, or replacing an attachment prevented verification. Synthetic requests accepted 8192 rows and 2 MiB for checking and rejected one more row or byte.",
+    "fingerprint": "d9b13a60ac806d1120bf52df588cad217ef0482ea3c2ccd0a048d541ebd6a700"
   },
   "sync.database": {
     "assessment": "supported",
