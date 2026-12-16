@@ -8,6 +8,7 @@
 pub mod completion;
 pub mod indexed;
 pub mod input;
+pub(crate) mod media;
 
 use crate::error::{value, Error, Result};
 use serde::{Deserialize, Serialize};

@@ -614,34 +614,49 @@
     },
     "summary.revision": {
       "maxAgeDays": 365,
-      "statement": "Summary revisions bind the ordered segments and text of one completed parent turn.",
+      "statement": "Summary revisions bind the ordered segments, text, and captured media of one completed parent turn.",
       "sources": [
         {"path": "src/chapters/indexed.rs", "line": "const MAX_SEGMENTS: usize = 8192;"},
         {"path": "src/chapters/indexed.rs", "range": {"start": "pub(super) fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {", "end": "Ok(groups.into_values().collect())"}},
-        {"path": "src/chapters/input.rs", "line": "const MAX_TEXT: usize = 32 * 1024;"},
+        {"path": "src/chapters/input.rs", "line": "const MAX_TEXT: usize = 64 * 1024;"},
+        {"path": "src/chapters/media.rs", "range": {"start": "pub(super) const MAX_ATTACHMENTS: usize = 32;", "end": "Ok(rows.collect::<rusqlite::Result<_>>()?)"}},
+        {"path": "src/chapters/media.rs", "range": {"start": "impl Capture<'_> {", "end": "(self.mode == Read::Payload(&id)).then_some(encoded),"}},
+        {"path": "src/parser.rs", "range": {"start": "fn media(&self) -> Option<crate::chapters::media::Capture<'_>> {", "end": "exchange: get_str(&self.s, \"exchange\")?,"}},
+        {"path": "src/parser.rs", "range": {"start": "if (self.record_completions || self.reply_media.is_some())", "end": "capture.reply(p.get(\"content\"))?;"}},
+        {"path": "src/parser.rs", "range": {"start": "if let (Some(capture), Some(last)) = (self.media(), p.get(\"last_agent_message\")) {", "end": "capture.reply(Some(last))?;"}},
+        {"path": "src/parser.rs", "contains": "if let Some(capture) = self.media().filter(|_| is_final && !synthetic && !worker) {\n            capture.reply(parts)?;"},
+        {"path": "src/parser.rs", "contains": "if let Some(capture) = self.media().filter(|_| is_final) {\n            capture.reply(row.get(\"content\"))?;"},
+        {"path": "src/index.rs", "range": {"start": "dec.reply_media = match mode {", "end": "TextRead::Turn(selection) => Some(selection),"}},
+        {"path": "src/history.rs", "line": "crate::chapters::media::initialize(&tmp).ok()?;"},
         {"path": "src/chapters/input.rs", "line": "const MAX_SEGMENTS: usize = 32;"},
         {"path": "src/chapters/input.rs", "range": {"start": "let mut select = replay.prepare(", "end": "unavailable(\"revision_changed\")"}}
       ],
-      "review": "Replay several segments of one turn. Check exact segment and text limits. Change one reply without changing its exchange ID.",
+      "review": "Replay several segments of one turn. Check exact segment, media, and text limits. Change the reply text or an attachment without changing its exchange ID.",
       "dependsOn": ["replay.source"]
     },
     "summary.turn": {
       "maxAgeDays": 365,
-      "statement": "One completed parent turn can supply prompt and reply segments, metadata only, or a revision verdict.",
+      "statement": "One completed parent turn can supply prompt and reply segments, metadata only, a revision verdict, or one verified attachment.",
       "sources": [
         {"path": "src/cli.rs", "line": "\"summary-input\" => crate::chapters::input::read(db, std::io::stdin().lock(), out),"},
-        {"path": "src/chapters/input.rs", "range": {"start": "fn project(db: &Connection, request: Request) -> Result<Value> {", "end": "request.metadata_only,"}},
-        {"path": "src/chapters/input.rs", "range": {"start": "let mut report = json!({\"action\":\"ready\",\"session_id\":sid,\"exchange_id\":id,\"source_revision\":revision,", "end": "Ok(report)"}},
+        {"path": "src/cli.rs", "line": "\"summary-attachment\" => crate::chapters::input::attachment(db, std::io::stdin().lock(), out),"},
+        {"path": "src/chapters/input.rs", "range": {"start": "fn project(db: &Connection, request: Request) -> Result<Value> {", "end": "return media::resolve(&replay, &group.members, attachment_id, revision);"}},
+        {"path": "src/chapters/input.rs", "range": {"start": "let request = if attachment {", "end": "attachment_id: Some(content.attachment_id),"}},
+        {"path": "src/chapters/media.rs", "range": {"start": "pub(super) fn resolve(db: &Connection, members: &[String], id: &str, revision: &str) -> Result<Value> {", "end": "Ok(json!({\"action\":\"ready\",\"source_revision\":revision,\"id\":id,\"kind\":kind,\"media_type\":media_type,\"base64\":base64}))"}},
+        {"path": "src/chapters/input.rs", "range": {"start": "let mut report = json!({\"action\":\"ready\",\"session_id\":sid,\"exchange_id\":id,\"source_revision\":revision,", "end": "report[\"segments\"] = serde_json::to_value(segments)?;"}},
         {"path": "src/chapters/input.rs", "range": {"start": "input.take(16_385).read_to_end(&mut bytes)?;", "end": "return value(\"Summary source request exceeds 16 KiB\");"}}
       ],
       "targets": [
         {"path": "README.md", "quote": "trail summary-input < turn-selection.json"},
         {"path": "README.md", "quote": "\"exchange_id\":\"e_0123456789abcdef01234567\"}"},
         {"path": "README.md", "quote": "A `ready` result identifies"},
-        {"path": "README.md", "quote": "Set `metadata_only`"}
+        {"path": "README.md", "quote": "Set `metadata_only`"},
+        {"path": "README.md", "quote": "A segment can include an ordered"},
+        {"path": "README.md", "quote": "Trail reads up to 32 distinct attachments"},
+        {"path": "README.md", "quote": "To display one attachment, send"}
       ],
-      "review": "Use synthetic finished, interrupted, and changed turns. Compare selected segments and metadata, text and segment limits, and revision checks without text.",
-      "terms": ["summary-input", "32 KiB of combined text"],
+      "review": "Use synthetic finished, interrupted, and changed turns. Compare selected segments and metadata, text and segment limits, and revision checks without text. Try an attachment from a stale or unavailable source.",
+      "terms": ["summary-input", "64 KiB of combined text", "summary-attachment"],
       "dependsOn": ["summary.revision"]
     },
     "summary.verify": {

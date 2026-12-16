@@ -1,6 +1,6 @@
 [package]
 name = "vapor-trail"
-version = "0.6.9"
+version = "0.6.10"
 edition = "2021"
 rust-version = "1.85"
 description = "Local agent transcripts, model fuel, and subscription forecasts"
@@ -19,6 +19,7 @@ name = "trail"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22.1"
 clap = { version = "4.6", default-features = false, features = ["std", "help", "usage", "error-context"] }
 httparse = "1.10"
 indexmap = "2"

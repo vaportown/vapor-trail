@@ -1247,3 +1247,6 @@ fn refresh_prices_quarantines_corrupt_rates_and_keeps_last_valid_cache() {
         json!({"microfuel": 750000, "basis": vapor_trail::pricing::BASIS})
     );
 }
+
+#[path = "cli/summary_media.rs"]
+mod summary_media;

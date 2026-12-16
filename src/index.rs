@@ -629,10 +629,10 @@ fn history_source_unchanged(path: &Path, file: &File, before: &fs::Metadata) -> 
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TextRead {
+pub(crate) enum TextRead<'a> {
     Normal,
     Prompts,
-    Turn,
+    Turn(crate::chapters::media::Read<'a>),
     Completion,
 }
 
@@ -642,7 +642,7 @@ pub(crate) fn read_selected(
     harness: &str,
     path: &Path,
     ids: &[String],
-    mode: TextRead,
+    mode: TextRead<'_>,
     prefix: Option<(u64, &str, &str)>,
 ) -> Result<()> {
     let opts = SyncOptions {
@@ -659,7 +659,7 @@ fn sync_source(
     path: &Path,
     opts: &SyncOptions,
     check: Option<&TextCheck<'_>>,
-    mode: TextRead,
+    mode: TextRead<'_>,
     prefix: Option<(u64, &str, &str)>,
 ) -> Result<(&'static str, u64)> {
     let path = normalize(path);
@@ -847,6 +847,10 @@ fn sync_source(
             dec.writes = writes;
             dec.check_final_privacy = mode != TextRead::Normal;
             dec.record_completions = mode == TextRead::Completion;
+            dec.reply_media = match mode {
+                TextRead::Turn(selection) => Some(selection),
+                _ => None,
+            };
             if staging && retain_prior {
                 dec.retain_from(&live_key)?;
             }

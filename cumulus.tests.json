@@ -1960,9 +1960,27 @@
     },
     "summary.max-text": {
       "path": "src/chapters/input.rs",
-      "before": "const MAX_TEXT: usize = 32 * 1024;",
-      "after": "const MAX_TEXT: usize = 64 * 1024;",
+      "before": "const MAX_TEXT: usize = 64 * 1024;",
+      "after": "const MAX_TEXT: usize = 32 * 1024;",
       "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.media-bytes": {
+      "path": "src/chapters/media.rs",
+      "before": "hash.update(&bytes);",
+      "after": "hash.update(&[]);",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.media-revision": {
+      "path": "src/chapters/input.rs",
+      "before": "if report[\"action\"] == \"verified\" {",
+      "after": "if true {",
+      "expect": ["summary.turn"]
+    },
+    "summary.media-comment": {
+      "path": "src/chapters/media.rs",
+      "before": "An attachment never authorizes a filesystem read or network fetch.",
+      "after": "An attachment cannot open a file or URL.",
+      "expect": []
     },
     "summary.max-segments": {
       "path": "src/chapters/input.rs",
@@ -2288,6 +2306,13 @@
       "path": "README.md",
       "before": "An import of prompts for search does not grant that permission.",
       "after": "An import of prompts for search grants that permission.",
+      "expect": ["summary.turn"]
+    },
+    "docs.summary.media-source": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "the command withholds the bytes.",
+      "after": "the command returns the previous bytes.",
       "expect": ["summary.turn"]
     },
     "docs.summary.verify-output": {
