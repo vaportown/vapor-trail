@@ -2008,8 +2008,15 @@
     },
     "summary.ignore-status": {
       "path": "src/chapters/input.rs",
-      "before": "if group.outcome != Some(\"Completed\") {",
-      "after": "if false {",
+      "before": "request.metadata_only && request.terminal_status",
+      "after": "request.terminal_status",
+      "expect": ["summary.turn"]
+    },
+    "docs.summary.interruption": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "It omits the prompt, reply, and attachments.",
+      "after": "It includes the prompt, reply, and attachments.",
       "expect": ["summary.turn"]
     },
     "summary.privacy": {

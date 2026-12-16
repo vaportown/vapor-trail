@@ -26,6 +26,8 @@ struct Request {
     expected_revision: Option<String>,
     #[serde(default)]
     metadata_only: bool,
+    #[serde(default)]
+    terminal_status: bool,
     #[serde(skip)]
     attachment_id: Option<String>,
 }
@@ -85,7 +87,10 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
     if groups[..=ordinal].iter().any(|g| g.unfinished || g.outcome.is_none()) {
         return Ok(unavailable("unfinished_turn"));
     }
-    if group.outcome != Some("Completed") {
+    // Preserve failed and interrupted positions in the verified prefix. No
+    // result from either position can supply text or attachment bytes.
+    let status_only = request.metadata_only && request.terminal_status && request.attachment_id.is_none();
+    if group.outcome != Some("Completed") && !(status_only && matches!(group.outcome, Some("Failed" | "Interrupted"))) {
         return Ok(unavailable("turn_not_completed"));
     }
     if group.members.len() > MAX_SEGMENTS {
@@ -170,7 +175,12 @@ fn render_turn(
         });
     }
     let has = |s: &Option<String>| s.as_ref().is_some_and(|v| !v.trim().is_empty());
-    if !segments.iter().any(|s| has(&s.prompt)) || !segments.iter().any(|s| has(&s.final_reply) || !s.attachments.is_empty()) {
+    let terminal = matches!(group.outcome, Some("Failed" | "Interrupted"));
+    if terminal && !metadata_only {
+        return Ok(unavailable("turn_not_completed"));
+    }
+    if !terminal && (!segments.iter().any(|s| has(&s.prompt)) || !segments.iter().any(|s| has(&s.final_reply) || !s.attachments.is_empty()))
+    {
         return Ok(unavailable("incomplete_text"));
     }
     let previous = ordinal.checked_sub(1).map(|n| groups[n].id.as_str());
@@ -195,7 +205,9 @@ fn render_turn(
     }
     let mut report = json!({"action":"ready","session_id":sid,"exchange_id":id,"source_revision":revision,
         "turn":ordinal+1,"member_exchange_ids":group.members,"previous_exchange_id":previous,"started_at_secs":first,"status":group.outcome});
-    if !metadata_only {
+    if terminal {
+        report["action"] = json!("terminal");
+    } else if !metadata_only {
         report["segments"] = serde_json::to_value(segments)?;
     }
     Ok(report)
@@ -228,6 +240,7 @@ fn read_request(db: &Connection, input: impl Read, mut out: impl Write, attachme
             source: content.source,
             expected_revision: Some(content.expected_revision),
             metadata_only: true,
+            terminal_status: false,
             attachment_id: Some(content.attachment_id),
         }
     } else {
@@ -290,7 +303,7 @@ fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {
         if group.id != expected.exchange_id
             || group.blocked
             || group.unfinished
-            || group.outcome != Some("Completed")
+            || !matches!(group.outcome, Some("Completed" | "Failed" | "Interrupted"))
             || group.members.len() > MAX_SEGMENTS
         {
             return Ok(unavailable("source_changed_or_withheld"));

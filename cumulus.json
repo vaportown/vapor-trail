@@ -614,7 +614,7 @@
     },
     "summary.revision": {
       "maxAgeDays": 365,
-      "statement": "Summary revisions bind the ordered segments, text, and captured media of one completed parent turn.",
+      "statement": "Summary revisions bind the ordered segments, outcome, text, and captured media of one finished parent turn.",
       "sources": [
         {"path": "src/chapters/indexed.rs", "line": "const MAX_SEGMENTS: usize = 8192;"},
         {"path": "src/chapters/indexed.rs", "range": {"start": "pub(super) fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {", "end": "Ok(groups.into_values().collect())"}},
@@ -636,7 +636,7 @@
     },
     "summary.turn": {
       "maxAgeDays": 365,
-      "statement": "One completed parent turn can supply prompt and reply segments, metadata only, a revision verdict, or one verified attachment.",
+      "statement": "A completed parent turn can supply segments, metadata, a revision verdict, or one verified attachment. An explicit status read can verify a failed or interrupted turn without returning content.",
       "sources": [
         {"path": "src/cli.rs", "line": "\"summary-input\" => crate::chapters::input::read(db, std::io::stdin().lock(), out),"},
         {"path": "src/cli.rs", "line": "\"summary-attachment\" => crate::chapters::input::attachment(db, std::io::stdin().lock(), out),"},
@@ -651,6 +651,7 @@
         {"path": "README.md", "quote": "\"exchange_id\":\"e_0123456789abcdef01234567\"}"},
         {"path": "README.md", "quote": "A `ready` result identifies"},
         {"path": "README.md", "quote": "Set `metadata_only`"},
+        {"path": "README.md", "quote": "After a failure or interruption"},
         {"path": "README.md", "quote": "A segment can include an ordered"},
         {"path": "README.md", "quote": "Trail reads up to 32 distinct attachments"},
         {"path": "README.md", "quote": "To display one attachment, send"}
