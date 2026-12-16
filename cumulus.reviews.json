@@ -104,8 +104,8 @@
   "release.citation": {
     "assessment": "supported",
     "date": "2026-12-16",
-    "evidence": "Cargo and trail --version both report 0.6.10. CITATION.cff matches that version and the planned UTC publication date of 2026-12-16. The release workflow checks the version against the tag.",
-    "fingerprint": "ae043acbf994ba0aa0fb190390db9d932ec86d2a32f2b00a3073e73d8ba6cb50"
+    "evidence": "Cargo, CITATION.cff and the local trail --version agree on 0.6.11. The planned UTC date is 2026-12-16. The release workflow checks that the tag matches Cargo.toml.",
+    "fingerprint": "0e8e4d2d649f3634ba86bbb5570d1d9d515894fcc0def4645ff69534b711e913"
   },
   "replay.source": {
     "assessment": "supported",
@@ -146,20 +146,20 @@
   "summary.revision": {
     "assessment": "supported",
     "date": "2026-12-16",
-    "evidence": "Trail 0.6.10 accepted 32 segments, 32 distinct attachments, and 65536 bytes of combined text. Each boundary rejected one more. Rewriting the final byte of a long answer or one video invalidated the previous revision.",
-    "fingerprint": "039d610eb907ce8f9f946f1f09c11e8327ae5cde6672275beecea3b2a72efae7"
+    "evidence": "Trail 0.6.11 rejected a changed prompt on a failed or interrupted turn, and the original completed revision no longer verified after the outcome changed. The synthetic CLI tests also cover the 64 KiB text and 32 attachment limits, a grouped turn, and a changed video.",
+    "fingerprint": "6d0b0538c4ca8bdd1a5c622f4a8b954f54d3c70882011369b8c6773afed7c03c"
   },
   "summary.turn": {
     "assessment": "supported",
     "date": "2026-12-16",
-    "evidence": "In 0.6.10 the CLI tests recovered one verified attachment from media-only replies across three harnesses. Metadata omitted all segments. A changed source, an interruption, or a private label withheld media. Only the selected payload entered the in-memory table.",
-    "fingerprint": "4431506f04e0c06b16748da6faa0bbffed1112fdd5734c5023bfc30dc1097e8e"
+    "evidence": "Trail 0.6.11 returned a status and a revision for an interrupted reply and a failure without reply text only when both metadata flags were set. The tests withheld segments, rejected a media request using an interruption revision, and returned the later successful reply.",
+    "fingerprint": "f371faa411d021ce96df899ae04842d0408c453fba6d4d64dc4635f81c54b1f7"
   },
   "summary.verify": {
     "assessment": "supported",
     "date": "2026-12-16",
-    "evidence": "In 0.6.10 the CLI returned a count without text for a verified pair. Swapping turns, changing the final reply, or replacing an attachment prevented verification. Synthetic requests accepted 8192 rows and 2 MiB for checking and rejected one more row or byte.",
-    "fingerprint": "d9b13a60ac806d1120bf52df588cad217ef0482ea3c2ccd0a048d541ebd6a700"
+    "evidence": "In Trail 0.6.11 the synthetic CLI test verified all three revisions in a completed, interrupted, then completed sequence, and repeated it with a failed turn. Skipping the middle turn, changing its prompt or reusing the prior completed revision prevented verification. The reader still bounds input to 8,192 revisions and 2 MiB.",
+    "fingerprint": "3871e3071fa476bdad658ca921db92994b8b6bf366398df20bf13b6746553e55"
   },
   "sync.database": {
     "assessment": "supported",

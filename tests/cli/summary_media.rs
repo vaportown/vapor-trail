@@ -214,6 +214,16 @@ fn aborts_stale_turns_and_invalid_data_do_not_expose_attachments() {
         json!({"type":"event_msg","payload":{"type":"turn_aborted"}}),
     ]);
     assert_eq!(f.input()["reason"], "turn_not_completed");
+    let mut status = f.selection.clone();
+    status["metadata_only"] = json!(true);
+    status["terminal_status"] = json!(true);
+    let proof = f.read("summary-input", &status);
+    assert_eq!(proof["action"], "terminal");
+    assert!(proof.get("segments").is_none() && !proof.to_string().contains(IMAGE));
+    assert_eq!(
+        f.body(&proof["source_revision"], &json!("a".repeat(64)))["reason"],
+        "turn_not_completed"
+    );
     f.codex(vec![reply(json!([image])), reply(json!("New answer."))]);
     assert!(f.input()["segments"][0].get("attachments").is_none());
     let mut stale = reply(json!([image]));

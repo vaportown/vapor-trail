@@ -925,9 +925,12 @@ fn summary_source_orders_a_native_turn_and_rechecks_its_revision() {
     assert_eq!(prefix(&refs), json!({"action":"unavailable","reason":"revision_changed"}));
     assert_eq!(prefix(&json!([refs[0]])), json!({"action":"verified","count":1}));
     assert_eq!(input(first, first_result["source_revision"].as_str())["action"], "verified");
-    for event in [
-        json!({"type":"turn_aborted","last_agent_message":"Interrupted after partial work."}),
-        json!({"type":"task_complete","error":true,"last_agent_message":"Stopped after a failure."}),
+    for (status, event) in [
+        (
+            "Interrupted",
+            json!({"type":"turn_aborted","last_agent_message":"Interrupted after partial work."}),
+        ),
+        ("Failed", json!({"type":"task_complete","error":true})),
     ] {
         let raw = build("Another result.")
             .lines()
@@ -940,9 +943,45 @@ fn summary_source_orders_a_native_turn_and_rechecks_its_revision() {
                 record.to_string() + "\n"
             })
             .collect::<String>();
-        fs::write(&path, raw).unwrap();
+        let raw = raw
+            + &json!({"timestamp":"2026-10-01T12:00:10Z","type":"event_msg",
+            "payload":{"type":"task_complete","last_agent_message":"Recovered."}})
+            .to_string()
+            + "\n";
+        fs::write(&path, &raw).unwrap();
         sync();
         assert_eq!(input(second, None), json!({"action":"unavailable","reason":"turn_not_completed"}));
+        let ask = |metadata, terminal| {
+            read(
+                &["summary-input"],
+                json!({"session_id":sid,"source":path,"exchange_id":second,"metadata_only":metadata,"terminal_status":terminal}),
+            )
+        };
+        assert_eq!(ask(true, false)["reason"], "turn_not_completed");
+        assert_eq!(ask(false, true)["reason"], "turn_not_completed");
+        let witness = ask(true, true);
+        assert_eq!(witness["action"], "terminal");
+        assert_eq!(witness["status"], status);
+        assert_eq!(witness["turn"], 2);
+        assert_eq!(witness["previous_exchange_id"], *first);
+        assert!(witness.get("segments").is_none());
+        assert!(!witness.to_string().contains("Next objective."));
+        assert!(!witness.to_string().contains("partial work"));
+        let revision = witness["source_revision"].as_str().unwrap();
+        assert_eq!(input(second, Some(revision))["reason"], "turn_not_completed");
+        let timeline = read(&["chapters", "--from-session", sid, "--expand", "1"], Value::Null);
+        let third = &timeline["chapters"][0]["turns"][2]["exchange_id"];
+        let resumed = input(third, None);
+        assert_eq!(resumed["previous_exchange_id"], *second);
+        assert_eq!(resumed["segments"][0]["final_reply"], "Recovered.");
+        let mixed = json!([refs[0],{"exchange_id":second,"expected_revision":revision},
+            {"exchange_id":third,"expected_revision":resumed["source_revision"]}]);
+        assert_eq!(prefix(&mixed), json!({"action":"verified","count":3}));
+        assert_eq!(prefix(&json!([mixed[0], mixed[2]]))["action"], "unavailable");
+        assert_eq!(prefix(&refs)["action"], "unavailable");
+        fs::write(&path, raw.replace("Next objective.", "Next selection.")).unwrap();
+        sync();
+        assert_eq!(prefix(&mixed)["action"], "unavailable");
     }
 }
 
