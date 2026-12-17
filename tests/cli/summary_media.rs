@@ -24,7 +24,7 @@ impl Fixture {
     }
 
     fn read(&self, command: &str, request: &Value) -> Value {
-        let out = trail(&self.home.0, &["--db", &self.home.db(), command], request.to_string().as_bytes());
+        let out = trail(&self.home.0, &["--db", &self.home.db(), command], &super::summary_stdin(request));
         assert!(out.status.success(), "{}", text(&out.stderr));
         serde_json::from_slice(&out.stdout).unwrap()
     }
