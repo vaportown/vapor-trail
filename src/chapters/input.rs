@@ -123,7 +123,13 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
         &groups,
         ordinal,
         request.expected_revision.as_deref(),
-        request.metadata_only,
+        if status_only {
+            Projection::Status
+        } else if request.metadata_only {
+            Projection::Metadata
+        } else {
+            Projection::Content
+        },
     )?;
     if let (Some(attachment_id), Some(revision)) = (&request.attachment_id, &request.expected_revision) {
         if report["action"] == "verified" {
@@ -133,6 +139,56 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
     Ok(report)
 }
 
+#[derive(PartialEq, Eq)]
+enum Projection {
+    Content,
+    Metadata,
+    Status,
+}
+
+// Bind a status-only revision to every byte of an oversized turn. Borrow the
+// text from the protected replay, without copying it into segments or JSON.
+// Each media ID already covers its exchange, type, label and captured bytes.
+fn oversized_digest(replay: &Connection, source: &history::Source, group: &indexed::Group) -> Result<Option<[u8; 32]>> {
+    let mut text = replay.prepare("SELECT prompt,final FROM exchanges WHERE src=? AND id=?")?;
+    let mut media = replay.prepare("SELECT id FROM reply_media WHERE exchange=? ORDER BY rowid")?;
+    let mut content = Sha256::new();
+    let mut present = [false; 2];
+    for member in &group.members {
+        let mut rows = text.query(params![source.key, member])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        for (column, found) in present.iter_mut().enumerate() {
+            let Ok(value) = row.get_ref(column)?.as_str_or_null() else {
+                return Ok(None);
+            };
+            if let Some(s) = value {
+                *found |= !s.trim().is_empty();
+                content.update((s.len() as u64).to_be_bytes());
+                content.update(s.as_bytes());
+            } else {
+                content.update(u64::MAX.to_be_bytes());
+            }
+        }
+        let mut attachments = media.query([member])?;
+        while let Some(reference) = attachments.next()? {
+            let id: String = reference.get(0)?;
+            if !digest(&id) {
+                return Ok(None);
+            }
+            present[1] = true;
+            content.update([1]);
+            content.update(id.as_bytes());
+        }
+        content.update([0]);
+    }
+    if group.outcome == Some("Completed") && present != [true, true] {
+        return Ok(None);
+    }
+    Ok(Some(content.finalize().into()))
+}
+
 fn render_turn(
     replay: &Connection,
     source: &history::Source,
@@ -140,8 +196,9 @@ fn render_turn(
     groups: &[indexed::Group],
     ordinal: usize,
     expected: Option<&str>,
-    metadata_only: bool,
+    read: Projection,
 ) -> Result<Value> {
+    let metadata_only = read != Projection::Content;
     let group = &groups[ordinal];
     let id = &group.id;
     let mut select = replay.prepare(
@@ -152,6 +209,7 @@ fn render_turn(
     let mut total = 0;
     let mut attachment_count = 0;
     let mut first = None;
+    let mut oversized = false;
     for member in &group.members {
         let mut rows = select.query(params![source.key, member])?;
         let Some(row) = rows.next()? else {
@@ -166,7 +224,11 @@ fn render_turn(
         let attachments = media::references(replay, member)?;
         attachment_count += attachments.len();
         if total > MAX_TEXT || attachment_count > media::MAX_ATTACHMENTS {
-            return Ok(unavailable("turn_too_large"));
+            if read != Projection::Status {
+                return Ok(unavailable("turn_too_large"));
+            }
+            oversized = true;
+            continue;
         }
         segments.push(Segment {
             prompt: row.get(2)?,
@@ -179,22 +241,41 @@ fn render_turn(
     if terminal && !metadata_only {
         return Ok(unavailable("turn_not_completed"));
     }
-    if !terminal && (!segments.iter().any(|s| has(&s.prompt)) || !segments.iter().any(|s| has(&s.final_reply) || !s.attachments.is_empty()))
+    if !oversized
+        && !terminal
+        && (!segments.iter().any(|s| has(&s.prompt)) || !segments.iter().any(|s| has(&s.final_reply) || !s.attachments.is_empty()))
     {
         return Ok(unavailable("incomplete_text"));
     }
     let previous = ordinal.checked_sub(1).map(|n| groups[n].id.as_str());
-    let bytes = serde_json::to_vec(&(
-        "turn-source-v1",
-        sid,
-        id,
-        ordinal,
-        previous,
-        first,
-        &group.members,
-        group.outcome,
-        &segments,
-    ))?;
+    let bytes = if oversized {
+        let Some(proof) = oversized_digest(replay, source, group)? else {
+            return Ok(unavailable("incomplete_text"));
+        };
+        serde_json::to_vec(&(
+            "oversized-turn-v1",
+            sid,
+            id,
+            ordinal,
+            previous,
+            first,
+            &group.members,
+            group.outcome,
+            proof,
+        ))?
+    } else {
+        serde_json::to_vec(&(
+            "turn-source-v1",
+            sid,
+            id,
+            ordinal,
+            previous,
+            first,
+            &group.members,
+            group.outcome,
+            &segments,
+        ))?
+    };
     let revision = format!("{:x}", Sha256::digest(bytes));
     if let Some(expected) = expected {
         return Ok(if expected == revision {
@@ -207,6 +288,8 @@ fn render_turn(
         "turn":ordinal+1,"member_exchange_ids":group.members,"previous_exchange_id":previous,"started_at_secs":first,"status":group.outcome});
     if terminal {
         report["action"] = json!("terminal");
+    } else if oversized {
+        report["action"] = json!("oversized");
     } else if !metadata_only {
         report["segments"] = serde_json::to_value(segments)?;
     }
@@ -323,7 +406,15 @@ fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {
         if now.id != group.id || now.members != group.members || now.outcome != group.outcome || now.blocked || now.unfinished {
             return Ok(unavailable("source_changed_or_withheld"));
         }
-        let row = render_turn(&replay, &source, sid, &groups, n, Some(&expected.expected_revision), true)?;
+        let row = render_turn(
+            &replay,
+            &source,
+            sid,
+            &groups,
+            n,
+            Some(&expected.expected_revision),
+            Projection::Status,
+        )?;
         if row["action"] != "verified" {
             return Ok(row);
         }
