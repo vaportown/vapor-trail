@@ -29,15 +29,36 @@ def check(binary, home):
 
     assert run("--version").startswith(b"vapor-trail ")
     assert b"MIT License" in run("licenses")
+    # spec[verify summary.chapter.same-call]
+    # One host result supplies the turn, chapter decision and running summary.
     first = dict(turn=1, revision=1, previous_revision=0, starts_chapter=True,
                  turn_summary="First result", chapter_summary="Read the plan")
-    second = dict(first, turn=2, previous_revision=1, starts_chapter=False, turn_summary="Second result")
+    second = dict(first, turn=2, previous_revision=1, starts_chapter=False,
+                  turn_summary="Second result", chapter_summary="Read and verified the plan")
     page = dict(finished_turns=2, digests=[first, second])
     expanded = json.loads(run("chapters", "--expand", "1", data=page))
     assert expanded["latest_turn"] is None
+    assert expanded["chapters"][0]["summary"] == second["chapter_summary"]
     assert expanded["chapters"][0]["turns"] == [
         {"turn": 1, "summary": "First result"}, {"turn": 2, "summary": "Second result"}
     ]
+
+    # A correction changes all three fields together, even if the older
+    # revision arrives last. An incomplete correction must emit no text.
+    corrected = dict(second, revision=2, starts_chapter=True,
+                     turn_summary="Drafted the announcement", chapter_summary="Prepared release notes")
+    revised = dict(page, digests=[first, corrected, second])
+    reader = json.loads(run("chapters", "--expand", "2", data=revised))
+    assert reader["chapters"] == [
+        {"first_turn": 1, "last_turn": 1, "summary": first["chapter_summary"]},
+        {"first_turn": 2, "last_turn": 2, "summary": corrected["chapter_summary"],
+         "turns": [{"turn": 2, "summary": corrected["turn_summary"]}]},
+    ]
+    for field in ("turn_summary", "starts_chapter", "chapter_summary"):
+        partial = corrected.copy()
+        del partial[field]
+        run("chapters", data=dict(page, digests=[dict(first, turn_summary="private test"), partial, second]), code=1)
+
     first["revision"] = 2
     stale = json.loads(run("chapters", data=page))
     assert stale["pending_from"] == 2 and stale["latest_turn"]["turn"] == 1

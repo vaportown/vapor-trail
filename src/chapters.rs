@@ -27,6 +27,9 @@ struct Lane {
     digests: Vec<Digest>,
 }
 
+// spec[impl summary.chapter.same-call]
+// The host supplies one result per revision. Require its turn summary,
+// chapter decision and running summary together before projecting any text.
 #[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Digest {
