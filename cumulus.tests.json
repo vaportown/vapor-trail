@@ -2006,6 +2006,12 @@
       "after": "final_reply: None,",
       "expect": ["summary.revision", "summary.turn", "summary.verify"]
     },
+    "summary.oversized-media": {
+      "path": "src/chapters/input.rs",
+      "before": "content.update(id.as_bytes());",
+      "after": "content.update([]);",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
     "summary.ignore-status": {
       "path": "src/chapters/input.rs",
       "before": "request.metadata_only && request.terminal_status",

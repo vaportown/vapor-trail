@@ -629,14 +629,14 @@
         {"path": "src/index.rs", "range": {"start": "dec.reply_media = match mode {", "end": "TextRead::Turn(selection) => Some(selection),"}},
         {"path": "src/history.rs", "line": "crate::chapters::media::initialize(&tmp).ok()?;"},
         {"path": "src/chapters/input.rs", "line": "const MAX_SEGMENTS: usize = 32;"},
-        {"path": "src/chapters/input.rs", "range": {"start": "let mut select = replay.prepare(", "end": "unavailable(\"revision_changed\")"}}
+        {"path": "src/chapters/input.rs", "range": {"start": "fn oversized_digest(replay: &Connection, source: &history::Source, group: &indexed::Group) -> Result<Option<[u8; 32]>> {", "end": "unavailable(\"revision_changed\")"}}
       ],
       "review": "Replay several segments of one turn. Check exact segment, media, and text limits. Change the reply text or an attachment without changing its exchange ID.",
       "dependsOn": ["replay.source"]
     },
     "summary.turn": {
       "maxAgeDays": 365,
-      "statement": "A completed parent turn can supply segments, metadata, a revision verdict, or one verified attachment. An explicit status read can verify a failed or interrupted turn without returning content.",
+      "statement": "A completed parent turn can supply segments, metadata, a revision verdict, or one verified attachment. An explicit status read can verify a failed, interrupted or oversized turn without returning content.",
       "sources": [
         {"path": "src/cli.rs", "line": "\"summary-input\" => crate::chapters::input::read(db, std::io::stdin().lock(), out),"},
         {"path": "src/cli.rs", "line": "\"summary-attachment\" => crate::chapters::input::attachment(db, std::io::stdin().lock(), out),"},
@@ -653,7 +653,8 @@
         {"path": "README.md", "quote": "Set `metadata_only`"},
         {"path": "README.md", "quote": "After a failure or interruption"},
         {"path": "README.md", "quote": "A segment can include an ordered"},
-        {"path": "README.md", "quote": "Trail reads up to 32 distinct attachments"},
+        {"path": "README.md", "quote": "When combined text exceeds 64 KiB"},
+        {"path": "README.md", "quote": "Trail returns references to up to 32 distinct attachments"},
         {"path": "README.md", "quote": "To display one attachment, send"}
       ],
       "review": "Use synthetic finished, interrupted, and changed turns. Compare selected segments and metadata, text and segment limits, and revision checks without text. Try an attachment from a stale or unavailable source.",

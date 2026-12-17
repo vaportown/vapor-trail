@@ -103,9 +103,9 @@
   },
   "release.citation": {
     "assessment": "supported",
-    "date": "2026-12-16",
-    "evidence": "Cargo, CITATION.cff and the local trail --version agree on 0.6.11. The planned UTC date is 2026-12-16. The release workflow checks that the tag matches Cargo.toml.",
-    "fingerprint": "0e8e4d2d649f3634ba86bbb5570d1d9d515894fcc0def4645ff69534b711e913"
+    "date": "2026-12-17",
+    "evidence": "Trail 0.6.12. The CLI version and CITATION.cff version agree with Cargo.toml. The CLI citation test passed. Release date 2026-12-17 UTC.",
+    "fingerprint": "27b45e1f96a617e88d32020f7c24a500528cae7a26094619b25593b9843d6998"
   },
   "replay.source": {
     "assessment": "supported",
@@ -145,21 +145,21 @@
   },
   "summary.revision": {
     "assessment": "supported",
-    "date": "2026-12-16",
-    "evidence": "Trail 0.6.11 rejected a changed prompt on a failed or interrupted turn, and the original completed revision no longer verified after the outcome changed. The synthetic CLI tests also cover the 64 KiB text and 32 attachment limits, a grouped turn, and a changed video.",
-    "fingerprint": "6d0b0538c4ca8bdd1a5c622f4a8b954f54d3c70882011369b8c6773afed7c03c"
+    "date": "2026-12-17",
+    "evidence": "Trail 0.6.12 CLI fixtures. The four-byte prompt and 65,532 reply bytes fit. One further byte yielded a status-only revision. A same-length middle edit and a change to attachment 34 each invalidated the revision. Existing segmentation, interruption and attachment deduplication checks passed.",
+    "fingerprint": "7b917ffaf13ac8d9ef56027119fa0f13f102cc99501ab7bf12ffdf867a843f40"
   },
   "summary.turn": {
     "assessment": "supported",
-    "date": "2026-12-16",
-    "evidence": "Trail 0.6.11 returned a status and a revision for an interrupted reply and a failure without reply text only when both metadata flags were set. The tests withheld segments, rejected a media request using an interruption revision, and returned the later successful reply.",
-    "fingerprint": "f371faa411d021ce96df899ae04842d0408c453fba6d4d64dc4635f81c54b1f7"
+    "date": "2026-12-17",
+    "evidence": "Trail 0.6.12 CLI tests. Only metadata_only plus terminal_status returned an oversized position without prompt, reply or media. Normal reads and an attachment lookup withheld the bytes. A synthetic privacy marker suppressed the turn. Failed and interrupted positions kept their own status.",
+    "fingerprint": "7a8e724fad1a819010883a05ee95812c7629d92c36c549da770938c511e3c78d"
   },
   "summary.verify": {
     "assessment": "supported",
-    "date": "2026-12-16",
-    "evidence": "In Trail 0.6.11 the synthetic CLI test verified all three revisions in a completed, interrupted, then completed sequence, and repeated it with a failed turn. Skipping the middle turn, changing its prompt or reusing the prior completed revision prevented verification. The reader still bounds input to 8,192 revisions and 2 MiB.",
-    "fingerprint": "3871e3071fa476bdad658ca921db92994b8b6bf366398df20bf13b6746553e55"
+    "date": "2026-12-17",
+    "evidence": "Trail 0.6.12 CLI tests. A two-turn sequence beginning with a 65,537-byte turn verified together. The second reply stayed readable. Replacing the middle of the first reply or removing the file invalidated the sequence. Existing checks rejected a skipped or reordered position.",
+    "fingerprint": "2c2ea2e0684b02d561db88603d4677d6a89aee29cebb2d9c44d725e49a4c4834"
   },
   "sync.database": {
     "assessment": "supported",

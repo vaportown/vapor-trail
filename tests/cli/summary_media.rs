@@ -276,3 +276,96 @@ fn attachment_limit_applies_after_deduplication() {
     f.codex(vec![reply(json!(parts))]);
     assert_eq!(f.input(), json!({"action":"unavailable","reason":"turn_too_large"}));
 }
+
+// spec[verify session.timeline.not-stored]
+#[test]
+fn oversized_reply_proves_its_position_without_releasing_content() {
+    let mut f = Fixture::new();
+    let rows = |answer: String| {
+        vec![
+            reply(json!(answer)),
+            json!({"type":"turn_context","payload":{"turn_id":"two"}}),
+            json!({"type":"event_msg","payload":{"type":"user_message","id":"two-prompt","message":"Confirm"}}),
+            reply(json!("Completed.")),
+        ]
+    };
+    // The fixture adds a four-byte prompt. The last byte crosses the limit.
+    let mut answer = "x".repeat(64 * 1024 - 4);
+    f.codex(rows(answer.clone()));
+    let session = f.selection["session_id"].clone();
+    let sid = session.as_str().unwrap();
+    let list = trail(
+        &f.home.0,
+        &["--db", &f.home.db(), "chapters", "--from-session", sid, "--expand", "1"],
+        b"",
+    );
+    let chapters: Value = serde_json::from_slice(&list.stdout).unwrap();
+    let mut request = f.selection.clone();
+    request["exchange_id"] = chapters["chapters"][0]["turns"][0]["exchange_id"].clone();
+    request["metadata_only"] = json!(true);
+    request["terminal_status"] = json!(true);
+    assert_eq!(f.read("summary-input", &request)["action"], "ready");
+    answer.push('!');
+    f.codex(rows(answer.clone()));
+    for (metadata, terminal) in [(false, false), (false, true), (true, false)] {
+        let mut plain = request.clone();
+        plain["metadata_only"] = json!(metadata);
+        plain["terminal_status"] = json!(terminal);
+        assert_eq!(
+            f.read("summary-input", &plain),
+            json!({"action":"unavailable","reason":"turn_too_large"})
+        );
+    }
+    let witness = f.read("summary-input", &request);
+    assert_eq!(witness["action"], "oversized");
+    assert_eq!(witness["status"], "Completed");
+    assert_eq!(witness["turn"], 1);
+    assert!(witness.get("segments").is_none());
+    assert!(!witness.to_string().contains("Show"));
+    assert!(!witness.to_string().contains("xxxxx"));
+    let mut next = f.selection.clone();
+    next["exchange_id"] = chapters["chapters"][0]["turns"][1]["exchange_id"].clone();
+    let second = f.read("summary-input", &next);
+    assert_eq!(second["previous_exchange_id"], witness["exchange_id"]);
+    assert_eq!(second["segments"][0]["final_reply"], "Completed.");
+    let proof = json!({"source":request["source"],"session_id":sid,"revisions":[
+        {"exchange_id":witness["exchange_id"],"expected_revision":witness["source_revision"]},
+        {"exchange_id":second["exchange_id"],"expected_revision":second["source_revision"]}]});
+    assert_eq!(f.read("summary-verify", &proof), json!({"action":"verified","count":2}));
+
+    // Preserve length, IDs and both ends of the reply.
+    answer.replace_range(30000..30001, "y");
+    f.codex(rows(answer));
+    assert_ne!(f.read("summary-input", &request)["source_revision"], witness["source_revision"]);
+    assert_eq!(f.read("summary-verify", &proof)["reason"], "revision_changed");
+    f.codex(rows(" ".repeat(64 * 1024)));
+    assert_ne!(f.read("summary-input", &request)["action"], "oversized");
+    fs::remove_file(request["source"].as_str().unwrap()).unwrap();
+    assert_eq!(f.read("summary-verify", &proof)["action"], "unavailable");
+}
+
+#[test]
+fn oversized_media_proof_includes_items_beyond_the_selection_limit() {
+    let mut f = Fixture::new();
+    let mut parts: Vec<_> = (0..34)
+        .map(|i| json!({"type":"diagram","mermaid":format!("graph TD\nA-->{i}")}))
+        .collect();
+    f.codex(vec![reply(json!(&parts[..1]))]);
+    let id = f.input()["segments"][0]["attachments"][0]["id"].clone();
+    let mut request = f.selection.clone();
+    request["metadata_only"] = json!(true);
+    request["terminal_status"] = json!(true);
+    f.codex(vec![reply(json!(parts))]);
+    let witness = f.read("summary-input", &request);
+    assert_eq!(witness["action"], "oversized");
+    assert!(witness.get("segments").is_none());
+    assert_eq!(f.body(&witness["source_revision"], &id)["reason"], "turn_too_large");
+    request["expected_revision"] = witness["source_revision"].clone();
+    assert_eq!(f.read("summary-input", &request)["action"], "verified");
+    parts[33]["mermaid"] = json!("graph TD\nA-->changed");
+    f.codex(vec![reply(json!(parts))]);
+    assert_eq!(f.read("summary-input", &request)["reason"], "revision_changed");
+    parts[33]["mermaid"] = json!("Subject: synthetic marker");
+    f.codex(vec![reply(json!(parts))]);
+    assert_eq!(f.read("summary-input", &request)["action"], "suppress");
+}
