@@ -50,6 +50,16 @@ fn trail(home: &Path, args: &[&str], stdin: &[u8]) -> Output {
     child.wait_with_output().unwrap()
 }
 
+// Summary fixtures use Null when a command has no request. Sending the
+// literal bytes "null" can race an early exit from list or chapters.
+fn summary_stdin(body: &serde_json::Value) -> Vec<u8> {
+    if body.is_null() {
+        Vec::new()
+    } else {
+        serde_json::to_vec(body).unwrap()
+    }
+}
+
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
@@ -870,11 +880,7 @@ fn summary_source_orders_a_native_turn_and_rechecks_its_revision() {
     let read = |args: &[&str], body: Value| {
         let mut argv = vec!["--db".to_string(), home.db()];
         argv.extend(args.iter().map(ToString::to_string));
-        let out = trail(
-            &home.0,
-            &argv.iter().map(String::as_str).collect::<Vec<_>>(),
-            body.to_string().as_bytes(),
-        );
+        let out = trail(&home.0, &argv.iter().map(String::as_str).collect::<Vec<_>>(), &summary_stdin(&body));
         assert!(out.status.success(), "{}", text(&out.stderr));
         serde_json::from_slice::<Value>(&out.stdout).unwrap()
     };
