@@ -16,6 +16,9 @@ use std::path::PathBuf;
 
 const MAX_TEXT: usize = 64 * 1024;
 const MAX_SEGMENTS: usize = 32;
+// A status must name every member for per-exchange withdrawal. At 29 serialized
+// bytes per ID, this leaves over 5 KiB for metadata in the host's 64 KiB pipe.
+const MAX_STATUS_SEGMENTS: usize = 2048;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,7 +96,8 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
     if group.outcome != Some("Completed") && !(status_only && matches!(group.outcome, Some("Failed" | "Interrupted"))) {
         return Ok(unavailable("turn_not_completed"));
     }
-    if group.members.len() > MAX_SEGMENTS {
+    let limit = if status_only { MAX_STATUS_SEGMENTS } else { MAX_SEGMENTS };
+    if group.members.len() > limit {
         return Ok(unavailable("turn_too_large"));
     }
     let mode = index::TextRead::Turn(
@@ -209,7 +213,7 @@ fn render_turn(
     let mut total = 0;
     let mut attachment_count = 0;
     let mut first = None;
-    let mut oversized = false;
+    let mut oversized = group.members.len() > MAX_SEGMENTS;
     for member in &group.members {
         let mut rows = select.query(params![source.key, member])?;
         let Some(row) = rows.next()? else {
@@ -220,6 +224,10 @@ fn render_turn(
             return Ok(unavailable("invalid_timestamp"));
         }
         first.get_or_insert(started as u64);
+        if oversized {
+            // The separate digest below streams all members, including this one.
+            continue;
+        }
         total += row.get::<_, usize>(1)?;
         let attachments = media::references(replay, member)?;
         attachment_count += attachments.len();
@@ -387,7 +395,7 @@ fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {
             || group.blocked
             || group.unfinished
             || !matches!(group.outcome, Some("Completed" | "Failed" | "Interrupted"))
-            || group.members.len() > MAX_SEGMENTS
+            || group.members.len() > MAX_STATUS_SEGMENTS
         {
             return Ok(unavailable("source_changed_or_withheld"));
         }

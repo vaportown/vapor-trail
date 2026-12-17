@@ -50,9 +50,41 @@ impl Fixture {
         ];
         rows.extend(extra);
         for (i, row) in rows.iter_mut().enumerate() {
-            row["timestamp"] = json!(format!("2026-12-16T01:00:{i:02}Z"));
+            row["timestamp"] = json!(format!("2026-12-16T01:{:02}:{:02}Z", i / 60, i % 60));
         }
         self.index("--codex", "rollout-test.jsonl", &rows)
+    }
+
+    fn followups(&mut self, count: usize, last: &str) {
+        // The fixture supplies the first user message in this native turn.
+        let mut rows: Vec<_> = (1..count)
+            .map(|n| {
+                json!({"type":"event_msg","payload":{"type":"user_message","id":format!("follow-{n}"),
+                "message":if n + 1 == count { last } else { "Another detail" }}})
+            })
+            .collect();
+        rows.extend([
+            reply(json!("Final detail.")),
+            json!({"type":"turn_context","payload":{"turn_id":"two"}}),
+            json!({"type":"event_msg","payload":{"type":"user_message","id":"two-prompt","message":"Confirm"}}),
+            reply(json!("Completed.")),
+        ]);
+        self.codex(rows);
+    }
+
+    fn select_pair(&mut self) -> Value {
+        let sid = self.selection["session_id"].as_str().unwrap();
+        let list = trail(
+            &self.home.0,
+            &["--db", &self.home.db(), "chapters", "--from-session", sid, "--expand", "1"],
+            b"",
+        );
+        assert!(list.status.success(), "{}", text(&list.stderr));
+        let chapters: Value = serde_json::from_slice(&list.stdout).unwrap();
+        let turns = &chapters["chapters"][0]["turns"];
+        assert_eq!(turns.as_array().unwrap().len(), 2);
+        self.selection["exchange_id"] = turns[0]["exchange_id"].clone();
+        turns[1]["exchange_id"].clone()
     }
 
     fn input(&self) -> Value {
@@ -294,14 +326,8 @@ fn oversized_reply_proves_its_position_without_releasing_content() {
     f.codex(rows(answer.clone()));
     let session = f.selection["session_id"].clone();
     let sid = session.as_str().unwrap();
-    let list = trail(
-        &f.home.0,
-        &["--db", &f.home.db(), "chapters", "--from-session", sid, "--expand", "1"],
-        b"",
-    );
-    let chapters: Value = serde_json::from_slice(&list.stdout).unwrap();
+    let next_id = f.select_pair();
     let mut request = f.selection.clone();
-    request["exchange_id"] = chapters["chapters"][0]["turns"][0]["exchange_id"].clone();
     request["metadata_only"] = json!(true);
     request["terminal_status"] = json!(true);
     assert_eq!(f.read("summary-input", &request)["action"], "ready");
@@ -324,7 +350,7 @@ fn oversized_reply_proves_its_position_without_releasing_content() {
     assert!(!witness.to_string().contains("Show"));
     assert!(!witness.to_string().contains("xxxxx"));
     let mut next = f.selection.clone();
-    next["exchange_id"] = chapters["chapters"][0]["turns"][1]["exchange_id"].clone();
+    next["exchange_id"] = next_id;
     let second = f.read("summary-input", &next);
     assert_eq!(second["previous_exchange_id"], witness["exchange_id"]);
     assert_eq!(second["segments"][0]["final_reply"], "Completed.");
@@ -368,4 +394,82 @@ fn oversized_media_proof_includes_items_beyond_the_selection_limit() {
     parts[33]["mermaid"] = json!("Subject: synthetic marker");
     f.codex(vec![reply(json!(parts))]);
     assert_eq!(f.read("summary-input", &request)["action"], "suppress");
+}
+
+// spec[verify session.timeline.not-stored]
+#[test]
+fn followups_preserve_the_prefix_without_exposing_or_truncating_the_group() {
+    let mut f = Fixture::new();
+    f.followups(32, "Last detail");
+    f.select_pair();
+    let ready = f.input();
+    assert_eq!(ready["segments"].as_array().unwrap().len(), 32);
+    assert_eq!(ready["segments"][31]["prompt"], "Last detail");
+    let mut request = f.selection.clone();
+    request["metadata_only"] = json!(true);
+    request["terminal_status"] = json!(true);
+    assert_eq!(f.read("summary-input", &request)["source_revision"], ready["source_revision"]);
+
+    f.followups(33, "Last detail");
+    let next_id = f.select_pair();
+    let first = f.read("summary-input", &request);
+    assert_eq!(first["action"], "oversized");
+    assert_eq!(first["member_exchange_ids"].as_array().unwrap().len(), 33);
+    assert!(first.get("segments").is_none());
+    assert!(!first.to_string().contains("detail"));
+    for (metadata, terminal) in [(false, false), (false, true), (true, false)] {
+        let mut plain = request.clone();
+        plain["metadata_only"] = json!(metadata);
+        plain["terminal_status"] = json!(terminal);
+        assert_eq!(f.read("summary-input", &plain)["reason"], "turn_too_large");
+    }
+    assert_eq!(
+        f.body(&first["source_revision"], &json!("a".repeat(64)))["reason"],
+        "turn_too_large"
+    );
+    let mut next = f.selection.clone();
+    next["exchange_id"] = next_id;
+    let second = f.read("summary-input", &next);
+    assert_eq!(second["previous_exchange_id"], first["exchange_id"]);
+    assert_eq!(second["segments"][0]["final_reply"], "Completed.");
+    let proof = json!({"source":request["source"],"session_id":request["session_id"],"revisions":[
+        {"exchange_id":first["exchange_id"],"expected_revision":first["source_revision"]},
+        {"exchange_id":second["exchange_id"],"expected_revision":second["source_revision"]}]});
+    assert_eq!(f.read("summary-verify", &proof), json!({"action":"verified","count":2}));
+    request["expected_revision"] = first["source_revision"].clone();
+    assert_eq!(f.read("summary-input", &request)["action"], "verified");
+
+    // IDs stay the same on this same-length edit to the 33rd prompt.
+    f.followups(33, "Lost detail");
+    assert_eq!(f.read("summary-input", &request)["reason"], "revision_changed");
+    assert_eq!(f.read("summary-verify", &proof)["reason"], "revision_changed");
+    f.followups(33, "Subject: synthetic marker");
+    assert_eq!(f.read("summary-input", &request)["action"], "suppress");
+    assert_eq!(f.read("summary-verify", &proof)["action"], "unavailable");
+    fs::remove_file(request["source"].as_str().unwrap()).unwrap();
+    assert_eq!(f.read("summary-verify", &proof)["action"], "unavailable");
+}
+
+#[test]
+fn followups_bound_the_status_pipe_and_reject_one_over() {
+    let mut f = Fixture::new();
+    f.followups(2048, "Last detail");
+    f.select_pair();
+    let mut request = f.selection.clone();
+    request["metadata_only"] = json!(true);
+    request["terminal_status"] = json!(true);
+    let raw = trail(&f.home.0, &["--db", &f.home.db(), "summary-input"], request.to_string().as_bytes());
+    assert!(raw.status.success());
+    assert!(raw.stdout.len() <= 64 * 1024);
+    let report: Value = serde_json::from_slice(&raw.stdout).unwrap();
+    assert_eq!(report["action"], "oversized");
+    let ids = report["member_exchange_ids"].as_array().unwrap();
+    assert_eq!(ids.len(), 2048);
+    assert!(ids.iter().all(|v| v.as_str().unwrap().len() == 26));
+    let proof = json!({"source":request["source"],"session_id":request["session_id"],"revisions":[
+        {"exchange_id":report["exchange_id"],"expected_revision":report["source_revision"]}]});
+    assert_eq!(f.read("summary-verify", &proof), json!({"action":"verified","count":1}));
+    f.followups(2049, "Last detail");
+    assert_eq!(f.read("summary-input", &request)["reason"], "turn_too_large");
+    assert_eq!(f.read("summary-verify", &proof)["action"], "unavailable");
 }
