@@ -8,11 +8,18 @@ use crate::py;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, OnceLock};
+use std::sync::LazyLock;
+#[cfg(unix)]
+use std::sync::OnceLock;
+#[cfg(unix)]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const BASIS: &str = "models.dev/2026-12-13/standard-text-v1";
@@ -20,6 +27,7 @@ pub const SCALE: i64 = 1_000_000;
 /// Rates are exact decimals with at most 12 fractional digits in this fixed point.
 const RATE_SCALE: i128 = 1_000_000_000_000;
 const MODELS_DEV_URL: &str = "https://models.dev/api.json";
+#[cfg(unix)]
 const AUTO_REFRESH_COOLDOWN: Duration = Duration::from_secs(6 * 60 * 60);
 const PRICED_RATE_KEYS: [&str; 4] = ["input", "cache_read", "cache_write", "output"];
 const MAX_RATE_RATIO: i128 = 100;
@@ -51,14 +59,18 @@ static BUNDLED: LazyLock<RatesSnapshot> = LazyLock::new(|| {
     RatesSnapshot { date, providers }
 });
 
+#[cfg(unix)]
 static CACHE_DISABLED: AtomicBool = AtomicBool::new(false);
+#[cfg(unix)]
 static CACHED_RATES: OnceLock<Option<RatesSnapshot>> = OnceLock::new();
 
 /// Disable the local rates cache overlay for the rest of this process (used by `parity-call`).
+#[cfg(unix)]
 pub(crate) fn disable_rates_cache() {
     CACHE_DISABLED.store(true, Ordering::Relaxed);
 }
 
+#[cfg(unix)]
 fn cache_disabled() -> bool {
     CACHE_DISABLED.load(Ordering::Relaxed)
         || std::env::var_os("VAPOR_TRAIL_NO_CACHE").is_some_and(|v| v == "1")
@@ -66,6 +78,7 @@ fn cache_disabled() -> bool {
 }
 
 /// Path to the local models.dev rates cache (`~/.cache/vapor-trail/rates.json`).
+#[cfg(unix)]
 pub fn rates_cache_path() -> PathBuf {
     if let Some(p) = std::env::var_os("VAPOR_TRAIL_RATES_CACHE").filter(|v| !v.is_empty()) {
         return crate::index::expanduser(&p.to_string_lossy());
@@ -77,11 +90,13 @@ pub fn rates_cache_path() -> PathBuf {
     crate::index::normalize(&cache_root.join("vapor-trail").join("rates.json"))
 }
 
+#[cfg(unix)]
 fn quarantine_path_for(cache_path: &Path) -> PathBuf {
     cache_path.with_extension("quarantined.json")
 }
 
 /// Path to the quarantined models.dev payload (`~/.cache/vapor-trail/rates.quarantined.json`).
+#[cfg(unix)]
 pub fn rates_quarantine_path() -> PathBuf {
     quarantine_path_for(&rates_cache_path())
 }
@@ -179,6 +194,7 @@ fn collect_model_rates(provider: &str, model: &str, cost: &Map<String, Value>) -
     Ok(out)
 }
 
+#[cfg(any(unix, test))]
 fn has_nonnegative_rates(providers: &Map<String, Value>) -> bool {
     for (provider, models) in providers {
         let Some(models) = models.as_object() else {
@@ -196,11 +212,13 @@ fn has_nonnegative_rates(providers: &Map<String, Value>) -> bool {
     true
 }
 
+#[cfg(any(unix, test))]
 fn parse_rates_snapshot(raw: &str) -> Option<RatesSnapshot> {
     let parsed = parse_rates_raw(raw)?;
     has_nonnegative_rates(&parsed.providers).then_some(parsed)
 }
 
+#[cfg(unix)]
 fn load_cached_rates() -> Option<RatesSnapshot> {
     if cache_disabled() {
         return None;
@@ -212,11 +230,18 @@ fn load_cached_rates() -> Option<RatesSnapshot> {
     parse_rates_snapshot(&raw)
 }
 
+#[cfg(unix)]
 fn cached_rates() -> Option<&'static RatesSnapshot> {
     if cache_disabled() {
         return None;
     }
     CACHED_RATES.get_or_init(load_cached_rates).as_ref()
+}
+
+// The Windows preview prices input only from the bundled table.
+#[cfg(windows)]
+fn cached_rates() -> Option<&'static RatesSnapshot> {
+    None
 }
 
 /// Provider name to a map of model name to its rate entry.
@@ -311,6 +336,7 @@ pub fn extract_rates_json(source: &[u8], date: &str) -> Result<(String, String, 
     Ok((py::dumps(&result, style) + "\n", digest, count))
 }
 
+#[cfg(unix)]
 fn utc_today() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -320,6 +346,7 @@ fn utc_today() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+#[cfg(unix)]
 fn fetch_models_dev(timeout_secs: u64) -> Result<Vec<u8>> {
     if std::env::var_os("VAPOR_TRAIL_OFFLINE").is_some_and(|v| v == "1") {
         return value("offline mode enabled (VAPOR_TRAIL_OFFLINE=1)");
@@ -344,6 +371,7 @@ fn fetch_models_dev(timeout_secs: u64) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+#[cfg(unix)]
 fn effective_baseline(bundled: &RatesSnapshot, existing_cache: Option<&RatesSnapshot>) -> Map<String, Value> {
     let mut out = Map::new();
     for provider in ["anthropic", "google", "openai"] {
@@ -434,6 +462,7 @@ pub fn validate_bundled_rates_json(rates_json: &str) -> Result<()> {
     validate_rates_update(&candidate, &BUNDLED.providers, &[]).map_err(Error::Value)
 }
 
+#[cfg(unix)]
 fn recent_models_from_db_path(db_path: Option<&Path>) -> Vec<(String, String)> {
     let Some(path) = db_path.filter(|p| p.is_file()) else {
         return Vec::new();
@@ -445,6 +474,7 @@ fn recent_models_from_db_path(db_path: Option<&Path>) -> Vec<(String, String)> {
     crate::index::recent_models_in_use(&db).unwrap_or_default()
 }
 
+#[cfg(unix)]
 fn write_quarantined_rates(cache_path: &Path, date: &str, sha256: &str, reason: &str, providers: Map<String, Value>) -> Result<()> {
     let quarantine_path = quarantine_path_for(cache_path);
     if let Some(parent) = quarantine_path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -468,6 +498,7 @@ fn write_quarantined_rates(cache_path: &Path, date: &str, sha256: &str, reason: 
     })
 }
 
+#[cfg(unix)]
 fn refresh_rates_cache_with_recent(timeout_secs: u64, recent_models: &[(String, String)]) -> Result<Value> {
     let raw = fetch_models_dev(timeout_secs)?;
     let date = utc_today();
@@ -498,12 +529,14 @@ fn refresh_rates_cache_with_recent(timeout_secs: u64, recent_models: &[(String, 
     ]))
 }
 
+#[cfg(unix)]
 pub(crate) fn refresh_rates_cache_for_db(timeout_secs: u64, db_path: Option<&Path>) -> Result<Value> {
     let recent = recent_models_from_db_path(db_path);
     refresh_rates_cache_with_recent(timeout_secs, &recent)
 }
 
 /// Fetch the latest models.dev catalog and write the extracted rates atomically to the local cache.
+#[cfg(unix)]
 pub fn refresh_rates_cache(timeout_secs: u64) -> Result<Value> {
     let default_db = PathBuf::from(crate::cli::database_path());
     refresh_rates_cache_for_db(timeout_secs, Some(&default_db))
@@ -511,6 +544,7 @@ pub fn refresh_rates_cache(timeout_secs: u64) -> Result<Value> {
 
 /// Best-effort cache refresh when `trail sync` indexes an unpriced model.
 /// Runs at most once per 6 hours with a 3-second timeout and fails silently when offline.
+#[cfg(unix)]
 pub(crate) fn maybe_auto_refresh_rates(recent_models: &[(String, String)]) {
     if cfg!(test) || cache_disabled() || std::env::var_os("VAPOR_TRAIL_OFFLINE").is_some_and(|v| v == "1") {
         return;
@@ -778,6 +812,12 @@ mod tests {
 
     fn row(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn bundled_rates_preserve_the_generated_line_endings() {
+        assert!(RATES_JSON.ends_with('\n'));
+        assert!(!RATES_JSON.contains('\r'));
     }
 
     #[test]

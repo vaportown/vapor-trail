@@ -1,6 +1,8 @@
 // Copyright (c) 2026 XTE Industries LLC
 // SPDX-License-Identifier: MIT
 
+#![cfg(unix)]
+
 #[test]
 fn matched_work_on_the_packaged_cli() {
     let result = std::process::Command::new("python3")
