@@ -5,9 +5,13 @@
 //! turn number is stable across harness switches. A revision changes whenever
 //! its input, including the previous turn's running chapter summary, changes.
 
+#[cfg(unix)]
 pub mod completion;
+#[cfg(unix)]
 pub mod indexed;
+#[cfg(unix)]
 pub mod input;
+#[cfg(unix)]
 pub(crate) mod media;
 
 use crate::error::{value, Error, Result};

@@ -3,6 +3,8 @@
 
 //! The `trail` command-line contract: output, exit status, atomic batches, and installation.
 
+#![cfg(unix)]
+
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;

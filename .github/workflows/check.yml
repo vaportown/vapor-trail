@@ -11,22 +11,24 @@ env:
   REFERENCE_COMMIT: 297550991169232bce21b1fbb0f237a54730397e
 jobs:
   # "Check Trail" is the check the main branch requires. It passes only when the glibc
-  # checks, the musl qualification and reproducibility jobs, and macOS passed.
+  # checks, musl qualification and reproducibility, macOS and Windows input tests pass.
   required:
     name: Check Trail
-    needs: [check, musl, musl-reproducible, macos]
+    needs: [check, musl, musl-reproducible, macos, windows]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require the glibc checks, musl jobs, and macOS
+      - name: Require the glibc checks, musl jobs, macOS, and Windows
         env:
           CHECK: ${{ needs.check.result }}
           MUSL: ${{ needs.musl.result }}
           MUSL_REPRO: ${{ needs.musl-reproducible.result }}
           MACOS: ${{ needs.macos.result }}
+          WINDOWS: ${{ needs.windows.result }}
         run: |
-          echo "glibc checks: $CHECK; musl: $MUSL; musl reproducible: $MUSL_REPRO; macOS: $MACOS"
+          echo "glibc checks: $CHECK; musl: $MUSL; musl reproducible: $MUSL_REPRO; macOS: $MACOS; Windows: $WINDOWS"
+          test "$WINDOWS" = success
           test "$CHECK" = success && test "$MUSL" = success && test "$MUSL_REPRO" = success && test "$MACOS" = success
 
   check:
@@ -65,6 +67,7 @@ jobs:
           cargo build --release --locked
           cmp target/release/trail "$RUNNER_TEMP/trail-first"
           target/release/trail --version
+          python3 -I tools/test-standard-input.py target/release/trail
           target/release/trail --db "$RUNNER_TEMP/trail.sqlite3" baseline > /dev/null
           target/release/trail --db "$RUNNER_TEMP/trail.sqlite3" badge --markdown | grep -Fq "https://vapor.town/api/trail/badge.svg?"
           python3 -I tools/build-wheel.py --binary target/release/trail --target x86_64-unknown-linux-gnu --version 0.2.1 --out-dir "$RUNNER_TEMP/wheels"
@@ -320,6 +323,26 @@ jobs:
             strings -n 8 "$binary" | grep -Fxq "$stamp"
             echo "build stamp from the commit found in the binary: $stamp"
           done
+
+  windows:
+    name: Test the Windows x86-64 standard input commands
+    runs-on: windows-2025 # cost-lint: native-surface
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+      - name: Lint the Windows build
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test the portable library
+        run: cargo test --locked --lib
+      - name: Build the Windows preview
+        run: cargo build --locked --bin trail
+      - name: Expand chapters, check receipts, and refuse indexed commands
+        run: python -I tools/test-standard-input.py target/debug/trail.exe
 
   macos:
     name: Test on macOS

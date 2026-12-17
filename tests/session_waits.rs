@@ -1,6 +1,8 @@
 // Copyright (c) 2026 XTE Industries LLC
 // SPDX-License-Identifier: MIT
 
+#![cfg(unix)]
+
 // spec[verify trail.event.append-once]
 #[test]
 fn read_approval_waits_from_both_offline_sources() {

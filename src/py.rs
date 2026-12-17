@@ -425,8 +425,11 @@ fn dump_str(out: &mut String, s: &str, ensure_ascii: bool) {
 enum Output {
     Saved,
     Report,
+    #[cfg(unix)]
     Usage,
+    #[cfg(unix)]
     Models,
+    #[cfg(unix)]
     Model,
 }
 
@@ -461,6 +464,7 @@ fn dump_into(out: &mut String, v: &Value, style: Style, depth: usize, mode: Outp
                 newline(out, style, depth + 1);
                 let child = match mode {
                     Output::Saved => Output::Saved,
+                    #[cfg(unix)]
                     Output::Models => Output::Model,
                     _ => Output::Report,
                 };
@@ -488,6 +492,7 @@ fn dump_into(out: &mut String, v: &Value, style: Style, depth: usize, mode: Outp
                 out.push_str(style.key_sep);
                 // A wide integer is valid only at models[*].<token class>.
                 // Parse the digits here so text can never supply raw JSON.
+                #[cfg(unix)]
                 if mode == Output::Model && crate::tasks::TOKEN_CLASSES.contains(&k.as_str()) {
                     if let Some(count) = item.as_str().and_then(|s| s.parse::<i128>().ok()) {
                         let _ = write!(out, "{count}");
@@ -496,6 +501,7 @@ fn dump_into(out: &mut String, v: &Value, style: Style, depth: usize, mode: Outp
                 }
                 let child = match mode {
                     Output::Saved => Output::Saved,
+                    #[cfg(unix)]
                     Output::Usage if k == "models" => Output::Models,
                     _ => Output::Report,
                 };
@@ -532,6 +538,7 @@ pub fn dumps(v: &Value, style: Style) -> String {
 }
 
 /// Print reports separately because Antigravity call IDs hash the original JSON bytes.
+#[cfg(any(unix, test))]
 pub(crate) fn report_json(v: &Value) -> String {
     let mut out = String::new();
     dump_into(&mut out, v, DEFAULT, 0, Output::Report);
@@ -540,6 +547,7 @@ pub(crate) fn report_json(v: &Value) -> String {
 
 /// The integer fields of fuel and status model rows can exceed u64.
 /// Keep the default precision and input rules for all other JSON.
+#[cfg(unix)]
 pub(crate) fn usage_json(v: &Value) -> String {
     let mut out = String::new();
     dump_into(&mut out, v, DEFAULT, 0, Output::Usage);
@@ -581,6 +589,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn wide_counts_only_affect_the_four_fields_of_usage_model_rows() {
         let n = "18446744073709551617";

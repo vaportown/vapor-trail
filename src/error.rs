@@ -15,6 +15,7 @@ pub enum Error {
     Key(String),
     /// A value has the wrong type (Python `TypeError`).
     Type(String),
+    #[cfg(unix)]
     Sql(rusqlite::Error),
     Io(std::io::Error),
 }
@@ -30,6 +31,7 @@ impl fmt::Display for Error {
         match self {
             Error::Value(m) | Error::Type(m) => f.write_str(m),
             Error::Key(k) => f.write_str(&crate::py::repr_str(k)),
+            #[cfg(unix)]
             Error::Sql(e) => match e {
                 rusqlite::Error::SqliteFailure(code, Some(message)) => {
                     let _ = code;
@@ -44,6 +46,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+#[cfg(unix)]
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
         Error::Sql(e)

@@ -37,9 +37,9 @@
   },
   "fuel.counts": {
     "assessment": "supported",
-    "date": "2026-12-14",
-    "evidence": "At 389ff6dd, all nine wide_ Rust tests passed. Estimates kept four classes through 2,049 calls. The status JSON kept exact decimal integers at 1,024, 1,025, 2,048, and 2,049 calls. Equal input classes yielded a 33.3 percent cache share at 341, 342, 1,025, and 2,049 calls.",
-    "fingerprint": "d314cb2956b4eebddbdeff433dfed3a09a3bb3914dc0e92766af92eb06f4203b"
+    "date": "2026-12-17",
+    "evidence": "On macOS with src/py.rs at cd0392bc, cargo test --locked passed all nine wide_ tests. The indexed Unix builds preserve exact JSON token totals through 2,049 calls and a 33.3 percent cache share with equal input classes. The Windows preview excludes indexed reports.",
+    "fingerprint": "ea8ea55aef119df199c4f8acd7ab412d95b1ee63447f2e3334635ff5853eeb54"
   },
   "fuel.coverage": {
     "assessment": "supported",
