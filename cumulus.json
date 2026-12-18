@@ -481,6 +481,27 @@
       "terms": ["$0.01", "1,000,000 microfuel"],
       "review": "Check the integer conversion, run the report tests at the largest accepted output count, and compare a synthetic receipt with the CLI output."
     },
+    "fuel.receipt-source": {
+      "maxAgeDays": 365,
+      "statement": "Live and final Mission readings check the indexed bytes of parents and workers before reusing calls.",
+      "sources": [
+        {"path": "src/mission.rs", "range": {"start": "if !index::sync_receipt_file(db, harness, &path)? {", "end": "db.execute_batch(\"BEGIN\")?;"}},
+        {"path": "src/index.rs", "range": {"start": "fn receipt_prefix_matches(file: &mut File, cursor: u64, state: &State, hash: &mut Sha256) -> io::Result<bool> {", "end": "Ok(io::copy(&mut file.take(cursor), hash)? == cursor && format!(\"{:x}\", hash.clone().finalize()) == expected)"}},
+        {"path": "src/index.rs", "range": {"start": "let (action, _) = sync_source(db, harness, path, &SyncOptions::default(), None, TextRead::Receipt, None)?;", "end": "Ok(action != \"ignored\")"}},
+        {"path": "src/mission.rs", "range": {"start": "if candidate == path || resolve(&candidate) != candidate || !index::entry_metadata(&candidate)?.is_file() {", "end": "BufReader::new(file).take(65537).read_until(b'\\n', &mut raw)?;"}},
+        {"path": "src/index.rs", "line": "dec.check_final_privacy = mode != TextRead::Normal;"},
+        {"path": "src/parser.rs", "range": {"start": "fn inspect_final(&self) -> bool {", "end": "self.keep_text || self.check_final_privacy"}},
+        {"path": "src/parser.rs", "range": {"start": "if self.inspect_final() && final_text.as_deref().is_some_and(|f| !f.is_empty() && MAIL.is_match(f)) {", "end": "let keep = self.keep_text && !truthy_opt(self.s.get(\"mail\"));"}},
+        {"path": "src/index.rs", "range": {"start": "pub(crate) fn open_replay_file(path: &Path) -> io::Result<File> {", "end": ".open(path)"}},
+        {"path": "src/index.rs", "range": {"start": "let mut receipt = (mode == TextRead::Receipt).then(Sha256::new);", "end": "let staging = check.is_some() && (stage.is_some() || !resume);"}},
+        {"path": "src/index.rs", "line": "hash.update(&raw);"},
+        {"path": "src/index.rs", "range": {"start": "if let Some(hash) = receipt.filter(|_| skipped == 0) {", "end": "state.insert(\"receipt_sha256\".into(), Value::String(format!(\"{:x}\", hash.finalize())));"}}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "Corrected Mission usage.", "context": "line"}
+      ],
+      "review": "Change usage while keeping the same length and modification time. Compare both readings to a fresh index. Include an edited prefix followed by an append, a corrected worker, a worker replaced by a socket, and a reply excluded as mail."
+    },
     "fuel.basis": {
       "maxAgeDays": 365,
       "statement": "The bundled text price basis uses the December 13, 2026 rates snapshot.",
@@ -600,14 +621,15 @@
         {"path": "src/history.rs", "range": {"start": "pub(crate) fn source(db: &Connection, sid: &str) -> Result<Option<Source>> {", "end": "Ok(rows.next()?.is_none().then_some(result))"}},
         {"path": "src/history.rs", "range": {"start": "pub(crate) fn locate(source: &Source, provided: Option<PathBuf>) -> Option<PathBuf> {", "end": "let tmp = index::open_db(\":memory:\").ok()?;"}},
         {"path": "src/history.rs", "range": {"start": "index::read_selected(&tmp, &s.harness, &path, ids, mode, prefix).ok()?;", "end": "(live.key == s.key).then_some((tmp, matches))"}},
-        {"path": "src/index.rs", "line": "if mode != TextRead::Normal && size > crate::history::MAX_SOURCE_BYTES {"},
-        {"path": "src/index.rs", "line": "if !revision.unchanged(&path, &f, mode == TextRead::Normal)? {"},
+        {"path": "src/index.rs", "range": {"start": "pub(crate) fn open_replay_file(path: &Path) -> io::Result<File> {", "end": ".open(path)"}},
+        {"path": "src/index.rs", "range": {"start": "let history = !matches!(mode, TextRead::Normal | TextRead::Receipt);", "end": "return value(\"History source exceeds the replay limit\");"}},
+        {"path": "src/index.rs", "range": {"start": "let verify_read = |file: &File| -> Result<()> {", "end": "return value(\"The source changed during history replay\");"}},
         {"path": "src/windows.rs", "range": {"start": "fn component(path: &Path) -> io::Result<(File, fs::Metadata)> {", "end": "Ok(component(path)?.1)"}},
         {"path": "src/windows.rs", "range": {"start": "pub(crate) fn directories(path: &Path, create: bool) -> io::Result<Vec<File>> {", "end": "Ok(held)"}},
         {"path": "src/windows.rs", "range": {"start": "pub(crate) fn source(path: &Path) -> io::Result<File> {", "end": "Ok(file)"}},
         {"path": "src/windows.rs", "range": {"start": "pub(crate) fn read(file: &File) -> io::Result<Self> {", "end": "changed: times.ChangeTime,"}},
         {"path": "src/windows.rs", "range": {"start": "pub(crate) fn unchanged(&self, path: &Path, open: &File, allow_append: bool) -> io::Result<bool> {", "end": "&& (self == &named || (allow_append && self.volume == named.volume && self.id == named.id && self.length < named.length)))"}},
-        {"path": "src/index.rs", "line": "if mode != TextRead::Normal && !history_source_unchanged(&path, &f, &info)? {"}
+        {"path": "src/index.rs", "range": {"start": "return value(\"The source changed during checked ingestion; retry the file\");", "end": "let action = if staging || !resume { \"indexed\" } else { \"appended\" };"}}
       ],
       "review": "Try a source at 128 MiB and one above the limit. Check identity, size, and cursor changes before and after replay."
     },

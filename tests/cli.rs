@@ -151,6 +151,62 @@ fn observed_mission_spend_never_settles_an_open_exchange() {
     assert_eq!(read(false), json!({"microfuel":amount*2,"basis":live["basis"]}));
 }
 
+// spec[verify trail.settle.final]
+// spec[ref mission.fuel.stop]
+#[test]
+fn mission_readings_follow_revised_usage_even_when_the_file_looks_unchanged() {
+    use serde_json::{json, Value};
+    let home = Scratch::new();
+    let id = "0b5e7c1d-8f4a-4c2e-9a71-3d6f2b8e4c10";
+    let path = home.0.join(format!("{id}.jsonl"));
+    let turn = |i: u32, units: u32| {
+        let timestamp = format!("2026-10-01T12:00:0{i}.000Z");
+        let prompt = json!({"type":"user","sessionId":id,"uuid":format!("p-{i}"),"timestamp":timestamp,
+            "message":{"role":"user","content":"p".repeat(512)}});
+        let answer = json!({"type":"assistant","sessionId":id,"uuid":format!("a-{i}"),"timestamp":timestamp,
+            "message":{"id":format!("m-{i}"),"model":"claude-opus-5-5",
+            "usage":{"input_tokens":1000*units,"output_tokens":100*units},"stop_reason":"end_turn",
+            "content":[{"type":"text","text":"a".repeat(512)}]}});
+        format!("{prompt}\n{answer}\n")
+    };
+    let manifest = json!({"started_at_secs":0,"sources":[{"harness":"claude","id":id,
+        "path":vapor_trail::mission::resolve(&path)}]})
+    .to_string();
+    let db = home.db();
+    let read = |live| {
+        let mut args = vec!["--db", &db, "mission-receipt"];
+        if live {
+            args.push("--live");
+        }
+        let output = trail(&home.0, &args, manifest.as_bytes());
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        result[if live { "observed_microfuel" } else { "microfuel" }].as_i64().unwrap()
+    };
+    let original = turn(1, 1);
+    let revised = turn(1, 2);
+    assert_eq!(original.len(), revised.len());
+    fs::write(&path, &original).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let unit = read(true);
+    assert!(unit > 0);
+    fs::write(&path, revised).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    let corrected = (read(true), read(false));
+
+    // Change the middle of the old prefix and append a second turn. Both
+    // 256-byte cursor anchors from the first turn remain the same.
+    fs::write(&path, turn(1, 3) + &turn(2, 1)).unwrap();
+    let appended = (read(false), read(true));
+    assert_eq!([corrected, appended], [(2 * unit, 2 * unit), (4 * unit, 4 * unit)]);
+}
+
 // spec[test session.timeline.not-stored]
 #[test]
 fn chapters_read_revised_turns_without_an_index() {

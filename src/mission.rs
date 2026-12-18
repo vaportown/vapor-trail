@@ -5,7 +5,7 @@
 
 use crate::db;
 use crate::error::{value, Error, Result};
-use crate::index::{self, SyncOptions};
+use crate::index;
 use crate::parser::{key, session_key};
 use crate::pricing::{price_call, BASIS};
 use crate::py::{self, object};
@@ -202,18 +202,21 @@ pub fn codex_workers(path: &Path, root: &str) -> Result<Vec<PathBuf>> {
             if count > 8192 {
                 return value("Mission worker discovery limit reached");
             }
-            if candidate == path || resolve(&candidate) != candidate {
+            if candidate == path || resolve(&candidate) != candidate || !index::entry_metadata(&candidate)?.is_file() {
                 continue;
             }
             let mut raw = Vec::new();
             #[cfg(unix)]
-            let file = std::fs::File::open(&candidate)?;
+            let file = index::open_replay_file(&candidate)?;
             #[cfg(windows)]
             let file = {
                 let file = crate::windows::source(&candidate)?;
                 crate::windows::Revision::read(&file)?;
                 file
             };
+            if !file.metadata()?.is_file() {
+                continue;
+            }
             BufReader::new(file).take(65537).read_until(b'\n', &mut raw)?;
             if raw.len() > 65536 {
                 continue;
@@ -317,7 +320,7 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
     };
     let mut root_ids: HashSet<String> = HashSet::new();
     let mut refreshed: HashSet<String> = HashSet::new();
-    let opts = SyncOptions::default();
+    let mut ignored_worker = false;
     for root in roots {
         let Some(root) = root.as_object() else {
             return value("Invalid Mission source");
@@ -357,7 +360,9 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
         if harness == "claude" && resolve(&children) != children {
             return Ok(unsettled(Unsettled::UnsupportedSource));
         }
-        index::sync_file(db, harness, &path, &opts)?;
+        if !index::sync_receipt_file(db, harness, &path)? {
+            return Ok(unsettled(Unsettled::UnsupportedSource));
+        }
         let path_text = index::path_str(&path);
         let source_key = key(&[harness, &path_text]);
         refreshed.insert(source_key.clone());
@@ -378,13 +383,9 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
             return Ok(unsettled(Unsettled::IncompleteSource));
         }
         root_ids.insert(expected.clone());
-        if harness == "claude" {
-            for worker in index::discover(harness, &children) {
-                index::sync_file(db, harness, &worker, &opts)?;
-                refreshed.insert(key(&[harness, &index::path_str(&worker)]));
-            }
-        }
-        if harness == "codex" {
+        let workers = if harness == "claude" {
+            index::discover(harness, &children)
+        } else if harness == "codex" {
             let spawned = delegated(db, &source_key)? || {
                 let found: Option<i64> = db
                     .query_row("SELECT 1 FROM sources WHERE parent=? AND active=1 LIMIT 1", [&expected], |r| {
@@ -393,13 +394,24 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
                     .optional()?;
                 found.is_some()
             };
-            if spawned {
-                for worker in codex_workers(&path, ident)? {
-                    index::sync_file(db, harness, &worker, &opts)?;
-                    refreshed.insert(key(&[harness, &index::path_str(&worker)]));
-                }
+            if !spawned {
+                continue;
+            }
+            codex_workers(&path, ident)?
+        } else {
+            continue;
+        };
+        for worker in workers {
+            if index::sync_receipt_file(db, harness, &worker)? {
+                refreshed.insert(key(&[harness, &index::path_str(&worker)]));
+            } else {
+                // Finish checking the manifest before reporting a family error.
+                ignored_worker = true;
             }
         }
+    }
+    if ignored_worker {
+        return Ok(unsettled(Unsettled::FamilyMismatch));
     }
     db.execute_batch("BEGIN")?;
     // Trail's normal indexer also discovers Codex workers by their native parent ID.

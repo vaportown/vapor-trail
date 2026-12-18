@@ -721,6 +721,32 @@ fn reason_incomplete_source() {
     assert_eq!(receipt(&db, &path, 0)["reason"], json!("incomplete_source"));
 }
 
+// spec[verify trail.settle.final]
+#[test]
+fn a_receipt_rechecks_an_ordinary_index_and_an_unfinished_tail() {
+    let (dir, db) = scratch();
+    let path = dir.write(&format!("{SESSION}.jsonl"), &finished(), false);
+    sync_file(&db, "claude", &path, &SyncOptions::default()).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let complete = fs::read_to_string(&path).unwrap();
+    let rewrite = |s: &str| {
+        assert_eq!(s.len(), complete.len());
+        fs::write(&path, s).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    };
+    // A cursor from an ordinary sync has no receipt digest. The missing
+    // newline must prevent settlement even when the file size matches.
+    rewrite(&format!("{} ", complete.strip_suffix('\n').unwrap()));
+    assert_eq!(receipt(&db, &path, 0)["reason"], "incomplete_source");
+    rewrite(&complete);
+    assert!(receipt(&db, &path, 0)["microfuel"].as_i64().unwrap() > 0);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_linked_workers_folder_fails_before_the_session_is_read() {
@@ -749,6 +775,100 @@ fn reason_family_mismatch() {
     // A transcript beside the session that belongs to another session.
     let stray = vec![claude_as(OTHER, "user", 2, json!({"role": "user", "content": "Draft"}), Some("w1"))];
     assert_eq!(reason(&finished(), &[("w1", stray)], SESSION, 0), json!("family_mismatch"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_non_file_cannot_refresh_a_worker_receipt() {
+    use std::os::unix::net::UnixListener;
+    let (dir, db) = scratch();
+    let parent = dir.write(&format!("{SESSION}.jsonl"), &finished(), false);
+    fs::create_dir_all(dir.0.join(SESSION).join("subagents")).unwrap();
+    let rows = [
+        claude("user", 3, json!({"role":"user","content":"Draft one section"}), Some("w1")),
+        claude("assistant", 4, reply("w1-m", "end_turn", done()), Some("w1")),
+    ];
+    let worker = dir.write(&format!("{SESSION}/subagents/agent-w1.jsonl"), &rows, false);
+    assert!(receipt(&db, &parent, 0)["microfuel"].as_i64().unwrap() > 0);
+    assert_eq!(priced(&db).len(), 2);
+    // Bind under a short name to stay inside the socket path limit.
+    let socket = dir.0.join("worker");
+    let _listener = UnixListener::bind(&socket).unwrap();
+    fs::rename(socket, &worker).unwrap();
+    let first = json!({"harness":"claude","id":SESSION,"path":path_str(&parent)});
+    let check = |sources: Value, reason: &str| {
+        let manifest = json!({"started_at_secs":0,"sources":sources});
+        for (mode, field) in [
+            (mission::Reading::Final, "microfuel"),
+            (mission::Reading::Live, "observed_microfuel"),
+        ] {
+            let reply = mission::measure(&db, &manifest, mode).unwrap();
+            assert_eq!(reply, json!({(field):null,"reason":reason}));
+            if !db.is_autocommit() {
+                db.execute_batch("ROLLBACK").unwrap();
+            }
+        }
+    };
+    check(json!([first]), "family_mismatch");
+
+    // Every parent has priority over the family check, in manifest order.
+    let other = dir.0.join(format!("{OTHER}.jsonl"));
+    let both = |path: &Path| json!([first, {"harness":"claude","id":OTHER,"path":path_str(path)}]);
+    check(both(&other), "unsupported_source");
+    check(both(&parent), "session_mismatch");
+    let row = claude_as(OTHER, "user", 1, json!({"role":"user","content":"Draft"}), None);
+    fs::write(&other, format!("{row}\n{{")).unwrap();
+    check(both(&other), "incomplete_source");
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_worker_discovery_skips_non_files_before_reading_headers() {
+    let (dir, _db) = scratch();
+    let parent = dir.write("p.jsonl", &[], false);
+    let header = json!({"type":"session_meta","payload":{"id":OTHER,"parent_thread_id":SESSION}});
+    let worker = dir.write("w.jsonl", &[header], false);
+    let _socket = std::os::unix::net::UnixListener::bind(dir.0.join("s.jsonl")).unwrap();
+    assert_eq!(mission::codex_workers(&parent, SESSION).unwrap(), [worker]);
+}
+
+// spec[verify trail.settle.final]
+#[test]
+fn receipts_never_reopen_an_exchange_blocked_by_the_reply() {
+    for keep_text in [true, false] {
+        let (dir, db) = scratch();
+        let rows = [
+            prompt(1, "Draft a section"),
+            claude(
+                "assistant",
+                2,
+                reply("m1", "end_turn", json!([{"type":"text","text":"Subject: sample"}])),
+                None,
+            ),
+        ];
+        let path = dir.write(&format!("{SESSION}.jsonl"), &rows, false);
+        sync_file(
+            &db,
+            "claude",
+            &path,
+            &SyncOptions {
+                keep_text,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let manifest = json!({"started_at_secs":0,"sources":[{"harness":"claude","id":SESSION,"path":path_str(&path)}]});
+        assert_eq!(receipt(&db, &path, 0), json!({"microfuel":null,"reason":"blocked_exchange"}));
+        let live = mission::measure(&db, &manifest, mission::Reading::Live).unwrap();
+        assert_eq!(live, json!({"observed_microfuel":null,"reason":"blocked_exchange"}));
+        assert!(priced(&db).is_empty());
+        let private: bool = db
+            .query_row("SELECT blocked AND prompt IS NULL AND final IS NULL FROM exchanges", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(private);
+    }
 }
 
 #[test]
@@ -819,13 +939,28 @@ fn live_reading_needs_the_worker_and_counts_its_open_turn_once() {
         claude("assistant", 4, reply("w1-m", "tool_use", tool("w1-t", "Read")), Some("w1")),
     ];
     fs::create_dir_all(dir.0.join(SESSION).join("subagents")).unwrap();
-    dir.write(&format!("{SESSION}/subagents/agent-w1.jsonl"), &rows, false);
+    let worker = dir.write(&format!("{SESSION}/subagents/agent-w1.jsonl"), &rows, false);
     let live = read();
     let calls = priced(&db);
     assert_eq!(calls.len(), 2);
     assert_eq!(live["observed_microfuel"], calls[0].1.unwrap() + calls[1].1.unwrap());
     assert_eq!(read(), live);
     assert_eq!(receipt(&db, &path, 0)["reason"], "open_exchange");
+
+    // The parent has not changed. A correction to the worker can invalidate
+    // its earlier price without changing either file's size or timestamp.
+    let modified = fs::metadata(&worker).unwrap().modified().unwrap();
+    let before = fs::read_to_string(&worker).unwrap();
+    let after = before.replace("claude-opus-5-5", "unknown-model-x");
+    assert_eq!(before.len(), after.len());
+    fs::write(&worker, after).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&worker)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert_eq!(read(), json!({"observed_microfuel":null,"reason":"unpriced_call"}));
 }
 
 #[test]
