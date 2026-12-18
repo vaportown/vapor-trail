@@ -104,8 +104,8 @@
   "release.citation": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "Cargo.toml, CITATION.cff and the built command all identify 0.6.14. The planned UTC publication date is 2026-12-18.",
-    "fingerprint": "0e58f4c955bdf15a6806bcd996e173a8cec6659e4b173c48e1e5f2a560575ebd"
+    "evidence": "Cargo.toml, Cargo.lock, CITATION.cff and the locked release executable all identify 0.6.15. The citation has the planned UTC date of 2026-12-18. The parser revision check passed against v0.6.14.",
+    "fingerprint": "5e4e36631618c10b9fd4a804f8bcabeda5ecf89679e4d189d51bd808f590f959"
   },
   "replay.source": {
     "assessment": "supported",
