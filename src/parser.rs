@@ -848,6 +848,20 @@ impl<'a> Decoder<'a> {
         self.keep_text || self.check_final_privacy
     }
 
+    // Only the protected, in-memory turn reread projects reply blocks.
+    // Leave the indexed record and the legacy reporting interface unchanged.
+    fn reply_body<'b>(&self, body: Option<&'b Value>, envelopes: &[&Map<String, Value>]) -> Option<&'b Value> {
+        body.filter(|_| self.reply_media.is_none() || envelopes.iter().all(|fields| crate::chapters::media::visible_fields(fields)))
+    }
+
+    fn selected_reply(&self, content: Option<&Value>) -> String {
+        if self.reply_media.is_some() {
+            crate::chapters::media::reply_text(content)
+        } else {
+            text_content(content)
+        }
+    }
+
     fn media(&self) -> Option<crate::chapters::media::Capture<'_>> {
         let mode = self.reply_media?;
         if !self.keep_text || truthy_opt(self.s.get("mail")) {
@@ -1420,14 +1434,16 @@ impl<'a> Decoder<'a> {
             && event == Some("image_generation_call")
             && p.get("status").and_then(Value::as_str) == Some("completed")
         {
-            if let (Some(capture), Some(result)) = (self.media(), p.get("result").and_then(Value::as_str)) {
+            let result = self.reply_body(p.get("result"), &[row, p]);
+            if let (Some(capture), Some(result)) = (self.media(), result.and_then(Value::as_str)) {
                 capture.generated(result)?;
             }
         } else if typ == Some("response_item") && event == Some("message") && role == Some("assistant") {
+            let content = self.reply_body(p.get("content"), &[row, p]);
             if let Some(capture) = self.media().filter(|_| phase == Some("final_answer")) {
-                capture.reply(p.get("content"))?;
+                capture.reply(content)?;
             }
-            let final_text = (phase == Some("final_answer") && self.inspect_final()).then(|| text_content(p.get("content")));
+            let final_text = (phase == Some("final_answer") && self.inspect_final()).then(|| self.selected_reply(content));
             if self.record_completions && final_text.as_ref().is_some_and(|text| !text.trim().is_empty()) {
                 self.codex_final_candidate = self.s.get("exchange").and_then(Value::as_str).map(str::to_owned);
             }
@@ -1448,18 +1464,14 @@ impl<'a> Decoder<'a> {
             } else {
                 "completed"
             };
+            let last = self.reply_body(p.get("last_agent_message"), &[row, p]);
             let final_text = if self.inspect_final() {
-                Some(text_content(p.get("last_agent_message"))).filter(|s| !s.is_empty())
+                Some(self.selected_reply(last)).filter(|s| !s.is_empty())
             } else {
                 None
             };
-            if let (Some(capture), Some(last)) = (self.media(), p.get("last_agent_message")) {
-                // A terminal text fallback can follow richer native output.
-                if let Some(text) = last.as_str() {
-                    capture.diagrams(text)?;
-                } else if last.is_array() || last.is_object() {
-                    capture.reply(Some(last))?;
-                }
+            if let (Some(capture), Some(last)) = (self.media(), last) {
+                capture.receipt(last, final_text.as_deref())?;
             }
             self.activity(t, Some(status), final_text)?;
         } else if typ == Some("response_item") && matches!(event, Some("function_call" | "custom_tool_call" | "web_search_call")) {
@@ -1646,8 +1658,9 @@ impl<'a> Decoder<'a> {
             .flatten();
         let is_final = handback.is_some() || matches!(msg.get("stop_reason").and_then(Value::as_str), Some("end_turn" | "stop_sequence"));
         // A handback without text keeps any final text an earlier message gave.
+        let parts = self.reply_body(parts, &[row, msg]);
         let final_text = (is_final && self.inspect_final())
-            .then(|| text_content(parts))
+            .then(|| self.selected_reply(parts))
             .filter(|text| handback.is_none() || !text.is_empty());
         let status = if self.record_completions && (synthetic || truthy_opt(row.get("isApiErrorMessage")) || truthy_opt(row.get("error"))) {
             Some("failed")
@@ -1792,9 +1805,10 @@ impl<'a> Decoder<'a> {
         } else {
             None
         };
-        let final_text = ((is_final || candidate) && self.inspect_final()).then(|| text_content(row.get("content")));
+        let content = self.reply_body(row.get("content"), &[row]);
+        let final_text = ((is_final || candidate) && self.inspect_final()).then(|| self.selected_reply(content));
         if let Some(capture) = self.media().filter(|_| is_final) {
-            capture.reply(row.get("content"))?;
+            capture.reply(content)?;
         }
         self.activity(Some(t), status, final_text)
     }

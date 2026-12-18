@@ -13,9 +13,9 @@
   },
   "export.filters": {
     "assessment": "supported",
-    "date": "2026-12-14",
-    "evidence": "At 389ff6dd, directory discovery skipped an inbox filename that direct selection included. With text retention on, a Subject header in either message or a mail tool name suppressed the exchange. A late marker cleared both messages of one turn and also worked without a turn ID. The CLI test kept tool names and timings. Of the tool payloads, only an excerpt copied into a saved answer appeared with --include-text.",
-    "fingerprint": "3541a142335f97e2534671675725c899ce5dc7d7c35786e0956e90abc7523cf6"
+    "date": "2026-12-18",
+    "evidence": "The 0.6.13 release binary on fresh synthetic databases exported one answer when a file with an inbox name was selected directly under postmail and none on directory discovery. A synthetic header in a prompt or reply, or a mail tool name, suppressed the entire named turn. With no turn ID the earlier exchange remained. The CLI export test confirmed opt-in text, retained tool metadata, omitted raw payloads and reasoning, and preserved an excerpt quoted by the answer. Only the private selected-turn reread uses the new projection.",
+    "fingerprint": "6da16b19bc7ca9bcdf76b60cf57f2e564187f3a78b1f5b6628983a4269850244"
   },
   "export.private": {
     "assessment": "supported",
@@ -103,9 +103,9 @@
   },
   "release.citation": {
     "assessment": "supported",
-    "date": "2026-12-17",
-    "evidence": "Trail 0.6.12. The CLI version and CITATION.cff version agree with Cargo.toml. The CLI citation test passed. Release date 2026-12-17 UTC.",
-    "fingerprint": "27b45e1f96a617e88d32020f7c24a500528cae7a26094619b25593b9843d6998"
+    "date": "2026-12-18",
+    "evidence": "Cargo.toml, Cargo.lock, CITATION.cff and the built trail --version agree on 0.6.13. The planned UTC release date in CITATION.cff is 2026-12-18. The parser revision guard passed against v0.6.12.",
+    "fingerprint": "b399f26891a8f1db32c287d41cbe8481db4693a70e89d1358734b40a7e19c8b9"
   },
   "replay.source": {
     "assessment": "supported",
@@ -145,21 +145,21 @@
   },
   "summary.revision": {
     "assessment": "supported",
-    "date": "2026-12-17",
-    "evidence": "Trail source build with synthetic Codex turns. A 32-segment turn had one revision for text and metadata. A same-length edit to prompt 33 invalidated the entire status revision. The existing 64 KiB text boundary, same-length reply edits and changes to attachment 34 also passed.",
-    "fingerprint": "07b43c059c313f261bd1fead0b17ba01c9cd4318be3d792abbc7b245e77a1b3b"
+    "date": "2026-12-18",
+    "evidence": "The CLI tests at tree ce9482ce checked a multi-segment native turn, 32 segments and attachments, one beyond each limit, and 64 KiB of text. A changed final byte or different media at the same exchange invalidated the earlier revision. Literal fences across text parts stayed text. Tests also covered deduplication, generated media and a terminal completion following a richer answer.",
+    "fingerprint": "77252f4b5f86ad55d3e127bcd8034f8a09f8a0c84e0ac83092fe2f03b6f50d90"
   },
   "summary.turn": {
     "assessment": "supported",
-    "date": "2026-12-17",
-    "evidence": "The CLI selected text for 32 segments. At 33 only the status flags together yielded an oversized position and all member IDs. Ordinary selection, attachment reads and metadata alone returned no text or media. A private marker suppressed the position. The 2,048-member status fit in 59,700 bytes in a separate release-profile replay. At 2,049 the CLI withheld it.",
-    "fingerprint": "4f6d722e58720706e308811f49f6309a701318bf681758e46880af258da95a2e"
+    "date": "2026-12-18",
+    "evidence": "The 17 selected-media tests plus the ordered-turn CLI test passed on Codex, Claude and Antigravity fixtures. Verified text-only, media-only and interrupted answers, public labels, private envelope and nested markers, stale attachments, and oversized metadata without payloads. The replacement receipt retained public native bytes and later final messages removed their predecessors. The scanner rejected a noncanonical selection in a two-message turn.",
+    "fingerprint": "e847928f7a5014f07396845a15e2317a67b221cd1b0b61fddabc469664e1c748"
   },
   "summary.verify": {
     "assessment": "supported",
-    "date": "2026-12-17",
-    "evidence": "Verified two positions after 33 prompts in the first turn. The second reply stayed readable. Editing or hiding prompt 33, removing the file or exceeding 2,048 members prevented prefix verification. The large-reply, interruption and reordered revision tests also passed.",
-    "fingerprint": "7098a52c500964ead70e7affb7faf6a92360723ea98d18b97981c99351a6a605"
+    "date": "2026-12-18",
+    "evidence": "The built 0.6.13 CLI accepted a verified one-turn request padded to exactly 2 MiB and rejected a byte more. It rejected counts 0 and 8193, and gave an unavailable verdict for a well-shaped 8192-entry request against one turn. The Rust CLI suite verified a two-turn prefix, rejected a swap and changed bytes including over-limit media, and preserved the earlier valid prefix without returning text.",
+    "fingerprint": "9465b888e0b8648dba9ba5318e8ef068d32a36b76a1dc9180813d998d9d09437"
   },
   "sync.database": {
     "assessment": "supported",

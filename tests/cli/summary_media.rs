@@ -55,6 +55,31 @@ impl Fixture {
         self.index("--codex", "rollout-test.jsonl", &rows)
     }
 
+    fn assistant(&mut self, flag: &str, parts: &Value) {
+        self.assistant_record(flag, parts, |_| {});
+    }
+
+    fn assistant_record(&mut self, flag: &str, parts: &Value, edit: impl FnOnce(&mut Value)) {
+        let mut records = match flag {
+            "--claude" => vec![
+                json!({"type":"user","sessionId":"fixture","uuid":"u","message":{"role":"user","content":"Show"},"timestamp":"2024-01-01T00:00:00Z"}),
+                json!({"type":"assistant","sessionId":"fixture","uuid":"a","message":{"role":"assistant","id":"x","model":"test","stop_reason":"end_turn","content":parts},"timestamp":"2024-01-01T00:00:01Z"}),
+            ],
+            "--agy" => vec![
+                json!({"type":"USER_INPUT","source":"USER","step_index":0,"content":"<USER_REQUEST>Show</USER_REQUEST>","created_at":"2024-01-01T00:00:00Z"}),
+                json!({"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","is_final":true,"step_index":1,"content":parts,"created_at":"2024-01-01T00:00:01Z"}),
+            ],
+            "--codex" => {
+                let mut record = reply(parts.clone());
+                edit(&mut record);
+                return self.codex(vec![record]);
+            }
+            _ => panic!("unknown test harness"),
+        };
+        edit(records.last_mut().unwrap());
+        self.index(flag, "transcript.jsonl", &records);
+    }
+
     fn followups(&mut self, count: usize, last: &str) {
         // The fixture supplies the first user message in this native turn.
         let mut rows: Vec<_> = (1..count)
@@ -201,32 +226,266 @@ fn codex_placeholder_keeps_generated_image_and_final_media_separate() {
     assert_eq!(f.body(revision, &refs[0]["id"])["action"], "unavailable");
 }
 
+// spec[verify summary.media.extract] spec[verify summary.media.context]
+#[test]
+fn codex_text_receipts_preserve_the_last_native_media_until_replaced() {
+    let mut f = Fixture::new();
+    let picture = |name: &str| json!({"type":"output_image","image_url":format!("data:image/png;base64,{IMAGE}"),"alt":name});
+    let receipt =
+        |message: Value| json!({"type":"event_msg","payload":{"type":"turn_complete","turn_id":"one","last_agent_message":message}});
+    let placeholder = "Unable to render here.";
+    let output = json!({"type":"output_text","text":placeholder});
+    let mut ids = Vec::new();
+    for fallback in [json!(placeholder), json!([output]), output.clone(), json!({"text":placeholder})] {
+        f.codex(vec![
+            reply(json!([picture("Superseded")])),
+            reply(json!([picture("Diagram legend"), output])),
+            receipt(fallback),
+        ]);
+        let ready = f.input();
+        let segment = &ready["segments"][0];
+        assert_eq!(segment["final_reply"], placeholder);
+        let media = segment["attachments"]
+            .as_array()
+            .expect("a text receipt cannot erase the native image");
+        assert_eq!(media.len(), 1);
+        assert_eq!(media[0]["label"], "Diagram legend");
+        let id = &media[0]["id"];
+        assert_eq!(f.body(&ready["source_revision"], id)["base64"], IMAGE);
+        ids.push(id.clone());
+    }
+    assert!(ids.windows(2).all(|pair| pair[0] == pair[1]));
+    // A structured receipt with its own media replaces the prior inline set.
+    f.codex(vec![reply(json!([picture("Superseded")])), receipt(json!([picture("Current")]))]);
+    let ready = f.input();
+    let media = ready["segments"][0]["attachments"].as_array().unwrap();
+    assert_eq!(media.len(), 1);
+    assert_eq!(media[0]["label"], "Current");
+    assert_eq!(f.body(&ready["source_revision"], &ids[0])["reason"], "attachment_unavailable");
+}
+
+// spec[verify summary.media.extract] spec[verify summary.media.context]
+#[test]
+fn only_top_level_reply_media_are_opened_in_display_order() {
+    let movie = STANDARD.encode("moving");
+    let pdf = STANDARD.encode("%PDF-1.7 itinerary");
+    let audio = STANDARD.encode("RIFFsoundWAVE");
+    let intro = "See [the route](https://example.invalid/route) and [the map](./map.png).";
+    let parts = json!([
+        {"type":"text","text":intro},
+        {"type":"image_url","image_url":{"url":format!("data:image/png;base64,{IMAGE}")},"alt_text":"Map"},
+        {"type":"video_url","video_url":{"url":format!("data:video/mp4;base64,{movie}")},"caption":"Trip"},
+        {"type":"document","source":{"type":"base64","media_type":"application/pdf","data":pdf},"caption":"Itinerary"},
+        {"type":"audio","audio_url":format!("data:audio/wav;base64,{audio}"),"alt":"Directions"},
+        {"type":"text","text":"~~~mermaid\ngraph TD\nA --> B\n~~~"},
+        {"type":"image_url","image_url":{"url":"file:///never-open"},"alt":"Local"},
+        {"type":"image_url","image_url":{"url":"https://example.invalid/never-open"},"alt":"Remote"},
+        {"type":"tool_result","content":[{"type":"image","media_type":"image/png","data":IMAGE,"alt":"Tool"}]},
+        {"type":"thinking","text":"```mermaid\nHidden\n```"},
+        {"type":"image_url","image_url":{"url":"data:image/png;base64,%%%%"}}
+    ]);
+    for flag in ["--claude", "--agy", "--codex"] {
+        let mut f = Fixture::new();
+        f.assistant(flag, &parts);
+        let ready = f.input();
+        assert_eq!(ready["action"], "ready", "{flag}");
+        let segment = &ready["segments"][0];
+        assert!(segment["final_reply"].as_str().unwrap().starts_with(intro));
+        let media = segment["attachments"].as_array().unwrap();
+        assert_eq!(media.len(), 5, "{flag}");
+        for (item, (kind, label, expected)) in media.iter().zip([
+            ("image", "Map", IMAGE.to_owned()),
+            ("video", "Trip", movie.clone()),
+            ("document", "Itinerary", pdf.clone()),
+            ("audio", "Directions", audio.clone()),
+            ("diagram", "Diagram", STANDARD.encode("graph TD\nA --> B\n")),
+        ]) {
+            assert_eq!(item["kind"], kind);
+            assert_eq!(item["label"], label);
+            assert!(!ready.to_string().contains(&expected));
+            assert_eq!(f.body(&ready["source_revision"], &item["id"])["base64"], expected);
+        }
+        let mut status = f.selection.clone();
+        status["metadata_only"] = json!(true);
+        let proof = f.read("summary-input", &status);
+        assert!(proof.get("segments").is_none());
+        assert_eq!(proof["source_revision"], ready["source_revision"]);
+        for hidden in ["never-open", "Hidden", "Tool", "%%%%"] {
+            assert!(!ready.to_string().contains(hidden));
+        }
+    }
+}
+
+// spec[verify summary.media.extract]
+#[test]
+fn diagram_fences_respect_literal_examples_and_matching_closers() {
+    let mut f = Fixture::new();
+    let source = "A code sample:\n~~~~text\n```mermaid\nprivate example\n```\n~~~~\n\
+        ```` mermaid\nflowchart LR\nA-->B\n```\nB-->C\n`````\n\
+        ~~~vapor-diagram\n{\"nodes\":[]}\n~~~\n\
+        ```mermaid\nunclosed";
+    f.codex(vec![reply(json!(source))]);
+    let ready = f.input();
+    let media = ready["segments"][0]["attachments"].as_array().expect("closed diagrams");
+    assert_eq!(media.len(), 2);
+    for (item, body) in media.iter().zip(["flowchart LR\nA-->B\n```\nB-->C\n", "{\"nodes\":[]}\n"]) {
+        assert_eq!(f.body(&ready["source_revision"], &item["id"])["base64"], STANDARD.encode(body));
+    }
+}
+
+// spec[verify summary.media.extract]
+#[test]
+fn inline_bytes_are_limited_to_the_selected_public_response() {
+    let mut f = Fixture::new();
+    let movie = STANDARD.encode("movie");
+    let wave = STANDARD.encode("wave");
+    let hidden = STANDARD.encode("unpublished");
+    let parts = |bytes: &str| {
+        json!([
+            {"inlineData":{"mimeType":"image/png","data":IMAGE}, "caption":"Frame"},
+            {"inline_data":{"mime_type":"video/mp4","data":bytes}, "alt":"Tour"},
+            {"type":"input_audio","input_audio":{"format":"wav","data":wave},"caption":"Narration"},
+            {"inlineData":{"mimeType":"image/png","data":hidden}, "thought":true},
+            {"inline_data":{"mime_type":"image/png","data":hidden}, "type":"tool_result"},
+            {"functionResponse":{"inlineData":{"mimeType":"image/png","data":hidden}}},
+            {"inlineData":{"mimeType":"image/png","data":hidden}, "inline_data":{"mime_type":"image/png","data":hidden}},
+            {"type":"input_audio","input_audio":{"format":"unknown","data":hidden}},
+            {"type":"input_audio","input_audio":{"format":"mp3","data":"?"}},
+            {"fileData":{"mimeType":"video/mp4","fileUri":"https://example.invalid/never-open"}}
+        ])
+    };
+    f.assistant("--agy", &parts(&movie));
+    let ready = f.input();
+    let segment = &ready["segments"][0];
+    assert_eq!(segment["final_reply"], "");
+    let media = segment["attachments"].as_array().unwrap();
+    assert_eq!(media.len(), 3);
+    for (item, (label, mime, payload)) in media.iter().zip([
+        ("Frame", "image/png", IMAGE),
+        ("Tour", "video/mp4", &movie),
+        ("Narration", "audio/wav", &wave),
+    ]) {
+        assert_eq!(item["label"], label);
+        let body = f.body(&ready["source_revision"], &item["id"]);
+        assert_eq!(body["media_type"], mime);
+        assert_eq!(body["base64"], payload);
+        assert!(!ready.to_string().contains(payload));
+        assert!(!body.to_string().contains(&hidden));
+    }
+    f.assistant("--agy", &parts(&STANDARD.encode("changed")));
+    assert_eq!(f.body(&ready["source_revision"], &media[0]["id"])["reason"], "revision_changed");
+    let mut private = parts(&movie);
+    private[1]["alt"] = json!("Subject: synthetic marker");
+    f.assistant("--agy", &private);
+    let blocked = json!({"action":"suppress","reason":"privacy_filter"});
+    assert_eq!(f.input(), blocked);
+    assert_eq!(f.body(&ready["source_revision"], &media[0]["id"]), blocked);
+}
+
+// spec[verify summary.media.extract] spec[verify summary.media.context]
+#[test]
+fn private_blocks_neither_enter_the_selected_reply_nor_replace_public_media() {
+    let private = STANDARD.encode("hidden diagram");
+    let parts = json!([
+        {"type":"text","text":"Published."},
+        {"type":"image_url","image_url":format!("data:image/png;base64,{IMAGE}"),"alt":"Result"},
+        {"type":"text","thought":true,"text":"```mermaid\nHidden\n```"},
+        {"type":"output_text","reasoning":"internal","text":"Hidden"},
+        {"type":"input_audio","thought":true,"input_audio":{"format":"wav","data":private}},
+        {"type":"image_url","thought":true,"image_url":format!("data:image/png;base64,{private}"),"alt":"Hidden"},
+        {"type":"image","thoughtSignature":"opaque","media_type":"image/png","data":private},
+        {"type":"image","role":"tool","media_type":"image/png","data":private},
+        {"type":"image","source":{"type":"base64","media_type":"image/png","data":private,"hidden":true}},
+        {"type":"image_url","image_url":{"url":format!("data:image/png;base64,{private}"),"is_thought":true}},
+        {"type":"input_audio","input_audio":{"format":"wav","data":private,"thought":true}},
+        {"inlineData":{"mimeType":"image/png","data":private,"isThought":true}},
+        {"type":"tool_result","text":"Hidden"},
+        {"type":"output_text","text":"Done."}
+    ]);
+    for flag in ["--claude", "--agy", "--codex"] {
+        let mut f = Fixture::new();
+        f.assistant(flag, &parts);
+        let ready = f.input();
+        let segment = &ready["segments"][0];
+        assert_eq!(segment["final_reply"], "Published.\nDone.");
+        assert_eq!(segment["attachments"].as_array().unwrap().len(), 1);
+        assert_eq!(segment["attachments"][0]["label"], "Result");
+        assert!(!ready.to_string().contains("Hidden"));
+    }
+    for message in [
+        json!({"thought":true,"text":"```mermaid\nHidden\n```"}),
+        json!({"type":"reasoning","text":"Hidden"}),
+        json!([{"type":"output_text","thought":true,"text":"Hidden"}]),
+        json!({"type":"tool_result","text":"Hidden"}),
+    ] {
+        let mut f = Fixture::new();
+        f.codex(vec![
+            reply(parts.clone()),
+            json!({"type":"event_msg","payload":{
+            "type":"turn_complete","turn_id":"one","last_agent_message":message}}),
+        ]);
+        let ready = f.input();
+        assert_eq!(ready["segments"][0]["final_reply"], "Published.\nDone.");
+        assert_eq!(ready["segments"][0]["attachments"].as_array().unwrap().len(), 1);
+        assert!(!ready.to_string().contains("Hidden"));
+    }
+}
+
+// spec[verify summary.media.extract]
+#[test]
+fn private_records_never_publish_unmarked_children() {
+    let parts = json!([
+        {"type":"text","text":"Hidden."},
+        {"type":"image","media_type":"image/png","data":IMAGE,"alt":"Hidden"}
+    ]);
+    for (flag, parents) in [("--codex", &["payload", ""][..]), ("--claude", &["message", ""]), ("--agy", &[""])] {
+        for &key in parents {
+            let mut f = Fixture::new();
+            f.assistant_record(flag, &parts, |record| {
+                let message = if key.is_empty() { record } else { &mut record[key] };
+                message["hidden"] = json!(true);
+            });
+            let ready = f.input();
+            assert!(!ready.to_string().contains("Hidden"), "{flag} {key}");
+            assert!(ready["segments"][0]["attachments"].as_array().is_none_or(Vec::is_empty));
+        }
+    }
+    let mut f = Fixture::new();
+    f.codex(vec![
+        json!({"type":"response_item","payload":{"type":"image_generation_call","status":"completed","thought":true,"result":IMAGE}}),
+        reply(json!("Public.")),
+        json!({"type":"event_msg","payload":{"type":"turn_complete","turn_id":"one","hidden":true,"last_agent_message":parts}}),
+    ]);
+    let ready = f.input();
+    assert_eq!(ready["segments"][0]["final_reply"], "Public.");
+    assert!(ready["segments"][0]["attachments"].as_array().is_none_or(Vec::is_empty));
+}
+
+// spec[verify summary.media.extract]
+#[test]
+fn a_fence_can_span_public_text_parts_without_exposing_a_literal_example() {
+    let mut f = Fixture::new();
+    f.codex(vec![reply(json!([
+        {"type":"output_text","text":"Example:\n````markdown"},
+        {"type":"output_text","text":"```mermaid\nHidden example\n```"},
+        {"type":"output_text","text":"````\n~~~mermaid\ngraph LR"},
+        {"type":"output_text","text":"A-->B\n~~~"},
+        {"type":"image","alt":"After","media_type":"image/png","data":IMAGE}
+    ]))]);
+    let ready = f.input();
+    let media = ready["segments"][0]["attachments"].as_array().unwrap();
+    assert_eq!(media.len(), 2);
+    assert_eq!(media[1]["label"], "After");
+    let diagram = f.body(&ready["source_revision"], &media[0]["id"]);
+    assert_eq!(diagram["base64"], STANDARD.encode("graph LR\nA-->B\n"));
+}
+
 #[test]
 fn media_only_replies_do_not_require_invented_text() {
     let part = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":IMAGE},"alt":"One pixel"});
-    for (flag, records) in [
-        (
-            "--claude",
-            vec![
-                json!({"type":"user","sessionId":"fixture","uuid":"u","message":{"role":"user","content":"Show"},"timestamp":"2024-01-01T00:00:00Z"}),
-                json!({"type":"assistant","sessionId":"fixture","uuid":"a","message":{"role":"assistant","id":"x","model":"test","stop_reason":"end_turn","content":[part]},"timestamp":"2024-01-01T00:00:01Z"}),
-            ],
-        ),
-        (
-            "--agy",
-            vec![
-                json!({"type":"USER_INPUT","source":"USER","step_index":0,"content":"<USER_REQUEST>Show</USER_REQUEST>","created_at":"2024-01-01T00:00:00Z"}),
-                json!({"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","is_final":true,"step_index":1,"content":[part],"created_at":"2024-01-01T00:00:01Z"}),
-            ],
-        ),
-        ("--codex", vec![reply(json!([part]))]),
-    ] {
+    for flag in ["--claude", "--agy", "--codex"] {
         let mut f = Fixture::new();
-        if flag == "--codex" {
-            f.codex(records)
-        } else {
-            f.index(flag, "transcript.jsonl", &records)
-        }
+        f.assistant(flag, &json!([part]));
         let ready = f.input();
         assert_eq!(ready["action"], "ready", "{flag} {ready}");
         let segment = &ready["segments"][0];
