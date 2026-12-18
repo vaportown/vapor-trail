@@ -30,6 +30,11 @@ libc = "0.2"
 regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 
+# Mission receipts hash each indexed prefix again. On Apple silicon,
+# sha2 0.10 needs this feature to use the processor's SHA-256 instructions.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }
+
 [target.'cfg(unix)'.dependencies]
 httparse = "1.10"
 socket2 = "0.6"
