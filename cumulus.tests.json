@@ -89,8 +89,8 @@
       "path": "src/parser.rs",
       "before": "phase == Some(\"final_answer\") && self.inspect_final()",
       "after": "phase == Some(\"final_answer\") && false",
-      "expect": ["export.filters"],
-      "expectBroken": ["export.filters"]
+      "expect": ["export.filters", "summary.revision", "summary.turn", "summary.verify"],
+      "expectBroken": ["export.filters", "summary.revision"]
     },
     "export.tool-record": {
       "path": "src/index.rs",
@@ -1962,6 +1962,48 @@
       "path": "src/chapters/input.rs",
       "before": "const MAX_TEXT: usize = 64 * 1024;",
       "after": "const MAX_TEXT: usize = 32 * 1024;",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.media-envelope": {
+      "path": "src/parser.rs",
+      "before": "envelopes.iter().all(|fields| crate::chapters::media::visible_fields(fields))",
+      "after": "envelopes.iter().any(|fields| crate::chapters::media::visible_fields(fields))",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.media-selected-text": {
+      "path": "src/parser.rs",
+      "before": "crate::chapters::media::reply_text(content)",
+      "after": "text_content(content)",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.media-public-block": {
+      "path": "src/chapters/media.rs",
+      "before": "if !visible(part) {",
+      "after": "if false {",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.media-receipt": {
+      "path": "src/parser.rs",
+      "before": "capture.receipt(last, final_text.as_deref())?;",
+      "after": "capture.reply(Some(last))?;",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.media-ambiguous": {
+      "path": "src/chapters/media.rs",
+      "before": "(Some(\"inlineData\"), None) => (\"inlineData\", \"mimeType\"),",
+      "after": "(Some(\"inlineData\"), _) => (\"inlineData\", \"mimeType\"),",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.media-url": {
+      "path": "src/chapters/media.rs",
+      "before": "url.strip_prefix(\"data:\")?",
+      "after": "url.strip_prefix(\"file:\")?",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.media-fence": {
+      "path": "src/chapters/media.rs",
+      "before": "ch == block.marker && n >= block.count",
+      "after": "ch == block.marker && n >= 3",
       "expect": ["summary.revision", "summary.turn", "summary.verify"]
     },
     "summary.media-bytes": {

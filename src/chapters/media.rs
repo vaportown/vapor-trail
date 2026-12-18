@@ -94,6 +94,23 @@ impl Capture<'_> {
         self.add(mime, result, None, true)
     }
 
+    // A completion receipt may repeat just the terminal's text, even when
+    // the actual answer contains inline media. Only structured replacements
+    // can retire that answer's attachments. A new final answer always can.
+    pub(crate) fn receipt(&self, content: &Value, text: Option<&str>) -> Result<()> {
+        if parts(content)
+            .iter()
+            .filter_map(public_part)
+            .any(|part| !matches!(part, PublicPart::Text(_)))
+        {
+            return self.reply(Some(content));
+        }
+        if let Some(text) = text {
+            self.diagrams(&mut None, text)?;
+        }
+        Ok(())
+    }
+
     // A later final answer replaces its inline blocks. Generated images belong to
     // the exchange even when the terminal's final text is only a placeholder.
     pub(crate) fn reply(&self, content: Option<&Value>) -> Result<()> {
@@ -101,67 +118,54 @@ impl Capture<'_> {
             .execute("DELETE FROM reply_media WHERE exchange=? AND generated=0", [self.exchange])?;
         let Some(content) = content else { return Ok(()) };
         if let Some(text) = content.as_str() {
-            return self.diagrams(text);
+            return self.diagrams(&mut None, text);
         }
-        for part in content
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_else(|| std::slice::from_ref(content))
-        {
+        let mut open = None;
+        for part in parts(content) {
+            let Some(block) = public_part(part) else { continue };
             let label = ["alt_text", "alt", "caption"].into_iter().find_map(|k| part[k].as_str());
-            match part["type"].as_str() {
-                Some("text" | "output_text" | "input_text") => {
-                    if let Some(text) = part["text"].as_str() {
-                        self.diagrams(text)?;
-                    }
-                }
-                Some("diagram") => {
-                    if let Some(text) = part["mermaid"].as_str() {
-                        self.add("text/vnd.mermaid", &STANDARD.encode(text), label, false)?;
-                    }
-                }
-                Some(
-                    "image" | "input_image" | "output_image" | "video" | "output_video" | "audio" | "output_audio" | "document" | "file"
-                    | "output_file",
-                ) => {
-                    let source = &part["source"];
-                    if source["type"] == "base64" {
-                        if let (Some(mime), Some(data)) = (source["media_type"].as_str(), source["data"].as_str()) {
-                            self.add(mime, data, label, false)?;
-                        }
-                    } else if let (Some(mime), Some(data)) = (part["media_type"].as_str(), part["data"].as_str()) {
-                        self.add(mime, data, label, false)?;
-                    } else if let Some((mime, data)) = ["image_url", "video_url", "audio_url", "file_data", "url"]
-                        .into_iter()
-                        .filter_map(|k| part[k].as_str())
-                        .find_map(|u| u.strip_prefix("data:")?.split_once(";base64,"))
-                    {
-                        self.add(mime, data, label, false)?;
-                    }
-                }
-                _ => {}
+            match block {
+                PublicPart::Text(text) => self.diagrams(&mut open, text)?,
+                PublicPart::Diagram(text) => self.add("text/vnd.mermaid", &STANDARD.encode(text), label, false)?,
+                PublicPart::Media(mime, bytes) => self.add(mime, bytes, label, false)?,
             }
         }
         Ok(())
     }
 
-    pub(crate) fn diagrams(&self, text: &str) -> Result<()> {
-        let mut lines = text.lines();
-        while let Some(line) = lines.next() {
-            let mime = match line.trim() {
-                "```mermaid" => "text/vnd.mermaid",
-                "```vapor-diagram" => "application/vnd.vapor.diagram+json",
-                _ => continue,
-            };
-            let mut body = String::new();
-            for row in lines.by_ref() {
-                if row.trim() == "```" {
-                    self.add(mime, &STANDARD.encode(&body), None, false)?;
-                    break;
+    // Keep the literal or diagram fence across adjacent public text parts.
+    // The selected response joins those parts with one newline.
+    fn diagrams(&self, open: &mut Option<OpenFence>, text: &str) -> Result<()> {
+        for line in text.split('\n') {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            let boundary = fence(line);
+            if let Some(block) = open {
+                if matches!(boundary, Some((ch, n, "")) if ch == block.marker && n >= block.count) {
+                    if let Some(mime) = block.mime {
+                        self.add(mime, &STANDARD.encode(&block.body), None, false)?;
+                    }
+                    *open = None;
+                } else if block.mime.is_some() {
+                    block.body.push_str(line);
+                    block.body.push('\n');
                 }
-                body.push_str(row);
-                body.push('\n');
+                continue;
             }
+            let Some((marker, count, info)) = boundary else { continue };
+            if marker == '`' && info.contains('`') {
+                continue;
+            }
+            let mime = match info {
+                "mermaid" => Some("text/vnd.mermaid"),
+                "vapor-diagram" => Some("application/vnd.vapor.diagram+json"),
+                _ => None,
+            };
+            *open = Some(OpenFence {
+                marker,
+                count,
+                mime,
+                body: String::new(),
+            });
         }
         Ok(())
     }
@@ -210,6 +214,144 @@ impl Capture<'_> {
         )?;
         Ok(())
     }
+}
+
+struct OpenFence {
+    marker: char,
+    count: usize,
+    mime: Option<&'static str>,
+    body: String,
+}
+
+fn parts(content: &Value) -> &[Value] {
+    content
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(content))
+}
+
+// Apply one visibility decision to both the text and the attachments. Even
+// a recognized public block type can carry a private thought marker.
+fn visible(part: &Value) -> bool {
+    part.as_object().is_some_and(visible_fields)
+}
+
+pub(crate) fn visible_fields(fields: &serde_json::Map<String, Value>) -> bool {
+    fields.get("role").is_none_or(|role| role == "assistant" || role == "model")
+        && !fields.iter().any(|(key, value)| match key.as_str() {
+            "thought" | "hidden" | "is_thought" | "isThought" => value != false,
+            "thoughtSignature" | "thought_signature" | "reasoning" | "thinking" | "tool_result" | "tool_use" | "functionCall"
+            | "functionResponse" | "function_call" | "function_response" => true,
+            _ => false,
+        })
+}
+
+enum PublicPart<'a> {
+    Text(&'a str),
+    Diagram(&'a str),
+    Media(&'a str, &'a str),
+}
+
+fn public_part(part: &Value) -> Option<PublicPart<'_>> {
+    if !visible(part) {
+        return None;
+    }
+    let (mime, bytes) = match part.get("type") {
+        None if part.as_object()?.len() == 1 && part.get("text").is_some() => return Some(PublicPart::Text(part["text"].as_str()?)),
+        None => inline_blob(part)?,
+        Some(kind) => match kind.as_str()? {
+            "text" | "output_text" | "input_text" => return Some(PublicPart::Text(part["text"].as_str()?)),
+            "diagram" => return Some(PublicPart::Diagram(part["mermaid"].as_str()?)),
+            key @ ("image_url" | "video_url" | "audio_url") => inline_url(&part[key])?,
+            "input_audio" => {
+                let audio = &part["input_audio"];
+                if !visible(audio) {
+                    return None;
+                }
+                let mime = match audio["format"].as_str()? {
+                    "wav" => "audio/wav",
+                    "mp3" => "audio/mpeg",
+                    _ => return None,
+                };
+                (mime, audio["data"].as_str()?)
+            }
+            "image" | "input_image" | "output_image" | "video" | "output_video" | "audio" | "output_audio" | "document" | "file"
+            | "output_file" => {
+                let source = &part["source"];
+                if source["type"] == "base64" {
+                    if !visible(source) {
+                        return None;
+                    }
+                    (source["media_type"].as_str()?, source["data"].as_str()?)
+                } else if let (Some(mime), Some(data)) = (part["media_type"].as_str(), part["data"].as_str()) {
+                    (mime, data)
+                } else {
+                    ["image_url", "video_url", "audio_url", "file_data", "url"]
+                        .into_iter()
+                        .find_map(|k| inline_url(&part[k]))?
+                }
+            }
+            _ => return None,
+        },
+    };
+    Some(PublicPart::Media(mime, bytes))
+}
+
+pub(crate) fn reply_text(content: Option<&Value>) -> String {
+    let Some(content) = content else { return String::new() };
+    if let Some(text) = content.as_str() {
+        return text.to_owned();
+    }
+    parts(content)
+        .iter()
+        .filter_map(|part| match public_part(part)? {
+            PublicPart::Text(text) => Some(text),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// Untagged media parts contain exactly one blob, optionally with a label.
+// A thought, a tool result, or a second encoding makes the part ambiguous.
+fn inline_blob(part: &Value) -> Option<(&str, &str)> {
+    let mut content = part
+        .as_object()?
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !matches!(*k, "alt_text" | "alt" | "caption"));
+    let (field, mime) = match (content.next(), content.next()) {
+        (Some("inlineData"), None) => ("inlineData", "mimeType"),
+        (Some("inline_data"), None) => ("inline_data", "mime_type"),
+        _ => return None,
+    };
+    let blob = &part[field];
+    if !visible(blob) {
+        return None;
+    }
+    Some((blob[mime].as_str()?, blob["data"].as_str()?))
+}
+
+// No file lookup or network fallback. Some clients wrap the URL in an
+// object alongside display options. Only inspect the explicit URL field.
+fn inline_url(value: &Value) -> Option<(&str, &str)> {
+    let url = match value {
+        Value::String(url) => url.as_str(),
+        _ if visible(value) => value["url"].as_str()?,
+        _ => return None,
+    };
+    url.strip_prefix("data:")?.split_once(";base64,")
+}
+
+fn fence(line: &str) -> Option<(char, usize, &str)> {
+    let text = line.trim_start_matches(' ');
+    if line.len() - text.len() > 3 {
+        return None;
+    }
+    let marker = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let rest = text.trim_start_matches(marker);
+    let count = text.len() - rest.len();
+    (count >= 3).then(|| (marker, count, rest.trim()))
 }
 
 #[cfg(test)]
