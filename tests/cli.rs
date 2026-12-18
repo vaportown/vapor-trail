@@ -21,6 +21,15 @@ impl Scratch {
         fs::create_dir_all(&dir).unwrap();
         Scratch(dir)
     }
+    fn indexed(&self) -> rusqlite::Connection {
+        // Keep the WAL connection live while a second command sees test edits.
+        // Windows must reserve those names with the same explicit owner.
+        #[cfg(windows)]
+        return vapor_trail::index::open_db(&self.db()).unwrap();
+        #[cfg(unix)]
+        rusqlite::Connection::open(self.db()).unwrap()
+    }
+
     fn db(&self) -> String {
         #[cfg(unix)]
         let folder = self.0.clone();
@@ -170,7 +179,7 @@ fn status_and_fuel_print_the_even_decimal_at_a_tie() {
     let s = Scratch::new();
     let db = s.db();
     assert!(trail(&s.0, &["--db", &db, "fuel"], b"").status.success());
-    let conn = rusqlite::Connection::open(&db).unwrap();
+    let conn = s.indexed();
     conn.execute_batch(
         "INSERT INTO sources(src,harness,active) VALUES ('s','antigravity',1);
          INSERT INTO exchanges(src,id,started,ended,status) VALUES ('s','e',1800000000,1800000001,'completed');
@@ -346,7 +355,7 @@ fn history_replays_only_requested_human_words_and_distinguishes_suppression_from
     assert_eq!(docs["documents"][0]["human_prompt"], "Compare the nightly forecasts.");
     assert!(docs["documents"][0]["started"].as_f64().is_some());
     assert_eq!(docs["documents"][1]["reason"], "absent_from_verified_source");
-    let db = rusqlite::Connection::open(home.db()).unwrap();
+    let db = home.indexed();
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM exchanges WHERE prompt IS NOT NULL OR final IS NOT NULL",
@@ -562,13 +571,13 @@ fn estimate_reports_validation_only_when_requested() {
 // spec[test session.timeline.not-stored]
 #[test]
 fn indexed_chapters_verify_identity_before_showing_a_digest() {
-    use rusqlite::{params, Connection};
+    use rusqlite::params;
     use serde_json::{json, Value};
 
     let home = Scratch::new();
     let db_path = home.db();
     assert!(trail(&home.0, &["--db", &db_path, "list"], b"").status.success());
-    let db = Connection::open(&db_path).unwrap();
+    let db = home.indexed();
     db.execute_batch(
         "INSERT INTO sources(src,harness,sid,kind,size,cursor,active,keep_text)
         VALUES('private path','codex','session','parent',10,10,1,1)",

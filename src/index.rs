@@ -304,7 +304,7 @@ pub fn open_db(path: &str) -> Result<Connection> {
     #[cfg(unix)]
     let mut mode = None;
     #[cfg(windows)]
-    let _guard;
+    let mut _guard;
     let target = if memory {
         PathBuf::from(":memory:")
     } else {
@@ -341,6 +341,8 @@ pub fn open_db(path: &str) -> Result<Connection> {
         {
             return value("Existing file is not a Trail database");
         }
+        #[cfg(windows)]
+        _guard.prepare_wal(&path)?;
         path
     };
     let db = if memory {

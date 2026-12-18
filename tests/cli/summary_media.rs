@@ -222,6 +222,7 @@ fn codex_placeholder_keeps_generated_image_and_final_media_separate() {
         )
         .unwrap();
     assert!(!stored);
+    drop(db);
     fs::remove_file(f.selection["source"].as_str().unwrap()).unwrap();
     assert_eq!(f.body(revision, &refs[0]["id"])["action"], "unavailable");
 }

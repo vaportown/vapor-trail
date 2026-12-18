@@ -44,7 +44,11 @@ fn private_database_and_sidecars_reject_extra_links() {
     let db = crate::index::open_db(path.to_str().unwrap()).unwrap();
     db.execute_batch("CREATE TABLE checked (id INTEGER)").unwrap();
     let guard = database(&path, false).unwrap();
-    assert!(guard._sidecars.len() >= 2);
+    assert!(guard.sidecars.len() >= 2);
+    let second = crate::index::open_db(path.to_str().unwrap()).unwrap();
+    let tables: i64 = second.query_row("SELECT count(*) FROM checked", [], |row| row.get(0)).unwrap();
+    assert_eq!(tables, 0);
+    drop(second);
     drop(guard);
     drop(db);
     let alias = dir.0.join("alias");
@@ -55,6 +59,30 @@ fn private_database_and_sidecars_reject_extra_links() {
     fs::hard_link(&alias, dir.0.join("db.sqlite3-journal")).unwrap();
     assert!(database(&path, false).is_err());
     assert_eq!(fs::read_to_string(alias).unwrap(), "not a journal");
+}
+
+#[test]
+fn another_opener_can_check_a_new_sidecar_before_its_creator_returns() {
+    let dir = Scratch::new();
+    let name = dir.0.join("new-wal");
+    let held = security::create_sidecar(&name).unwrap();
+    assert_eq!(security::create_sidecar(&name).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    let observer = checked_sidecar(&name).unwrap();
+    drop(held);
+    assert!(fs::rename(&name, dir.0.join("moved")).is_err());
+    drop(observer);
+    fs::rename(name, dir.0.join("moved")).unwrap();
+}
+
+#[test]
+fn unrecognized_database_does_not_get_wal_files() {
+    let dir = Scratch::new();
+    let path = dir.0.join("db.sqlite3");
+    private_file(&path).unwrap().write_all(b"unrelated file").unwrap();
+    assert!(crate::index::open_db(path.to_str().unwrap()).is_err());
+    assert!(!sidecar(&path, "-wal").exists());
+    assert!(!sidecar(&path, "-shm").exists());
+    assert_eq!(fs::read(&path).unwrap(), b"unrelated file");
 }
 
 #[test]

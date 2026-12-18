@@ -164,8 +164,8 @@
   "sync.database": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "On macOS the default, XDG_DATA_HOME, TRAIL_DB, and explicit --db paths each created a private mode 0600 WAL database. The Windows branch restricts the owner and access list, checks sidecars, and rejects redirects. Its negative tests compiled against bundled SQLite for Windows.",
-    "fingerprint": "b3695e845990cde84310e6f6bf0f07f194635da88aa84712e535e776bc06d67a"
+    "evidence": "The 0.6.14 Mac binary created private 0600 WAL databases for the default, XDG_DATA_HOME, TRAIL_DB, and explicit --db paths. Hosted Windows refused SQLite sidecars that lacked the exact owner. The revised Windows branch reserves both names with the original owner only after recognizing the header. Strict cross-target lint compiled the concurrent access and invalid header tests.",
+    "fingerprint": "c1cb6b0c519a9ace84a5df8deb778778a188863191d68628f811152d7961b12a"
   },
   "sync.privacy": {
     "assessment": "supported",

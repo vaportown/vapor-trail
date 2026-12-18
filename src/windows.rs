@@ -196,7 +196,43 @@ impl Revision {
 pub(crate) struct Database {
     pub file: File,
     _parents: Vec<File>,
-    _sidecars: Vec<File>,
+    sidecars: Vec<(&'static str, File)>,
+}
+
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn checked_sidecar(path: &Path) -> io::Result<File> {
+    let active = source(path)?;
+    Revision::read(&active)?;
+    security::private(&active, false)?;
+    Ok(active)
+}
+
+impl Database {
+    /// Elevated Windows logins can assign a group owner to files made with
+    /// default security. Only after checking the index header, reserve SQLite's
+    /// two WAL names with the same explicit owner as the database. Never change
+    /// an existing file. Pin and validate either winner until SQLite opens it.
+    pub(crate) fn prepare_wal(&mut self, path: &Path) -> io::Result<()> {
+        for suffix in ["-wal", "-shm"] {
+            if self.sidecars.iter().any(|(key, _)| *key == suffix) {
+                continue;
+            }
+            let name = sidecar(path, suffix);
+            let reservation = match security::create_sidecar(&name) {
+                Ok(created) => Some(created),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => None,
+                Err(e) => return Err(e),
+            };
+            self.sidecars.push((suffix, checked_sidecar(&name)?));
+            drop(reservation);
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn database(path: &Path, create: bool) -> Result<Database> {
@@ -204,14 +240,8 @@ pub(crate) fn database(path: &Path, create: bool) -> Result<Database> {
     security::private(parents.last().ok_or_else(refused)?, true)?;
     let mut sidecars = Vec::new();
     for suffix in ["-journal", "-wal", "-shm"] {
-        let mut sidecar = path.as_os_str().to_owned();
-        sidecar.push(suffix);
-        match source(Path::new(&sidecar)) {
-            Ok(file) => {
-                Revision::read(&file)?;
-                security::private(&file, false)?;
-                sidecars.push(file);
-            }
+        match checked_sidecar(&sidecar(path, suffix)) {
+            Ok(file) => sidecars.push((suffix, file)),
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(err.into()),
         }
@@ -231,6 +261,6 @@ pub(crate) fn database(path: &Path, create: bool) -> Result<Database> {
     Ok(Database {
         file,
         _parents: parents,
-        _sidecars: sidecars,
+        sidecars,
     })
 }

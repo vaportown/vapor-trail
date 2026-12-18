@@ -6,7 +6,7 @@
 use std::ffi::c_void;
 use std::fs::File;
 use std::io;
-use std::mem::size_of_val;
+use std::mem::{size_of_val, MaybeUninit};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
@@ -109,13 +109,21 @@ pub(super) fn create_directory(path: &Path) -> io::Result<()> {
 }
 
 pub(super) fn create_file(path: &Path) -> io::Result<File> {
+    create(path, 0)
+}
+
+pub(super) fn create_sidecar(path: &Path) -> io::Result<File> {
+    create(path, FILE_SHARE_READ | FILE_SHARE_WRITE)
+}
+
+fn create(path: &Path, sharing: u32) -> io::Result<File> {
     let desc = descriptor()?;
     // SAFETY: All arguments live through the call. CREATE_NEW cannot open an existing entry.
     let raw = unsafe {
         CreateFileW(
             wide(path).as_ptr(),
             FILE_GENERIC_WRITE | READ_CONTROL,
-            0,
+            sharing,
             &attributes(&desc),
             CREATE_NEW,
             FILE_ATTRIBUTE_NORMAL,
@@ -131,9 +139,9 @@ pub(super) fn create_file(path: &Path) -> io::Result<File> {
 
 pub(super) fn private(file: &File, directory: bool) -> io::Result<()> {
     user(|sid| {
-        let mut owner = null_mut();
-        let mut dacl = null_mut();
-        let mut descriptor = null_mut();
+        let mut owner = MaybeUninit::uninit();
+        let mut dacl = MaybeUninit::uninit();
+        let mut descriptor = MaybeUninit::uninit();
         // SAFETY: GetSecurityInfo initializes the descriptor and interior owner
         // and ACL pointers. They remain live until the single LocalFree below.
         let error = unsafe {
@@ -141,36 +149,56 @@ pub(super) fn private(file: &File, directory: bool) -> io::Result<()> {
                 file.as_raw_handle(),
                 SE_FILE_OBJECT,
                 OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-                &mut owner,
+                owner.as_mut_ptr(),
                 null_mut(),
-                &mut dacl,
+                dacl.as_mut_ptr(),
                 null_mut(),
-                &mut descriptor,
+                descriptor.as_mut_ptr(),
             )
         };
         if error != 0 {
             return Err(io::Error::from_raw_os_error(error as i32));
         }
-        let _allocated = Local(descriptor);
-        // SAFETY: Read the one ACE only after checking the returned system ACL
-        // and its type. Every SID stays within its owning descriptor or token.
+        // SAFETY: GetSecurityInfo succeeded with both requested fields. The
+        // owner and ACL refer to this descriptor until Local releases it.
         unsafe {
-            if owner.is_null() || dacl.is_null() || EqualSid(owner, sid) == 0 || (*dacl).AceCount != 1 {
-                return Err(denied());
-            }
-            let mut raw = null_mut();
-            if GetAce(dacl, 0, &mut raw) == 0
-                || raw.is_null()
-                || u32::from((*raw.cast::<ACE_HEADER>()).AceType) != windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE
+            let descriptor = Local(descriptor.assume_init());
+            let owner = owner.assume_init();
+            let dacl = dacl.assume_init();
+            let mut size = ACL_SIZE_INFORMATION::default();
+            if descriptor.0.is_null()
+                || IsValidSecurityDescriptor(descriptor.0) == 0
+                || owner.is_null()
+                || IsValidSid(owner) == 0
+                || EqualSid(owner, sid) == 0
+                || dacl.is_null()
+                || IsValidAcl(dacl) == 0
+                || GetAclInformation(dacl, (&raw mut size).cast(), size_of_val(&size) as u32, AclSizeInformation) == 0
+                || size.AceCount != 1
             {
                 return Err(denied());
             }
-            let ace = &*raw.cast::<ACCESS_ALLOWED_ACE>();
-            let flags = u32::from(ace.Header.AceFlags);
-            let inheritable = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+            let mut entry = MaybeUninit::uninit();
+            if GetAce(dacl, 0, entry.as_mut_ptr()) == 0 {
+                return Err(denied());
+            }
+            // GetAce returned an entry in the validated ACL. Inspect only
+            // its header until the type and complete variable-length SID fit.
+            let raw = entry.assume_init();
+            if raw.is_null() {
+                return Err(denied());
+            }
+            let header = raw.cast::<ACE_HEADER>().read_unaligned();
             let sid_offset = std::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart);
-            if usize::from(ace.Header.AceSize) < sid_offset + GetLengthSid(sid) as usize
-                || EqualSid(raw.byte_add(sid_offset), sid) == 0
+            if u32::from(header.AceType) != windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE
+                || usize::from(header.AceSize) != sid_offset + GetLengthSid(sid) as usize
+            {
+                return Err(denied());
+            }
+            let ace = raw.cast::<ACCESS_ALLOWED_ACE>().read_unaligned();
+            let flags = u32::from(header.AceFlags);
+            let inheritable = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+            if EqualSid(raw.byte_add(sid_offset), sid) == 0
                 || ace.Mask != FILE_ALL_ACCESS
                 || flags & !(inheritable | INHERITED_ACE) != 0
                 || (directory && flags & inheritable != inheritable)

@@ -1536,6 +1536,12 @@
         "sync.database"
       ]
     },
+    "sync.private-wal": {
+      "path": "src/windows.rs",
+      "before": "match security::create_sidecar(&name) {",
+      "after": "match File::create(&name) {",
+      "expect": ["sync.database"]
+    },
     "replay.windows-named-id": {
       "path": "src/windows.rs",
       "before": "self.volume == named.volume && self.id == named.id",

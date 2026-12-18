@@ -518,6 +518,8 @@
         {"path": "src/index.rs", "line": "_guard = crate::windows::database(&path, true)?;"},
         {"path": "src/windows/security.rs", "range": {"start": "fn descriptor() -> io::Result<Local> {", "end": "Ok(Local(result))"}},
         {"path": "src/windows/security.rs", "range": {"start": "pub(super) fn private(file: &File, directory: bool) -> io::Result<()> {", "end": "|| (directory && flags & inheritable != inheritable)"}},
+        {"path": "src/index.rs", "line": "_guard.prepare_wal(&path)?;"},
+        {"path": "src/windows.rs", "range": {"start": "fn checked_sidecar(path: &Path) -> io::Result<File> {", "end": "self.sidecars.push((suffix, checked_sidecar(&name)?));"}},
         {"path": "src/windows.rs", "range": {"start": "pub(crate) fn database(path: &Path, create: bool) -> Result<Database> {", "end": "Ok(Database {"}},
         {"path": "src/index.rs", "range": {"start": "if mode.is_some_and(|m| m & 0o077 != 0) {", "end": "fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;"}},
         {"path": "src/index.rs", "line": "db.query_row(\"PRAGMA journal_mode=WAL\", [], |_| Ok(()))?;"}
