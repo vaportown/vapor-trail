@@ -85,6 +85,72 @@ fn citation_names_the_package_version() {
     assert_eq!(version, [concat!("\"", env!("CARGO_PKG_VERSION"), "\"")]);
 }
 
+// spec[ref mission.fuel.stop]
+// spec[verify fuel.price.basis]
+#[test]
+fn observed_mission_spend_never_settles_an_open_exchange() {
+    use serde_json::{json, Value};
+    let home = Scratch::new();
+    let id = "0b5e7c1d-8f4a-4c2e-9a71-3d6f2b8e4c10";
+    let path = home.0.join(format!("{id}.jsonl"));
+    let row = |kind: &str, i: usize, message: Value| {
+        json!({"type":kind, "sessionId":id, "uuid":format!("row-{i}"),
+               "timestamp":format!("2026-10-01T12:00:0{i}.000Z"), "message":message})
+        .to_string()
+    };
+    let prompt = row("user", 1, json!({"role":"user","content":"Check the example"}));
+    let measured = row(
+        "assistant",
+        2,
+        json!({"id":"m1","model":"claude-opus-5-5",
+        "usage":{"input_tokens":1200,"output_tokens":450}, "stop_reason":"tool_use",
+        "content":[{"type":"tool_use","name":"Read","input":{},"id":"t1"}]}),
+    );
+    fs::write(&path, format!("{prompt}\n{measured}\n")).unwrap();
+    let manifest = json!({"started_at_secs":0, "sources":[{"harness":"claude","id":id,
+        "path":vapor_trail::mission::resolve(&path)}]})
+    .to_string();
+    let db = home.db();
+    let read = |live| {
+        let mut args = vec!["--db", &db, "mission-receipt"];
+        if live {
+            args.push("--live");
+        }
+        let output = trail(&home.0, &args, manifest.as_bytes());
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let incomplete = json!({"microfuel":null, "reason":"open_exchange"});
+    assert_eq!(read(false), incomplete);
+    let live = read(true);
+    assert!(live.get("microfuel").is_none());
+    let amount = live["observed_microfuel"].as_i64().unwrap();
+    assert!(amount > 0);
+    assert_eq!(live["basis"], vapor_trail::pricing::BASIS);
+    assert_eq!(read(true), live);
+    assert_eq!(read(false), incomplete);
+    let tool = row(
+        "user",
+        3,
+        json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}),
+    );
+    let done = row(
+        "assistant",
+        4,
+        json!({"id":"m2","model":"claude-opus-5-5",
+        "usage":{"input_tokens":1200,"output_tokens":450}, "stop_reason":"end_turn",
+        "content":[{"type":"text","text":"Done"}]}),
+    );
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(format!("{tool}\n{done}\n").as_bytes())
+        .unwrap();
+    assert_eq!(read(true)["observed_microfuel"], amount * 2);
+    assert_eq!(read(false), json!({"microfuel":amount*2,"basis":live["basis"]}));
+}
+
 // spec[test session.timeline.not-stored]
 #[test]
 fn chapters_read_revised_turns_without_an_index() {

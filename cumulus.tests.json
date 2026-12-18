@@ -1822,6 +1822,25 @@
       "after": "(\"rate\", Value::from(BASIS))",
       "expect": ["fuel.basis"]
     },
+    "fuel.live-field": {
+      "path": "src/mission.rs",
+      "before": "Reading::Live => \"observed_microfuel\"",
+      "after": "Reading::Live => \"microfuel\"",
+      "expect": ["fuel.basis"]
+    },
+    "fuel.live-settlement": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "and never settle the pass",
+      "after": "and settle the pass",
+      "expect": ["fuel.basis"]
+    },
+    "fuel.live-neighbor": {
+      "path": "src/mission.rs",
+      "before": "Invalid pass start",
+      "after": "Invalid time for the pass",
+      "expect": []
+    },
     "fuel.helper-label": {
       "path": "src/pricing.rs",
       "before": "\"microfuel\":microfuel,\"basis\":BASIS",

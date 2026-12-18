@@ -1,7 +1,7 @@
 // Copyright (c) 2026 XTE Industries LLC
 // SPDX-License-Identifier: MIT
 
-//! Price complete, wrapper-identified session families after a Mission pass exits.
+//! Measure wrapper-identified session families. Only a closed pass can settle.
 
 use crate::db;
 use crate::error::{value, Error, Result};
@@ -98,10 +98,11 @@ impl Unsettled {
     }
 }
 
-/// A receipt without a fuel figure. Trail 0.1 printed only `microfuel`; Vapor reads
-/// that field alone, so the added `reason` keeps the receipt compatible.
-fn unsettled(reason: Unsettled) -> Value {
-    object([("microfuel", Value::Null), ("reason", Value::String(reason.as_str().into()))])
+/// Only a final receipt carries the `microfuel` field read by Vapor for settlement.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Reading {
+    Final,
+    Live,
 }
 
 static DATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/sessions/(\d{4})/(\d{2})/(\d{2})\z").unwrap());
@@ -290,6 +291,17 @@ fn file_name_is(p: Option<&Path>, name: &str) -> bool {
 }
 
 pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
+    measure(db, manifest, Reading::Final)
+}
+
+pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Result<Value> {
+    // Use distinct wire fields even when the amount is unknown. A live reading
+    // must never look like a receipt to a caller collecting the final charge.
+    let amount = match reading {
+        Reading::Final => "microfuel",
+        Reading::Live => "observed_microfuel",
+    };
+    let unsettled = |reason: Unsettled| object([(amount, Value::Null), ("reason", Value::String(reason.as_str().into()))]);
     let Some(manifest) = manifest.as_object() else {
         return value("Expected a Mission receipt object");
     };
@@ -447,7 +459,8 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
     if starts.iter().any(|at| *at < started as f64) {
         return Ok(unsettled(Unsettled::ExchangeBeforeStart));
     }
-    if exchanges.iter().any(|e| matches!(e["status"].as_str(), Some("open" | "working"))) {
+    let open = |status: &Value| matches!(status.as_str(), Some("open" | "working"));
+    if reading == Reading::Final && exchanges.iter().any(|e| open(&e["status"])) {
         return Ok(unsettled(Unsettled::OpenExchange));
     }
     let mut known_children: HashMap<String, i64> = HashMap::new();
@@ -484,24 +497,36 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
         total += i128::from(price);
         metered.insert(py::str_of(&row["exchange_id"]));
     }
-    let ids: HashSet<String> = exchanges.iter().map(|e| py::str_of(&e["id"])).collect();
-    if metered != ids {
+    // An open turn may still be waiting for its first usage report. Keep the
+    // spend already visible, but require coverage of every finished turn.
+    if exchanges
+        .iter()
+        .any(|e| !open(&e["status"]) && !metered.contains(&py::str_of(&e["id"])))
+    {
         return Ok(unsettled(Unsettled::UnmeteredExchange));
     }
     if !(0 < total && total <= i128::from(MAX_I63)) {
         return Ok(unsettled(Unsettled::FuelOutOfRange));
     }
     // spec[impl fuel.price.basis]
-    Ok(object([("microfuel", Value::from(total as i64)), ("basis", Value::from(BASIS))]))
+    Ok(object([(amount, Value::from(total as i64)), ("basis", Value::from(BASIS))]))
 }
 
 pub fn command(db: &Connection, out: &mut dyn Write) -> Result<()> {
+    print_reading(db, out, Reading::Final)
+}
+
+pub(crate) fn live_command(db: &Connection, out: &mut dyn Write) -> Result<()> {
+    print_reading(db, out, Reading::Live)
+}
+
+fn print_reading(db: &Connection, out: &mut dyn Write, reading: Reading) -> Result<()> {
     let mut raw = Vec::new();
     std::io::stdin().lock().take(131073).read_to_end(&mut raw)?;
     if raw.len() > 131072 {
         return value("Mission receipt exceeds 128 KiB");
     }
     let manifest = crate::cli::loads(&raw)?;
-    writeln!(out, "{}", py::dumps(&receipt(db, &manifest)?, py::DEFAULT))?;
+    writeln!(out, "{}", py::dumps(&measure(db, &manifest, reading)?, py::DEFAULT))?;
     Ok(())
 }
