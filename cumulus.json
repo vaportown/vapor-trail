@@ -8,7 +8,8 @@
         {"path": ".spec/index.json", "pointer": "/statements/trail.event.vapor-text/status", "equals": "proposed"},
         {"path": ".spec/index.json", "pointer": "/statements/trail.event.vapor-text/text"},
         {"path": ".spec/lock.json", "pointer": "/commit"},
-        {"path": ".github/workflows/check.yml", "line": "on: [push, pull_request, workflow_dispatch]"},
+        {"path": ".github/workflows/check.yml", "line": "pull_request:"},
+        {"path": ".github/workflows/check.yml", "range": {"start": "on:", "end": "permissions:"}},
         {"path": ".github/workflows/check.yml", "range": {"start": "check:", "end": "- name: Install Cumulus"}},
         {"path": ".github/workflows/check.yml", "line": "uses: vaportown/vapor-spec@28011742f54a70034dc5a91e240535ba237aa0bc # main 2026-12-10"}
       ],
