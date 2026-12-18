@@ -738,10 +738,17 @@
     },
     "spec.ci-trigger": {
       "path": ".github/workflows/check.yml",
-      "before": "on: [push, pull_request, workflow_dispatch]",
-      "after": "on: [push, workflow_dispatch]",
+      "before": "  pull_request:\n  workflow_dispatch:",
+      "after": "  workflow_dispatch:",
       "expect": ["review.spec"],
       "expectBroken": ["review.spec"]
+    },
+    "spec.ci-filter": {
+      "path": ".github/workflows/check.yml",
+      "before": "  pull_request:\n  workflow_dispatch:",
+      "after": "  pull_request:\n    paths: ['src/**']\n  workflow_dispatch:",
+      "expect": ["review.spec"],
+      "expectBroken": []
     },
     "spec.ci-control": {
       "path": ".github/workflows/check.yml",
