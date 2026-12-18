@@ -252,7 +252,10 @@ pub fn command() -> Command {
             "helper-receipt",
             "Price one model worker result from standard input without saving it",
         ))
-        .subcommand(sub("mission-receipt", "price the native sessions from one Mission pass"))
+        .subcommand(
+            sub("mission-receipt", "price the native sessions from one Mission pass")
+                .arg(flag("live").help("report observed_microfuel so far, including open turns, without settling the pass")),
+        )
         .subcommand(
             sub("status", "show local activity, modeled fuel and measurement coverage")
                 .arg(opt("since").help("inclusive UTC date, defaults to seven days ago"))
@@ -601,6 +604,7 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
         "session-waits" => print(out, &crate::session_waits::trail(db, m.get_one::<String>("session").unwrap())?),
         "turn-fuel" => print(out, &crate::turn_fuel::compare(db, m.get_one::<String>("exchange").unwrap())?),
         "baseline" => print(out, &crate::pricing::benchmarks()),
+        "mission-receipt" if m.get_flag("live") => mission::live_command(db, out),
         "mission-receipt" => mission::command(db, out),
         "status" => status::display(db, s(m, "since").as_deref(), m.get_flag("json"), out),
         "badge" => badge::command(

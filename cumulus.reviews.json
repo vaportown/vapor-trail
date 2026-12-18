@@ -25,9 +25,9 @@
   },
   "fuel.basis": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "The refresh_prices example rebuilt data/rates.json byte for byte from reference/models.dev-2026-12-13.json.gz. The README helper request returned 450000 microfuel under models.dev/2026-12-13/standard-text-v1. The Mission, turn, and helper basis tests passed.",
-    "fingerprint": "1efc42294334711687362349613f9a7bb494c1b7eb80ca48e9b8eb563198afee"
+    "date": "2026-12-18",
+    "evidence": "Rebuilt data/rates.json from the 2026-12-13 archive at e8c989b and reproduced every byte. The helper example gave 450000 microfuel. Fresh input costs ten times the cached rate. Turn and Mission tests confirm the same basis. Live readings include priced open calls, withhold incomplete families and cannot settle the pass.",
+    "fingerprint": "4c86583437ac3e76478a57a677b084cb3efba7cf8be6ccae60b9e95e75b962a0"
   },
   "fuel.buckets": {
     "assessment": "supported",

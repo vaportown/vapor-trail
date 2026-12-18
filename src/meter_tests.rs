@@ -664,6 +664,13 @@ fn reason(rows: &[Value], workers: &[(&str, Vec<Value>)], id: &str, started: i64
     let manifest = json!({"started_at_secs": started, "sources": [{"harness": "claude", "id": id, "path": path_str(&path)}]});
     let receipt = mission::receipt(&db, &manifest).unwrap();
     assert_eq!(receipt["microfuel"], Value::Null, "{receipt}");
+    if receipt["reason"] != "open_exchange" {
+        if !db.is_autocommit() {
+            db.execute_batch("ROLLBACK").unwrap();
+        }
+        let live = mission::measure(&db, &manifest, mission::Reading::Live).unwrap();
+        assert_eq!(live, json!({"observed_microfuel":null, "reason":receipt["reason"]}));
+    }
     receipt["reason"].clone()
 }
 
@@ -772,6 +779,53 @@ fn reason_open_exchange() {
         claude("assistant", 2, reply("m1", "tool_use", done()), None),
     ];
     assert_eq!(reason(&rows, &[], SESSION, 0), json!("open_exchange"));
+}
+
+#[test]
+fn live_reading_keeps_closed_usage_while_waiting_for_the_next_call() {
+    // spec[verify fuel.price.basis]
+    let (dir, db) = scratch();
+    let mut rows = finished();
+    rows.push(prompt(3, "Check one more example"));
+    let path = dir.write(&format!("{SESSION}.jsonl"), &rows, false);
+    assert_eq!(receipt(&db, &path, 0)["reason"], "open_exchange");
+    let manifest = json!({"started_at_secs":0,"sources":[{"harness":"claude","id":SESSION,"path":path_str(&path)}]});
+    let live = mission::measure(&db, &manifest, mission::Reading::Live).unwrap();
+    let calls = priced(&db);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        live,
+        json!({"observed_microfuel":calls[0].1.unwrap(),"basis":crate::pricing::BASIS})
+    );
+}
+
+#[test]
+fn live_reading_needs_the_worker_and_counts_its_open_turn_once() {
+    let (dir, db) = scratch();
+    let parent = [
+        prompt(1, "Write the release notes"),
+        claude("assistant", 2, reply("m1", "tool_use", tool("d1", "Agent")), None),
+    ];
+    let path = dir.write(&format!("{SESSION}.jsonl"), &parent, false);
+    let manifest = json!({"started_at_secs":0,"sources":[{"harness":"claude","id":SESSION,"path":path_str(&path)}]});
+    let read = || {
+        let value = mission::measure(&db, &manifest, mission::Reading::Live).unwrap();
+        db.execute_batch("ROLLBACK").unwrap();
+        value
+    };
+    assert_eq!(read(), json!({"observed_microfuel":null,"reason":"missing_worker"}));
+    let rows = [
+        claude("user", 3, json!({"role":"user","content":"Draft a section"}), Some("w1")),
+        claude("assistant", 4, reply("w1-m", "tool_use", tool("w1-t", "Read")), Some("w1")),
+    ];
+    fs::create_dir_all(dir.0.join(SESSION).join("subagents")).unwrap();
+    dir.write(&format!("{SESSION}/subagents/agent-w1.jsonl"), &rows, false);
+    let live = read();
+    let calls = priced(&db);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(live["observed_microfuel"], calls[0].1.unwrap() + calls[1].1.unwrap());
+    assert_eq!(read(), live);
+    assert_eq!(receipt(&db, &path, 0)["reason"], "open_exchange");
 }
 
 #[test]
