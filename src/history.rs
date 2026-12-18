@@ -9,7 +9,6 @@ use crate::{index, parser};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fs;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
@@ -93,7 +92,9 @@ pub(crate) fn reread(
 ) -> Option<(Connection, bool)> {
     locate(s, path).and_then(|path| {
         // A disappearing, replaced, partial, or inaccessible file cannot authorize deletion.
-        if fs::symlink_metadata(&path)
+        #[cfg(windows)]
+        let _parents = crate::windows::parents(&path, false).ok()?;
+        if index::entry_metadata(&path)
             .ok()
             .is_none_or(|m| !m.is_file() || m.len() > MAX_SOURCE_BYTES)
         {

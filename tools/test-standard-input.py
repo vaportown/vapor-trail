@@ -2,7 +2,7 @@
 # Copyright (c) 2026 XTE Industries LLC
 # SPDX-License-Identifier: MIT
 
-"""Exercise the commands shared by Unix and the Windows preview in an empty profile."""
+"""Exercise the commands shared by Unix and Windows in an empty profile."""
 
 import json
 import os
@@ -36,6 +36,7 @@ def check(binary, home):
     second = dict(first, turn=2, previous_revision=1, starts_chapter=False,
                   turn_summary="Second result", chapter_summary="Read and verified the plan")
     page = dict(finished_turns=2, digests=[first, second])
+    assert json.loads(run("--db", ":memory:", "chapters", data=page))["latest_turn"]["turn"] == 2
     expanded = json.loads(run("chapters", "--expand", "1", data=page))
     assert expanded["latest_turn"] is None
     assert expanded["chapters"][0]["summary"] == second["chapter_summary"]
@@ -64,15 +65,15 @@ def check(binary, home):
     assert stale["pending_from"] == 2 and stale["latest_turn"]["turn"] == 1
     first.update(exchange_id="private test")
     run("chapters", data=page, code=1)
+    run("--db", ":memory:", "chapters", data=page, code=1)
 
     report = dict(provider="anthropic", model="claude-sonnet-4-6", input=1000, output=100, cache_read=0, cache_write=0)
     assert json.loads(run("helper-receipt", data=report))["microfuel"] == 450000
     assert json.loads(run("helper-receipt", data=dict(report, model="unknown")))["microfuel"] is None
     run("helper-receipt", data=dict(report, input="private test"), code=1)
     if os.name == "nt":
-        for args in (("chapters", "--from-session", "id"), ("--db", ":memory:", "chapters"),
-                     ("sync",), ("install",), ("refresh-prices",), ("summary-input",)):
-            run(*args, code=2)
+        for command in ("install", "refresh-prices"):
+            run(command, code=2)
     assert not list(home.iterdir()), "The command wrote to the isolated profile"
     print("Verified chapter expansion, stale and unverified input, and priced and unpriced receipts.")
 

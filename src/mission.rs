@@ -117,7 +117,18 @@ fn delegated(db: &Connection, src: &str) -> Result<bool> {
     Ok(found.is_some())
 }
 
+#[cfg(windows)]
+pub fn resolve(p: &Path) -> PathBuf {
+    // A missing worker directory is normal. A redirected one is not a source.
+    match index::path_metadata(p) {
+        Ok(_) => index::absolute(p),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => index::absolute(p),
+        Err(_) => PathBuf::new(),
+    }
+}
+
 /// `Path.resolve()` without `strict`: resolve the longest existing prefix.
+#[cfg(unix)]
 pub fn resolve(p: &Path) -> PathBuf {
     if let Ok(real) = std::fs::canonicalize(p) {
         return real;
@@ -133,7 +144,11 @@ fn local_day(t: i64) -> i64 {
     // SAFETY: localtime_r writes only into the provided struct.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     let time: libc::time_t = t as libc::time_t;
+    #[cfg(unix)]
     let ok = unsafe { !libc::localtime_r(&time, &mut tm).is_null() };
+    #[cfg(windows)]
+    // SAFETY: Both pointers reference initialized values of the matching CRT types.
+    let ok = unsafe { libc::localtime_s(&mut tm, &time) == 0 };
     if !ok {
         return t.div_euclid(86400);
     }
@@ -142,10 +157,12 @@ fn local_day(t: i64) -> i64 {
 }
 
 fn mtime(p: &Path) -> Result<i64> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::metadata(p)?;
     // date.fromtimestamp(st_mtime) truncates toward the containing second.
-    Ok(meta.mtime())
+    let time = index::path_metadata(p)?.modified()?;
+    Ok(match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_secs() as i64,
+        Err(before) => -(before.duration().as_secs() as i64) - i64::from(before.duration().subsec_nanos() != 0),
+    })
 }
 
 /// Codex worker transcripts that descend from `root`, found near the parent transcript.
@@ -154,6 +171,8 @@ pub fn codex_workers(path: &Path, root: &str) -> Result<Vec<PathBuf>> {
     // midnight also checks each intervening day. Never scan the full profile.
     let directory = path.parent().unwrap_or(Path::new("/")).to_path_buf();
     let text = index::path_str(&directory);
+    #[cfg(windows)]
+    let text = text.replace('\\', "/");
     let directories: Vec<PathBuf> = match DATED.captures(&text) {
         Some(c) => {
             let day = format!("{}-{}-{}", &c[1], &c[2], &c[3]);
@@ -186,7 +205,14 @@ pub fn codex_workers(path: &Path, root: &str) -> Result<Vec<PathBuf>> {
                 continue;
             }
             let mut raw = Vec::new();
+            #[cfg(unix)]
             let file = std::fs::File::open(&candidate)?;
+            #[cfg(windows)]
+            let file = {
+                let file = crate::windows::source(&candidate)?;
+                crate::windows::Revision::read(&file)?;
+                file
+            };
             BufReader::new(file).take(65537).read_until(b'\n', &mut raw)?;
             if raw.len() > 65536 {
                 continue;
@@ -295,7 +321,11 @@ pub fn receipt(db: &Connection, manifest: &Value) -> Result<Value> {
             Some(i) if (1..=128).contains(&i.chars().count()) => i,
             _ => return Ok(unsettled(Unsettled::UnsupportedSource)),
         };
-        if !path.is_absolute() || resolve(&path) != path || !path.is_file() || path.extension().is_none_or(|e| e != "jsonl") {
+        if !path.is_absolute()
+            || resolve(&path) != path
+            || !index::path_metadata(&path).is_ok_and(|m| m.is_file())
+            || path.extension().is_none_or(|e| e != "jsonl")
+        {
             return Ok(unsettled(Unsettled::UnsupportedSource));
         }
         if path.file_name().is_some_and(|n| n == ".jsonl") {

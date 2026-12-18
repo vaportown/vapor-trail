@@ -27,6 +27,7 @@ Download one `trail` binary for your system. Pick the target below and run the c
 | Linux on ARM64 | `aarch64-unknown-linux-musl` |
 | Linux on x86-64, including Alpine, Debian 12, and Ubuntu 22.04 | `x86_64-unknown-linux-musl` |
 | Linux on x86-64 with glibc 2.39 or later | `x86_64-unknown-linux-gnu` |
+| Windows on x86-64 | `x86_64-pc-windows-msvc.exe` |
 
 The two musl builds are static. Trail 0.3.1 introduced the x86-64 musl release. The [GitHub CLI](https://cli.github.com/) can verify the release binary and its checksum list. The example selects Apple silicon.
 
@@ -38,6 +39,22 @@ tag=$(gh release view --repo vaportown/vapor-trail --json tagName --jq .tagName)
   gh release verify-asset "$tag" SHA256SUMS --repo vaportown/vapor-trail &&
   chmod 755 "trail-$target" &&
   "./trail-$target" --version
+```
+
+On Windows, run these commands in an empty PowerShell directory. Keep the verified executable there or place it in your personal tools folder as `trail.exe`. Trail uses bundled prices on Windows. The background installer and `refresh-prices` command require macOS or Linux.
+
+```powershell
+$repo = "vaportown/vapor-trail"
+$exe = "trail-x86_64-pc-windows-msvc.exe"
+$tag = gh release view --repo $repo --json tagName --jq .tagName
+if ($LASTEXITCODE -ne 0) { throw "Could not read the release." }
+gh release download $tag --repo $repo --pattern $exe --pattern SHA256SUMS
+if ($LASTEXITCODE -ne 0) { throw "Download failed." }
+foreach ($asset in @($exe, "SHA256SUMS")) {
+    gh release verify-asset $tag $asset --repo $repo
+    if ($LASTEXITCODE -ne 0) { throw "Verification failed for $asset." }
+}
+& ".\$exe" --version
 ```
 
 <!-- claim[index.revision] -->
@@ -53,7 +70,7 @@ brew install vaportown/tap/vapor-trail
 ```
 
 <!-- claim[install.schedule] -->
-For the GitHub download, install to `~/.local/bin/trail` after both verification commands succeed. The installer checks the executable against the supplied digest. Pass `--prefix DIR` to choose another directory.
+On macOS and Linux, install the GitHub download to `~/.local/bin/trail` after both verification commands succeed. The installer checks the executable against the supplied digest. Pass `--prefix DIR` to choose another directory.
 
 ```sh
 "./trail-$target" install --sha256 "$(awk -v f="trail-$target" '$2 == f {print $1}' SHA256SUMS)"
@@ -107,7 +124,7 @@ Vapor Trail  ·  since 2026-11-29
 
 If you skipped `trail install`, run the downloaded binary directly, for example `./trail-aarch64-apple-darwin sync`.
 
-The SQLite database lives at `$XDG_DATA_HOME/vapor-trail/trail.sqlite3` (defaulting to `~/.local/share/vapor-trail/trail.sqlite3`). Set `TRAIL_DB` or pass `trail --db PATH` to use an isolated file.
+The SQLite database lives at `$XDG_DATA_HOME/vapor-trail/trail.sqlite3` (defaulting to `~/.local/share/vapor-trail/trail.sqlite3`). Set `TRAIL_DB` or pass `trail --db PATH` to use an isolated file. On Windows, choose a new folder on a fixed local drive so Trail can restrict access to your Windows login.
 
 <!-- claim[sync.resume] -->
 After the initial import, `trail sync` checks each file’s identity and content anchors before resuming at its saved byte offset. A sync can commit one source before it reports a failure on another. Use `--codex DIR`, `--claude DIR`, or `--agy DIR` to limit discovery. Pass `--project example` with one explicit source to assign a project alias.
@@ -390,7 +407,7 @@ This produces a scoped public export containing only approved event IDs, numeric
 <!-- watch[fuel.counts] -->
 The CLI prints each model’s token counts as JSON integers. The Rust library uses a decimal string when a count exceeds the JSON library’s integer range. The badge divides cache reads by fresh input, cache reads, and cache writes combined.
 
-Vapor Trail is a Rust crate (`vapor-trail`, library `vapor_trail`) that builds the `trail` binary, with SQLite compiled in. The database runs in `WAL` mode with owner-only `0600` permissions (`umask 0077`). Other programs can query the SQLite views `trail_exchanges`, `trail_usage`, and `trail_tools` directly. Rust callers can open a database with `vapor_trail::index::open_db(path)` and price individual usage rows in integer microfuel via `vapor_trail::pricing::price_call(&row)`.
+Vapor Trail is a Rust crate (`vapor-trail`, library `vapor_trail`) that builds the `trail` binary, with SQLite compiled in. The database runs in `WAL` mode. Trail uses owner-only `0600` permissions (`umask 0077`) on macOS and Linux. Windows checks the owner and access list for the database, folder, and SQLite sidecars. Other programs can query the SQLite views `trail_exchanges`, `trail_usage`, and `trail_tools` directly. Rust callers can open a database with `vapor_trail::index::open_db(path)` and price individual usage rows in integer microfuel via `vapor_trail::pricing::price_call(&row)`.
 
 Version 0.2 replaced the Python 0.1 package with this port while keeping its command-line interface, JSON output, exit statuses, and database format. Two differential checks run on every pull request against the last Python release (commit `2975509`):
 
@@ -452,7 +469,7 @@ Yes. Pass `--month YYYY-MM --fee 200` to `trail fuel` (with your payer alias, as
 
 ### Does Vapor Trail upload my prompts or proxy API requests?
 
-No. `trail` reads local transcripts and writes metadata to a `0600` SQLite database. By default, new exchanges have `NULL` prompt and final answer fields. Running a default sync after `--include-text` can preserve text you saved earlier.
+No. `trail` reads local transcripts and writes metadata to an owner-only SQLite database. By default, new exchanges have `NULL` prompt and final answer fields. Running a default sync after `--include-text` can preserve text you saved earlier.
 
 Keep [exchange exports](#privacy-and-local-metadata) private. With `--include-text`, an export can include a saved answer that quotes a tool’s output.
 

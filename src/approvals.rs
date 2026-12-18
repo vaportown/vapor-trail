@@ -501,10 +501,8 @@ mod tests {
 
     #[test]
     fn the_table_does_not_change_the_database_version() {
-        let dir = std::env::temp_dir().join(format!("trail-approvals-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("trail.sqlite3");
+        let dir = crate::index::tests::Scratch::new();
+        let path = dir.0.join("trail.sqlite3");
         let db = crate::index::open_db(&path.to_string_lossy()).unwrap();
         record(&db, &batch(&[record_json("approved")]), false).unwrap();
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
@@ -513,6 +511,5 @@ mod tests {
         let db = crate::index::open_db(&path.to_string_lossy()).unwrap();
         assert_eq!(list(&db, None, false).unwrap().as_array().unwrap().len(), 1);
         drop(db);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

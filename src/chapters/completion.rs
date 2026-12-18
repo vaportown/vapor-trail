@@ -104,6 +104,10 @@ pub fn read(db: &Connection, session: &str, current: bool, source_key: Option<&s
 }
 
 fn matches_physical_path(harness: &str, path: &std::path::Path, key: &str) -> bool {
+    #[cfg(windows)]
+    let (Ok(_parents), Ok(_source)) = (crate::windows::parents(path, false), crate::windows::source(path)) else {
+        return false;
+    };
     path.canonicalize()
         .ok()
         .is_some_and(|physical| physical.to_str().is_some_and(|text| crate::parser::key(&[harness, text]) == key))

@@ -16,7 +16,10 @@ impl Scratch {
     pub fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("trail-unit-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
         let _ = fs::remove_dir_all(&dir);
+        #[cfg(unix)]
         fs::create_dir_all(&dir).unwrap();
+        #[cfg(windows)]
+        crate::windows::directories(&dir, true).unwrap();
         Scratch(dir)
     }
 
@@ -572,6 +575,7 @@ fn checked_rebuild_keeps_a_future_stage_and_restarts_after_a_source_replacement(
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn history_source_version_rejects_an_append_replacement_or_symlink() {
     let dir = Scratch::new();
@@ -591,6 +595,7 @@ fn history_source_version_rejects_an_append_replacement_or_symlink() {
     assert!(!history_source_unchanged(&path, &descriptor, &second).unwrap());
 }
 
+#[cfg(unix)]
 #[test]
 fn default_roots_include_vapor_managed_profiles_and_reject_symlinks() {
     let home = Scratch::new();

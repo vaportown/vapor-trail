@@ -10,7 +10,7 @@ Prove the smallest useful change from start to finish before extending it. Try a
 
 # Agent instructions (`vapor-trail`)
 
-Vapor Trail (`vaportown/vapor-trail`) is a Rust command-line tool and library (`trail`, crate `vapor-trail`) for macOS and Linux under the MIT License. It indexes local Claude Code, Codex, and Antigravity transcripts into SQLite, prices token usage in cents (`1 fuel = $0.01`), and forecasts subscription quota runway.
+Vapor Trail (`vaportown/vapor-trail`) is a Rust command-line tool and library (`trail`, crate `vapor-trail`) for macOS, Linux, and Windows x86-64 under the MIT License. It indexes local Claude Code, Codex, and Antigravity transcripts into SQLite, prices token usage in cents (`1 fuel = $0.01`), and forecasts subscription quota runway.
 
 ## Architecture and privacy invariants
 
@@ -61,7 +61,7 @@ python3 -I parity/fuzz.py /tmp/trail-reference target/release/trail --cases 80
 
 `parity/harness.py` replays the Python 0.1 test suite and repeats each call in the binary through the hidden `trail parity-call FUNCTION` subcommand (JSON arguments on stdin). It skips the few calls made while a test monkeypatches a Python constant; `src/index_tests.rs` covers those cases natively. `parity/fuzz.py` compares both implementations on seeded, mutated transcripts. A behavior change that intentionally departs from 0.1 needs a matching harness or fuzz exception and a note in `README.md`.
 
-Anneal ([`google/anneal`](https://github.com/google/anneal)) was evaluated for the Vapor suite on 2026-12-09 and not adopted. Trail's `unsafe` blocks are `libc` calls, which Anneal treats as unchecked FFI, and its alpha refuses the structs, strings, and dependencies that Trail's pricing and indexing code uses. The decision and the conditions for revisiting it live in [`vaportown/vapor` `AGENTS.md`](https://github.com/vaportown/vapor/blob/main/AGENTS.md#verifiers-evaluated-and-not-adopted); do not add Anneal checks here before those conditions hold.
+Anneal ([`google/anneal`](https://github.com/google/anneal)) was evaluated for the Vapor suite on 2026-12-09 and not adopted. Trail uses `unsafe` for `libc` and Windows API calls, which Anneal treats as unchecked FFI, and its alpha refuses the structs, strings, and dependencies that Trail's pricing and indexing code uses. The decision and the conditions for revisiting it live in [`vaportown/vapor` `AGENTS.md`](https://github.com/vaportown/vapor/blob/main/AGENTS.md#verifiers-evaluated-and-not-adopted); do not add Anneal checks here before those conditions hold.
 
 When updating `reference/models.dev-*.json.gz`, regenerate the rate table with:
 
@@ -104,11 +104,15 @@ Use exact paths from `git ls-files` and list every claim that should reopen, inc
 
 CI requires support for every claim, with review at least every 365 days. After checking the sources and passages, write `cumulus record ID supported --evidence 'Source, revision, and observed result' > review.next.json`. Inspect the result before replacing `cumulus.reviews.json`.
 
+### Windows reader
+
+On a Windows x86-64 runner, run `cargo test --locked` and `cargo build --release --locked --bin trail`. Then use `python -I tools/test-standard-input.py target/release/trail.exe` and `python -I tools/test-indexed-reader.py target/release/trail.exe`. These commands use synthetic profiles on local storage. The second test checks private access, changed files, a junction, and withdrawn media. Do not use a shared folder for the index.
+
 ## Releases
 
 Set `version` in `Cargo.toml` and `CITATION.cff` and set `date-released` to the planned UTC release date. Verify the date again before tagging. Merge to `main` and push a `vX.Y.Z` tag on that commit.
 
-`release.yml` tests and builds `trail-x86_64-unknown-linux-gnu`, `trail-x86_64-unknown-linux-musl`, `trail-aarch64-unknown-linux-musl`, and `trail-aarch64-apple-darwin`, then publishes them with `SHA256SUMS` as an immutable GitHub release. Vapor pins the per-target digests in `scripts/trail-release.sha256`. Both musl binaries must stay static: `tools/check-static-binary.sh` fails the build when one needs a program interpreter or a shared library, and `tools/smoke-linux-containers.sh` runs each on Ubuntu 22.04, Debian 12, and Alpine.
+`release.yml` tests and builds `trail-x86_64-unknown-linux-gnu`, `trail-x86_64-unknown-linux-musl`, `trail-aarch64-unknown-linux-musl`, `trail-aarch64-apple-darwin`, and `trail-x86_64-pc-windows-msvc.exe`, then publishes them with `SHA256SUMS` as an immutable GitHub release. Vapor pins the per-target digests in `scripts/trail-release.sha256`. Both musl binaries must stay static: `tools/check-static-binary.sh` fails the build when one needs a program interpreter or a shared library, and `tools/smoke-linux-containers.sh` runs each on Ubuntu 22.04, Debian 12, and Alpine.
 
 Trail stores `PARSER_REVISION` from `src/index.rs` with every source it indexes, and an older Trail refuses a source that a newer revision indexed. Vapor bundles Trail, so a release that raises the revision stops every older Vapor from syncing those sources until it updates. `release.yml` therefore compares the revision with its value at the previous release tag and stops before building when it rose, unless `parser-revision.ack` at the repository root holds the new revision on its first line and, on its second, the Vapor release that bundles a Trail able to read it (for example `Vapor 0.8.0`). Write that file only once that Vapor release exists or is ready to ship with this one. A revision that falls always fails. Pull request CI runs `tools/parser-revision-guard.py --self-test` on fixture repositories, so the guard is tested before any tag exists; run `python3 -I tools/parser-revision-guard.py --since <previous tag>` to see what a release would decide.
 
