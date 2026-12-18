@@ -320,6 +320,7 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
     };
     let mut root_ids: HashSet<String> = HashSet::new();
     let mut refreshed: HashSet<String> = HashSet::new();
+    let mut ignored_worker = false;
     for root in roots {
         let Some(root) = root.as_object() else {
             return value("Invalid Mission source");
@@ -382,15 +383,9 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
             return Ok(unsettled(Unsettled::IncompleteSource));
         }
         root_ids.insert(expected.clone());
-        if harness == "claude" {
-            for worker in index::discover(harness, &children) {
-                if !index::sync_receipt_file(db, harness, &worker)? {
-                    return Ok(unsettled(Unsettled::FamilyMismatch));
-                }
-                refreshed.insert(key(&[harness, &index::path_str(&worker)]));
-            }
-        }
-        if harness == "codex" {
+        let workers = if harness == "claude" {
+            index::discover(harness, &children)
+        } else if harness == "codex" {
             let spawned = delegated(db, &source_key)? || {
                 let found: Option<i64> = db
                     .query_row("SELECT 1 FROM sources WHERE parent=? AND active=1 LIMIT 1", [&expected], |r| {
@@ -399,15 +394,24 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
                     .optional()?;
                 found.is_some()
             };
-            if spawned {
-                for worker in codex_workers(&path, ident)? {
-                    if !index::sync_receipt_file(db, harness, &worker)? {
-                        return Ok(unsettled(Unsettled::FamilyMismatch));
-                    }
-                    refreshed.insert(key(&[harness, &index::path_str(&worker)]));
-                }
+            if !spawned {
+                continue;
+            }
+            codex_workers(&path, ident)?
+        } else {
+            continue;
+        };
+        for worker in workers {
+            if index::sync_receipt_file(db, harness, &worker)? {
+                refreshed.insert(key(&[harness, &index::path_str(&worker)]));
+            } else {
+                // Finish checking the manifest before reporting a family error.
+                ignored_worker = true;
             }
         }
+    }
+    if ignored_worker {
+        return Ok(unsettled(Unsettled::FamilyMismatch));
     }
     db.execute_batch("BEGIN")?;
     // Trail's normal indexer also discovers Codex workers by their native parent ID.

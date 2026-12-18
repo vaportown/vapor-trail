@@ -50,8 +50,8 @@
   "fuel.receipt-source": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "On 02c02f3 with index.rs blob 5dab2c43, live and final readings followed a correction with an unchanged size and modification time, a revised prefix followed by an append, and a corrected worker. An ignored worker yielded family_mismatch in fresh and warm databases. Restoring its file restored the price. Both retention settings excluded mail found in a reply. The tests found neither saved text nor published usage for that exchange.",
-    "fingerprint": "011462c311635db889f5518081376c346d4b816835f2c59451fa1466199d5262"
+    "evidence": "On fbdb7fe with mission.rs blob 0d7934f4 and index.rs blob 5dab2c43, both reading modes followed same-size edits and appends, excluded reply mail, and rejected an ignored worker. The socket fixture also placed a missing, mismatched, or partial parent after that worker. The parent reason won in all six checks. A fresh and a warm index both refused the nonregular worker. Restoring the worker restored the charge.",
+    "fingerprint": "84ccc7dee65b1490331b724271b0d6361f8c5677eaf0d46a8a51690d0b15b24d"
   },
   "fuel.scale": {
     "assessment": "supported",

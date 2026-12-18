@@ -795,10 +795,30 @@ fn a_non_file_cannot_refresh_a_worker_receipt() {
     let socket = dir.0.join("worker");
     let _listener = UnixListener::bind(&socket).unwrap();
     fs::rename(socket, &worker).unwrap();
-    let manifest = json!({"started_at_secs":0,"sources":[{"harness":"claude","id":SESSION,"path":path_str(&parent)}]});
-    assert_eq!(receipt(&db, &parent, 0), json!({"microfuel":null,"reason":"family_mismatch"}));
-    let live = mission::measure(&db, &manifest, mission::Reading::Live).unwrap();
-    assert_eq!(live, json!({"observed_microfuel":null,"reason":"family_mismatch"}));
+    let first = json!({"harness":"claude","id":SESSION,"path":path_str(&parent)});
+    let check = |sources: Value, reason: &str| {
+        let manifest = json!({"started_at_secs":0,"sources":sources});
+        for (mode, field) in [
+            (mission::Reading::Final, "microfuel"),
+            (mission::Reading::Live, "observed_microfuel"),
+        ] {
+            let reply = mission::measure(&db, &manifest, mode).unwrap();
+            assert_eq!(reply, json!({(field):null,"reason":reason}));
+            if !db.is_autocommit() {
+                db.execute_batch("ROLLBACK").unwrap();
+            }
+        }
+    };
+    check(json!([first]), "family_mismatch");
+
+    // Every parent has priority over the family check, in manifest order.
+    let other = dir.0.join(format!("{OTHER}.jsonl"));
+    let both = |path: &Path| json!([first, {"harness":"claude","id":OTHER,"path":path_str(path)}]);
+    check(both(&other), "unsupported_source");
+    check(both(&parent), "session_mismatch");
+    let row = claude_as(OTHER, "user", 1, json!({"role":"user","content":"Draft"}), None);
+    fs::write(&other, format!("{row}\n{{")).unwrap();
+    check(both(&other), "incomplete_source");
 }
 
 #[cfg(unix)]
