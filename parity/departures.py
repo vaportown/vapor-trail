@@ -14,7 +14,9 @@ reference, and must match the reference once every departure is installed. A dep
 that does nothing, or that does not explain the difference, fails the run.
 """
 
+import hashlib
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -386,7 +388,12 @@ def receipt(modules, db, manifest):
     """The reference `mission.receipt` with the binary's reasons, check for check."""
     mission = modules["mission"]
     index, key, session_key, price_call = mission.index, mission.key, mission.session_key, mission.price_call
-    sync_file = modules.get("sync_file", index.sync_file)  # The unwrapped one, so no call is replayed.
+    raw_sync = modules.get("sync_file", index.sync_file)
+
+    def sync_file(db, harness, path):
+        # Compute the expected price and reason on a scratch copy, independently
+        # of the cursor comparisons on the two persistent fixture databases.
+        return raw_sync(db, harness, path, rebuild=True)
 
     def unsettled(reason):
         return {"microfuel": None, "reason": reason}
@@ -615,6 +622,12 @@ DEPARTURES = [
           "forkedFrom": {"sessionId": "parent-sid", "messageUuid": "u1"}},
          _claude("user", 2, {"role": "user", "content": "Fork follow-up"}),
          _claude("assistant", 3, _reply("m2", "end_turn", DONE))])]),
+    ("receipt-cursor",
+     "A Mission receipt records the digest of the bytes used to price the session. Trail 0.1 can reuse stale calls after an edit.",
+     None,
+     [("claude", "s-fixture.jsonl", [
+         _claude("user", 1, {"role": "user", "content": "Write the release notes"}),
+         _claude("assistant", 2, _reply("m1", "end_turn", DONE))])]),
     ("receipt-basis",
      "A settled Mission receipt names the price basis used to compute its microfuel.",
      None,
@@ -631,7 +644,35 @@ DEPARTURES = [
 ]
 
 
-def _receipt_order(modules):
+def _receipt_sync(index, db, harness, path):
+    """Compute the expected cursor from the fixture bytes, independently of the Rust reader."""
+    src = index.key(harness, str(path.absolute()))
+    query = "SELECT cursor,size,skipped,state FROM sources WHERE src=?"
+    before = db.execute(query, (src,)).fetchone()
+    data = path.read_bytes()
+
+    def digest(row):
+        return hashlib.sha256(data[:row["cursor"]]).hexdigest()
+
+    rebuild = before is not None and json.loads(before["state"]).get("receipt_sha256") != digest(before)
+    if before and not rebuild and before["cursor"] < before["size"] == len(data):
+        # Ask 0.1 to resume an unfinished record even if the timestamp matches.
+        db.execute("UPDATE sources SET mtime=NULL WHERE src=?", (src,))
+        db.commit()
+    result = index.sync_file(db, harness, path, rebuild=rebuild)
+    row = db.execute(query, (src,)).fetchone()
+    if row and result[0] != "unchanged":
+        state = json.loads(row["state"])
+        state.pop("receipt_sha256", None)
+        if not row["skipped"]:
+            state["receipt_sha256"] = digest(row)
+        db.execute("UPDATE sources SET state=? WHERE src=?", (json.dumps(state, separators=(",", ":")), src))
+        db.commit()
+        applied["receipt-cursor"] += 1
+    return result
+
+
+def _receipt_order(modules, verify_cursor):
     """The binary checks a Claude Code session's `subagents` folder with the path, before it
     reads the file; 0.1 indexed the parent first. Both receipts are null either way."""
     mission = modules["mission"]
@@ -653,6 +694,8 @@ def _receipt_order(modules):
                 children = path.with_suffix("") / "subagents"
                 if children.resolve() != children:
                     raise Refused
+            if verify_cursor:
+                return _receipt_sync(real_index, db, harness, path)
             return real_index.sync_file(db, harness, path, *args, **kwargs)
 
     def receipt(db, manifest):
@@ -712,7 +755,7 @@ def install(modules, skip=None):
     """Install every departure except `skip`; returns a function that removes them."""
     undo = [entry[2](modules) for entry in DEPARTURES if entry[2] and entry[0] != skip]
     if skip != "receipt-reason":
-        undo.append(_receipt_order(modules))
+        undo.append(_receipt_order(modules, skip != "receipt-cursor"))
     undo.append(_pricing_basis())
     return lambda: [u() for u in reversed(undo)]
 
@@ -729,7 +772,30 @@ def _dump(path):
         conn.close()
 
 
-def _run(modules, binary, files, skip, receipt_check):
+def _cursor_comparison(modules, binary, manifest, py_db, rs_db):
+    """Compare both databases and amounts after each edit, retaining the original mtime."""
+    path = Path(manifest["sources"][0]["path"])
+    info = path.stat()
+    complete = path.read_bytes()
+    revised = complete.replace(b'"input_tokens": 1200', b'"input_tokens": 9200')
+    assert complete != revised and complete.endswith(b"\n")
+    python, rust = [], []
+    for data in (complete, complete[:-1] + b" ", complete, revised):
+        path.write_bytes(data)
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+        conn = modules["index"].open_db(py_db)
+        try:
+            price = modules["mission"].receipt(conn, manifest)["microfuel"]
+        finally:
+            conn.close()
+        proc = subprocess.run([binary, "--db", str(rs_db), "parity-call", "receipt"], check=True,
+                              input=json.dumps({"manifest": manifest}).encode(), capture_output=True)
+        python.append((price, _dump(py_db)))
+        rust.append((json.loads(proc.stdout)["microfuel"], _dump(rs_db)))
+    return python, rust
+
+
+def _run(modules, binary, files, skip, receipt_check, compare_cursor=False):
     """Index `files` in the reference (with departures, less `skip`) and in the binary."""
     index, mission = modules["index"], modules["mission"]
     root = Path(tempfile.mkdtemp(prefix="trail-departure-")).resolve()
@@ -747,6 +813,8 @@ def _run(modules, binary, files, skip, receipt_check):
                                                       for h, p in paths]}
         undo = install(modules, skip)
         try:
+            if compare_cursor:
+                return _cursor_comparison(modules, binary, manifest, py_db, rs_db)
             if receipt_check:
                 expected = expected_receipt(modules, py_db, json.dumps(manifest))
                 conn = index.open_db(py_db)
@@ -776,7 +844,13 @@ def verify(modules, binary):
     """Check every departure against its fixture; returns (report, failures)."""
     report, failures = [], []
     for ident, why, patch, files in DEPARTURES:
-        if patch is None:
+        if ident == "receipt-cursor":
+            with_all = _run(modules, binary, files, None, True, compare_cursor=True)
+            without = _run(modules, binary, files, ident, True, compare_cursor=True)
+            start, partial, restored, revised = [amount for amount, _ in with_all[0]]
+            shown = (with_all[0] == with_all[1] and start is not None and partial is None and start == restored
+                     and revised is not None and revised > start and without[0][-1][0] != without[1][-1][0])
+        elif patch is None:
             plain, expected, rust = _run(modules, binary, files, None, True)
             shown = plain != rust and rust == expected and normalize_receipt(rust, expected) == plain
         else:

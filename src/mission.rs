@@ -5,7 +5,7 @@
 
 use crate::db;
 use crate::error::{value, Error, Result};
-use crate::index::{self, SyncOptions};
+use crate::index;
 use crate::parser::{key, session_key};
 use crate::pricing::{price_call, BASIS};
 use crate::py::{self, object};
@@ -317,7 +317,6 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
     };
     let mut root_ids: HashSet<String> = HashSet::new();
     let mut refreshed: HashSet<String> = HashSet::new();
-    let opts = SyncOptions::default();
     for root in roots {
         let Some(root) = root.as_object() else {
             return value("Invalid Mission source");
@@ -357,7 +356,7 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
         if harness == "claude" && resolve(&children) != children {
             return Ok(unsettled(Unsettled::UnsupportedSource));
         }
-        index::sync_file(db, harness, &path, &opts)?;
+        index::sync_receipt_file(db, harness, &path)?;
         let path_text = index::path_str(&path);
         let source_key = key(&[harness, &path_text]);
         refreshed.insert(source_key.clone());
@@ -380,7 +379,7 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
         root_ids.insert(expected.clone());
         if harness == "claude" {
             for worker in index::discover(harness, &children) {
-                index::sync_file(db, harness, &worker, &opts)?;
+                index::sync_receipt_file(db, harness, &worker)?;
                 refreshed.insert(key(&[harness, &index::path_str(&worker)]));
             }
         }
@@ -395,7 +394,7 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
             };
             if spawned {
                 for worker in codex_workers(&path, ident)? {
-                    index::sync_file(db, harness, &worker, &opts)?;
+                    index::sync_receipt_file(db, harness, &worker)?;
                     refreshed.insert(key(&[harness, &index::path_str(&worker)]));
                 }
             }

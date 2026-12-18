@@ -721,6 +721,32 @@ fn reason_incomplete_source() {
     assert_eq!(receipt(&db, &path, 0)["reason"], json!("incomplete_source"));
 }
 
+// spec[verify trail.settle.final]
+#[test]
+fn a_receipt_rechecks_an_ordinary_index_and_an_unfinished_tail() {
+    let (dir, db) = scratch();
+    let path = dir.write(&format!("{SESSION}.jsonl"), &finished(), false);
+    sync_file(&db, "claude", &path, &SyncOptions::default()).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let complete = fs::read_to_string(&path).unwrap();
+    let rewrite = |s: &str| {
+        assert_eq!(s.len(), complete.len());
+        fs::write(&path, s).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    };
+    // A cursor from an ordinary sync has no receipt digest. The missing
+    // newline must prevent settlement even when the file size matches.
+    rewrite(&format!("{} ", complete.strip_suffix('\n').unwrap()));
+    assert_eq!(receipt(&db, &path, 0)["reason"], "incomplete_source");
+    rewrite(&complete);
+    assert!(receipt(&db, &path, 0)["microfuel"].as_i64().unwrap() > 0);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_linked_workers_folder_fails_before_the_session_is_read() {
@@ -819,13 +845,28 @@ fn live_reading_needs_the_worker_and_counts_its_open_turn_once() {
         claude("assistant", 4, reply("w1-m", "tool_use", tool("w1-t", "Read")), Some("w1")),
     ];
     fs::create_dir_all(dir.0.join(SESSION).join("subagents")).unwrap();
-    dir.write(&format!("{SESSION}/subagents/agent-w1.jsonl"), &rows, false);
+    let worker = dir.write(&format!("{SESSION}/subagents/agent-w1.jsonl"), &rows, false);
     let live = read();
     let calls = priced(&db);
     assert_eq!(calls.len(), 2);
     assert_eq!(live["observed_microfuel"], calls[0].1.unwrap() + calls[1].1.unwrap());
     assert_eq!(read(), live);
     assert_eq!(receipt(&db, &path, 0)["reason"], "open_exchange");
+
+    // The parent has not changed. A correction to the worker can invalidate
+    // its earlier price without changing either file's size or timestamp.
+    let modified = fs::metadata(&worker).unwrap().modified().unwrap();
+    let before = fs::read_to_string(&worker).unwrap();
+    let after = before.replace("claude-opus-5-5", "unknown-model-x");
+    assert_eq!(before.len(), after.len());
+    fs::write(&worker, after).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&worker)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert_eq!(read(), json!({"observed_microfuel":null,"reason":"unpriced_call"}));
 }
 
 #[test]

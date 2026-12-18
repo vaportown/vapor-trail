@@ -47,6 +47,12 @@
     "evidence": "The helper returned unpriced_call for an unknown model. For claude-haiku-5-5 it priced 100000 input and 100 output tokens at 1005000 microfuel, then withheld the price at 100001 input. Three Codex model tests passed at 822d403. status.rs displays priced calls over all metered calls. Tier and lifetime tests covered a context sum above the signed 64-bit limit and a sum of write lifetimes too large for the count. The report results matched the reference across 89 models in 220 seeded rounds.",
     "fingerprint": "71e45b9003945296943a0201dfd88aed6ebb92022c2f906c15d2ca7f0f688fec"
   },
+  "fuel.receipt-source": {
+    "assessment": "supported",
+    "date": "2026-12-18",
+    "evidence": "On 5cbe124 with index.rs blob 6712a640, the CLI and meter tests passed for corrected usage, an edited prefix before an append, a worker with an unpriced model, an unstamped cursor, and a completed partial row. Live and final readings on a 6,000-row session matched a fresh index after a same-length edit with the original modification time. Trail 0.6.15 reopened the updated database.",
+    "fingerprint": "b1f9ac0c280c76d70a63452c82d54fbb5eb0e37030e815862807542d1cc4e9b7"
+  },
   "fuel.scale": {
     "assessment": "supported",
     "date": "2026-12-18",
@@ -62,8 +68,8 @@
   "history.prompts": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "The 0.6.14 history CLI tests passed for selected human prompts and distinguished suppression from source loss. The source lookup uses no-follow metadata on Windows before reopening any selected entry.",
-    "fingerprint": "192f2b22a5da6d122de0fae4cf684fa614cf0b5ef3ae6426c8562080e139f17a"
+    "evidence": "On 5cbe124 with index.rs blob 6712a640, I verified the shared replay path. The synthetic CLI replay admitted 64 distinct IDs, 16 KiB of input, and a 64 KiB prompt. It rejected a duplicate and one extra ID or request byte. One extra prompt byte returned unavailable. No assistant or tool text appeared. The history test covered suppression, a moved source, and changes to the index.",
+    "fingerprint": "558d522ce9194e643d366734884e2374e2361bf72ab099e251ad16bf4a15f361"
   },
   "index.revision": {
     "assessment": "supported",
@@ -110,8 +116,8 @@
   "replay.source": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "I replayed a valid synthetic Claude file of 134,217,728 bytes on 0.6.14. One additional byte withheld the reply. Replacing an indexed file also withheld it. The Windows implementation checks the open and named identities with the local parent directories held.",
-    "fingerprint": "a7156cf592122c421567a9cb25ba5682b58e8ddb7ab5b5864e1365f9ee080614"
+    "evidence": "On 5cbe124 with index.rs blob 6712a640, I verified the shared replay path. A synthetic Codex replay accepted a 134,217,728 byte parent and returned unavailable one byte above the limit. History and summary replay keep their size and identity checks. The CLI tests passed for changed, replaced, and missing sources. I reviewed the Windows revision comparison in source.",
+    "fingerprint": "2ef0daa3619cf77c6a24c5dae160cfd403fd004adfdf7804d95cfe654187fa32"
   },
   "report.fee": {
     "assessment": "supported",
@@ -146,20 +152,20 @@
   "summary.revision": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "The 0.6.14 summary tests covered multiple segments, late text and attachment changes, oversized replies, and privacy boundaries. The extracted reader refused the old revision and a replacement file with the same contents.",
-    "fingerprint": "ec6f2cb3ba6c3a20dc964f296fc2a4c07a2ca92f32a9db300cbc99c19cd94108"
+    "evidence": "On 5cbe124 with index.rs blob 6712a640, I verified the shared replay path. I reviewed the group and revision checks in chapters/input.rs. The ordered turn and media tests passed, including the final byte of a long reply, the attachment limit after deduplication, and followups above the segment limit. Changing reply text with the same exchange IDs invalidated the prefix.",
+    "fingerprint": "2e4857def692d161fdc9957398cdb57063313a2365a2c127df29cc794c3fb0f8"
   },
   "summary.turn": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "Native tests reproduced finished, interrupted, and changed turns. The synthetic reader showed public text alone first and supplied a PDF only for the matching attachment request. Removing the source withheld the attachment.",
-    "fingerprint": "1569648681b5379dd99e0e16bbe502c98146905c1b5debd5e3ada7962fa92b22"
+    "evidence": "On 5cbe124 with index.rs blob 6712a640, I verified the shared replay path. The summary CLI and media tests passed for ordered segments, interrupted turns, stale attachments, and oversized text and followups. I checked the limits of 32 segments, 32 attachments, and 64 KiB against chapters/input.rs and chapters/media.rs. The metadata and status paths keep content separate.",
+    "fingerprint": "4c38fbe4d1b9ebf57b7f4388a031211b34a6047663cc262e96068f2b34323c51"
   },
   "summary.verify": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "The 0.6.14 executable accepted a matching 2 MiB request with only a verified count and rejected one extra byte. A changed source became unavailable. The integrated multi-turn test rejected reordered revisions.",
-    "fingerprint": "a71a1748c7a4fbc93ecebde664fb7783e929291534e79d9d3eeacb153ad0cabe"
+    "evidence": "On 5cbe124 with index.rs blob 6712a640, I verified the shared replay path. The CLI accepted two ordered revisions in a 2 MiB request and withheld text. Swapping the revisions or changing the reply invalidated the prefix. A list of 8,192 entries reached verification. Another entry or one byte over 2 MiB failed input validation.",
+    "fingerprint": "113225900781c3ffc28ab0acfd0292366f3abfe0cbca3f573d271692a2c2ef90"
   },
   "sync.database": {
     "assessment": "supported",

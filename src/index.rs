@@ -592,6 +592,17 @@ fn digest_at(f: &mut File, start: u64, length: u64) -> io::Result<String> {
     Ok(Sha256::digest(&buf).iter().map(|b| format!("{b:02x}")).collect())
 }
 
+// A correction can keep the timestamp and byte count. An append can hide
+// an earlier edit between the two cursor anchors. Stream the entire prefix
+// and keep the hasher so the receipt can extend it with newly decoded rows.
+fn receipt_prefix_matches(file: &mut File, cursor: u64, state: &State, hash: &mut Sha256) -> io::Result<bool> {
+    let Some(expected) = state.get("receipt_sha256").and_then(Value::as_str) else {
+        return Ok(false);
+    };
+    file.rewind()?;
+    Ok(io::copy(&mut file.take(cursor), hash)? == cursor && format!("{:x}", hash.clone().finalize()) == expected)
+}
+
 fn verify_static_binding(db: &Connection, sid: Option<&str>, account: Option<&str>) -> Result<()> {
     if let (Some(sid), Some(account)) = (sid.filter(|s| !s.is_empty()), account.filter(|a| !a.is_empty())) {
         let conflict: Option<i64> = db
@@ -660,6 +671,14 @@ pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions
     sync_source(db, harness, path, opts, None, TextRead::Normal, None)
 }
 
+/// A Mission can spend fuel on the basis of this read. Check every indexed
+/// byte before reusing its calls, including those in a worker transcript.
+// spec[impl trail.settle.final]
+pub(crate) fn sync_receipt_file(db: &Connection, harness: &str, path: &Path) -> Result<()> {
+    sync_source(db, harness, path, &SyncOptions::default(), None, TextRead::Receipt, None)?;
+    Ok(())
+}
+
 /// Check batches of storage-bound text before writing decoded records and their cursor.
 /// The caller supplies the local redaction service. Checked records commit in
 /// bounded batches up to the size at open. After an error a later call resumes
@@ -690,6 +709,7 @@ fn history_source_unchanged(path: &Path, file: &File, before: &fs::Metadata) -> 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextRead<'a> {
     Normal,
+    Receipt,
     Prompts,
     Turn(crate::chapters::media::Read<'a>),
     Completion,
@@ -756,7 +776,8 @@ fn sync_source(
         return Ok(("ignored", 0));
     }
     let size = info.len();
-    if mode != TextRead::Normal && size > crate::history::MAX_SOURCE_BYTES {
+    let history = !matches!(mode, TextRead::Normal | TextRead::Receipt);
+    if history && size > crate::history::MAX_SOURCE_BYTES {
         return value("History source exceeds the replay limit");
     }
     if let Some((cursor, head, anchor)) = prefix {
@@ -780,6 +801,20 @@ fn sync_source(
     }
     #[cfg(windows)]
     let signature = revision.signature();
+    let verify_read = |file: &File| -> Result<()> {
+        #[cfg(windows)]
+        if !revision.unchanged(&path, file, mode == TextRead::Normal)? {
+            return value("The source changed during ingestion; retry the file");
+        }
+        #[cfg(unix)]
+        if mode != TextRead::Normal && !history_source_unchanged(&path, file, &info)? {
+            if mode == TextRead::Receipt {
+                return value("The source changed during ingestion; retry the file");
+            }
+            return value("The source changed during history replay");
+        }
+        Ok(())
+    };
     let keep_text = opts.keep_text;
     let mut chunk = || {
         transaction(db, "BEGIN IMMEDIATE", || {
@@ -829,7 +864,15 @@ fn sync_source(
             let stored_revision = state_number(&prior_state, "parser_revision").unwrap_or(0.0);
             let (_, parser_revision) = limits();
             let enrich = previous.is_some() && keep_text && !py::truthy_opt(prior_state.get("text_complete"));
-            let replay = (opts.rebuild && stage.is_none())
+            let mut cursor = previous.as_ref().map(|_| prev_i("cursor")).unwrap_or(0) as u64;
+            let mut receipt = (mode == TextRead::Receipt).then(Sha256::new);
+            let prefix_changed = if let Some(hash) = &mut receipt {
+                cursor > size || !receipt_prefix_matches(&mut f, cursor, &prior_state, hash)?
+            } else {
+                false
+            };
+            let replay = prefix_changed
+                || (opts.rebuild && stage.is_none())
                 || stored_revision != parser_revision as f64
                 || enrich
                 || (check.is_some() && !was_checked);
@@ -841,7 +884,12 @@ fn sync_source(
             });
             let account_arg = opts.account.clone().filter(|a| !a.is_empty());
             let project_arg = opts.project.clone().filter(|p| !p.is_empty());
-            if same_signature && !replay && !py::truthy_opt(prior_state.get("checked_more")) {
+            // A partial last record can become complete without growing.
+            let partial = receipt.is_some() && cursor != size;
+            if same_signature && !replay && !partial && !py::truthy_opt(prior_state.get("checked_more")) {
+                if receipt.is_some() {
+                    verify_read(&f)?;
+                }
                 if account_arg.is_some() || project_arg.is_some() {
                     verify_static_binding(db, prev_s("sid").as_deref(), account_arg.as_deref())?;
                     writes.execute(
@@ -853,7 +901,6 @@ fn sync_source(
                 }
                 return Ok(("unchanged", 0, false));
             }
-            let mut cursor = previous.as_ref().map(|_| prev_i("cursor")).unwrap_or(0) as u64;
             let resume = match &previous {
                 Some(p) if !replay => {
                     db::s(p, "dev") == Some(signature.0.as_str())
@@ -899,6 +946,9 @@ fn sync_source(
                     .unwrap_or_else(|| prev_i("skipped"));
                 rows = prev_i("complete_rows");
             } else {
+                if let Some(hash) = &mut receipt {
+                    hash.reset();
+                }
                 db.execute("DELETE FROM sources WHERE src=?", [src])?;
                 writes.execute("INSERT INTO sources(src,harness) VALUES(?,?)", vec![text(src), text(harness)], None)?;
                 writes.flush()?;
@@ -924,7 +974,7 @@ fn sync_source(
             let retained_nonempty = !retained.is_empty() || (staging && retain_prior);
             let mut dec = Decoder::new(db, src.clone(), state, keep_text, retained);
             dec.writes = writes;
-            dec.check_final_privacy = mode != TextRead::Normal;
+            dec.check_final_privacy = history;
             dec.record_completions = mode == TextRead::Completion;
             dec.reply_media = match mode {
                 TextRead::Turn(selection) => Some(selection),
@@ -990,6 +1040,9 @@ fn sync_source(
                     skipped += 1;
                     continue;
                 }
+                if let Some(hash) = &mut receipt {
+                    hash.update(&raw);
+                }
                 match serde_json::from_slice::<Value>(&raw) {
                     Ok(Value::Object(row)) => {
                         match harness {
@@ -1006,6 +1059,7 @@ fn sync_source(
             dec.writes.flush()?;
             let mut state = dec.s;
             for field in [
+                "receipt_sha256",
                 "checked_more",
                 "checked_base",
                 "checked_skipped",
@@ -1035,6 +1089,11 @@ fn sync_source(
             state.insert("parser_revision".into(), Value::from(limits().1));
             let text_complete = keep_text || (resume && cursor == start_cursor && py::truthy_opt(prior_state.get("text_complete")));
             state.insert("text_complete".into(), Value::Bool(text_complete));
+            // Only a receipt read can vouch for the complete prefix. Ordinary
+            // syncs and older cursors remain usable and get verified on demand.
+            if let Some(hash) = receipt.filter(|_| skipped == 0) {
+                state.insert("receipt_sha256".into(), Value::String(format!("{:x}", hash.finalize())));
+            }
             let sid = state.get("sid").and_then(Value::as_str).map(str::to_owned);
             verify_static_binding(db, sid.as_deref(), account.as_deref())?;
             // Context upgrades are explicit; money and account identity never follow the filename.
@@ -1105,14 +1164,7 @@ fn sync_source(
                     return value("The source changed during checked ingestion; retry the file");
                 }
             }
-            #[cfg(windows)]
-            if !revision.unchanged(&path, &f, mode == TextRead::Normal)? {
-                return value("The source changed during ingestion; retry the file");
-            }
-            #[cfg(unix)]
-            if mode != TextRead::Normal && !history_source_unchanged(&path, &f, &info)? {
-                return value("The source changed during history replay");
-            }
+            verify_read(&f)?;
             let action = if staging || !resume { "indexed" } else { "appended" };
             if hidden {
                 return Ok((action, cursor - start_cursor, true));

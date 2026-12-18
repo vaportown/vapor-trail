@@ -1549,6 +1549,43 @@
       "after": "match File::create(&name) {",
       "expect": ["sync.database"]
     },
+    "replay.skip-history-limit": {
+      "path": "src/index.rs",
+      "before": "if history && size > crate::history::MAX_SOURCE_BYTES {",
+      "after": "if false && size > crate::history::MAX_SOURCE_BYTES {",
+      "expect": ["history.prompts", "replay.source", "summary.revision", "summary.turn", "summary.verify"]
+    },
+    "replay.skip-identity-check": {
+      "path": "src/index.rs",
+      "before": "verify_read(&f)?;\n            let action = if staging",
+      "after": "let action = if staging",
+      "expect": ["history.prompts", "replay.source", "summary.revision", "summary.turn", "summary.verify"]
+    },
+    "replay.receipt-cursor": {
+      "path": "src/index.rs",
+      "before": "let partial = receipt.is_some() && cursor != size;",
+      "after": "let partial = false;",
+      "expect": ["fuel.receipt-source"]
+    },
+    "receipt.skip-correction": {
+      "path": "src/index.rs",
+      "before": "let replay = prefix_changed",
+      "after": "let replay = false",
+      "expect": ["fuel.receipt-source"]
+    },
+    "receipt.correction-text": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "If the digest differs or is missing",
+      "after": "If the digest differs",
+      "expect": ["fuel.receipt-source"]
+    },
+    "receipt.unrelated": {
+      "path": "src/index.rs",
+      "before": "let keep_text = opts.keep_text;",
+      "after": "let keep_text = (opts.keep_text);",
+      "expect": ["sync.privacy"]
+    },
     "replay.windows-named-id": {
       "path": "src/windows.rs",
       "before": "self.volume == named.volume && self.id == named.id",
@@ -1679,7 +1716,7 @@
       "path": "src/index.rs",
       "before": "|| stored_revision != parser_revision as f64",
       "after": "|| stored_revision > parser_revision as f64",
-      "expect": ["index.revision"]
+      "expect": ["fuel.receipt-source", "index.revision"]
     },
     "cursor.skip-release-guard": {
       "path": ".github/workflows/release.yml",
@@ -2208,19 +2245,19 @@
       "path": "src/index.rs",
       "before": "let resume = match &previous {",
       "after": "let resume = match &None {",
-      "expect": ["sync.resume"]
+      "expect": ["fuel.receipt-source", "sync.resume"]
     },
     "sync.force-new-index": {
       "path": "src/index.rs",
       "before": "cursor <= size",
       "after": "cursor == size",
-      "expect": ["sync.resume"]
+      "expect": ["fuel.receipt-source", "sync.resume"]
     },
     "sync.drop-anchor": {
       "path": "src/index.rs",
       "before": "&& db::s(p, \"anchor\").map(str::to_owned)",
       "after": "&& db::s(p, \"head\").map(str::to_owned)",
-      "expect": ["sync.resume"]
+      "expect": ["fuel.receipt-source", "sync.resume"]
     },
     "sync.explicit-roots": {
       "path": "src/index.rs",
