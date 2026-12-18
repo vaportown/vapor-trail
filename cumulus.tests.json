@@ -68,15 +68,15 @@
       "path": "src/parser.rs",
       "before": "self.keep_text || self.check_final_privacy",
       "after": "self.check_final_privacy",
-      "expect": ["export.filters"],
-      "expectBroken": ["export.filters"]
+      "expect": ["export.filters", "fuel.receipt-source"],
+      "expectBroken": ["export.filters", "fuel.receipt-source"]
     },
     "export.match-answer": {
       "path": "src/parser.rs",
       "before": "!f.is_empty() && MAIL.is_match(f)",
       "after": "false",
-      "expect": ["export.filters"],
-      "expectBroken": ["export.filters"]
+      "expect": ["export.filters", "fuel.receipt-source"],
+      "expectBroken": ["export.filters", "fuel.receipt-source"]
     },
     "export.mail-tool": {
       "path": "src/parser.rs",
@@ -1566,6 +1566,24 @@
       "before": "let partial = receipt.is_some() && cursor != size;",
       "after": "let partial = false;",
       "expect": ["fuel.receipt-source"]
+    },
+    "receipt.ignored-worker": {
+      "path": "src/index.rs",
+      "before": "Ok(action != \"ignored\")",
+      "after": "Ok(true)",
+      "expect": ["fuel.receipt-source"]
+    },
+    "receipt.reply-privacy": {
+      "path": "src/index.rs",
+      "before": "dec.check_final_privacy = mode != TextRead::Normal;",
+      "after": "dec.check_final_privacy = history;",
+      "expect": ["fuel.receipt-source"]
+    },
+    "receipt.nonblocking": {
+      "path": "src/index.rs",
+      "before": ".custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)",
+      "after": ".custom_flags(libc::O_NOFOLLOW)",
+      "expect": ["fuel.receipt-source", "history.prompts", "replay.source", "summary.revision", "summary.turn", "summary.verify"]
     },
     "receipt.skip-correction": {
       "path": "src/index.rs",

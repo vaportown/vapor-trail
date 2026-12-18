@@ -202,18 +202,21 @@ pub fn codex_workers(path: &Path, root: &str) -> Result<Vec<PathBuf>> {
             if count > 8192 {
                 return value("Mission worker discovery limit reached");
             }
-            if candidate == path || resolve(&candidate) != candidate {
+            if candidate == path || resolve(&candidate) != candidate || !index::entry_metadata(&candidate)?.is_file() {
                 continue;
             }
             let mut raw = Vec::new();
             #[cfg(unix)]
-            let file = std::fs::File::open(&candidate)?;
+            let file = index::open_replay_file(&candidate)?;
             #[cfg(windows)]
             let file = {
                 let file = crate::windows::source(&candidate)?;
                 crate::windows::Revision::read(&file)?;
                 file
             };
+            if !file.metadata()?.is_file() {
+                continue;
+            }
             BufReader::new(file).take(65537).read_until(b'\n', &mut raw)?;
             if raw.len() > 65536 {
                 continue;
@@ -356,7 +359,9 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
         if harness == "claude" && resolve(&children) != children {
             return Ok(unsettled(Unsettled::UnsupportedSource));
         }
-        index::sync_receipt_file(db, harness, &path)?;
+        if !index::sync_receipt_file(db, harness, &path)? {
+            return Ok(unsettled(Unsettled::UnsupportedSource));
+        }
         let path_text = index::path_str(&path);
         let source_key = key(&[harness, &path_text]);
         refreshed.insert(source_key.clone());
@@ -379,7 +384,9 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
         root_ids.insert(expected.clone());
         if harness == "claude" {
             for worker in index::discover(harness, &children) {
-                index::sync_receipt_file(db, harness, &worker)?;
+                if !index::sync_receipt_file(db, harness, &worker)? {
+                    return Ok(unsettled(Unsettled::FamilyMismatch));
+                }
                 refreshed.insert(key(&[harness, &index::path_str(&worker)]));
             }
         }
@@ -394,7 +401,9 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
             };
             if spawned {
                 for worker in codex_workers(&path, ident)? {
-                    index::sync_receipt_file(db, harness, &worker)?;
+                    if !index::sync_receipt_file(db, harness, &worker)? {
+                        return Ok(unsettled(Unsettled::FamilyMismatch));
+                    }
                     refreshed.insert(key(&[harness, &index::path_str(&worker)]));
                 }
             }

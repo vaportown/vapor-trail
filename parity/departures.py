@@ -393,7 +393,7 @@ def receipt(modules, db, manifest):
     def sync_file(db, harness, path):
         # Compute the expected price and reason on a scratch copy, independently
         # of the cursor comparisons on the two persistent fixture databases.
-        return raw_sync(db, harness, path, rebuild=True)
+        return _read_receipt(index, raw_sync, db, harness, path, rebuild=True)
 
     def unsettled(reason):
         return {"microfuel": None, "reason": reason}
@@ -644,6 +644,33 @@ DEPARTURES = [
 ]
 
 
+def _read_receipt(index, sync, db, harness, path, rebuild):
+    """Let 0.1 inspect the final reply for mail, keeping its per-exchange retention choice."""
+    from trail.parser import MAIL
+    original = index.Decoder
+
+    class ReceiptDecoder(original):
+        @property
+        def keep_text(self):
+            # 0.1 skips decoding the final text when this flag is false.
+            return True
+
+        @keep_text.setter
+        def keep_text(self, value):
+            self.retain_final = value
+
+        def activity(self, stamp, status=None, final=None):
+            if not self.retain_final and not (final and MAIL.search(final)):
+                final = None
+            return super().activity(stamp, status, final)
+
+    index.Decoder = ReceiptDecoder
+    try:
+        return sync(db, harness, path, rebuild=rebuild)
+    finally:
+        index.Decoder = original
+
+
 def _receipt_sync(index, db, harness, path):
     """Compute the expected cursor from the fixture bytes, independently of the Rust reader."""
     src = index.key(harness, str(path.absolute()))
@@ -659,7 +686,7 @@ def _receipt_sync(index, db, harness, path):
         # Ask 0.1 to resume an unfinished record even if the timestamp matches.
         db.execute("UPDATE sources SET mtime=NULL WHERE src=?", (src,))
         db.commit()
-    result = index.sync_file(db, harness, path, rebuild=rebuild)
+    result = _read_receipt(index, index.sync_file, db, harness, path, rebuild)
     row = db.execute(query, (src,)).fetchone()
     if row and result[0] != "unchanged":
         state = json.loads(row["state"])
@@ -677,6 +704,14 @@ def _receipt_order(modules, verify_cursor):
     reads the file; 0.1 indexed the parent first. Both receipts are null either way."""
     mission = modules["mission"]
     original, real_index = mission.receipt, mission.index
+    decoder = real_index.Decoder
+
+    class SourceDecoder(decoder):
+        def __init__(self, *args):
+            super().__init__(*args)
+            # Ordinary sync also consumes a cursor. Only the receipt adapter
+            # can put the digest back after inspecting the fixture bytes.
+            self.s.pop("receipt_sha256", None)
 
     class Refused(Exception):
         pass
@@ -712,9 +747,12 @@ def _receipt_order(modules, verify_cursor):
             mission.index = real_index
 
     mission.receipt = receipt
+    if verify_cursor:
+        real_index.Decoder = SourceDecoder
 
     def undo():
         mission.receipt = original
+        real_index.Decoder = decoder
     return undo
 
 
@@ -780,7 +818,9 @@ def _cursor_comparison(modules, binary, manifest, py_db, rs_db):
     revised = complete.replace(b'"input_tokens": 1200', b'"input_tokens": 9200')
     assert complete != revised and complete.endswith(b"\n")
     python, rust = [], []
-    for data in (complete, complete[:-1] + b" ", complete, revised):
+    private = revised.replace(b'Done.', b'Subject: example')
+    assert private != revised
+    for data in (complete, complete[:-1] + b" ", complete, revised, private):
         path.write_bytes(data)
         os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
         conn = modules["index"].open_db(py_db)
@@ -792,6 +832,17 @@ def _cursor_comparison(modules, binary, manifest, py_db, rs_db):
                               input=json.dumps({"manifest": manifest}).encode(), capture_output=True)
         python.append((price, _dump(py_db)))
         rust.append((json.loads(proc.stdout)["microfuel"], _dump(rs_db)))
+    with path.open("ab") as stream:
+        stream.write(b"{}\n")
+    conn = modules["index"].open_db(py_db)
+    try:
+        modules["index"].sync_file(conn, "claude", path)
+    finally:
+        conn.close()
+    subprocess.run([binary, "--db", str(rs_db), "parity-call", "sync_file"], check=True, capture_output=True,
+                   input=json.dumps(dict(harness="claude", path=str(path))).encode())
+    python.append((None, _dump(py_db)))
+    rust.append((None, _dump(rs_db)))
     return python, rust
 
 
@@ -847,9 +898,10 @@ def verify(modules, binary):
         if ident == "receipt-cursor":
             with_all = _run(modules, binary, files, None, True, compare_cursor=True)
             without = _run(modules, binary, files, ident, True, compare_cursor=True)
-            start, partial, restored, revised = [amount for amount, _ in with_all[0]]
+            start, partial, restored, revised, private, _ = [amount for amount, _ in with_all[0]]
             shown = (with_all[0] == with_all[1] and start is not None and partial is None and start == restored
-                     and revised is not None and revised > start and without[0][-1][0] != without[1][-1][0])
+                     and revised is not None and revised > start and private is None
+                     and without[0][3][0] != without[1][3][0])
         elif patch is None:
             plain, expected, rust = _run(modules, binary, files, None, True)
             shown = plain != rust and rust == expected and normalize_receipt(rust, expected) == plain

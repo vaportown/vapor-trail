@@ -673,10 +673,11 @@ pub fn sync_file(db: &Connection, harness: &str, path: &Path, opts: &SyncOptions
 
 /// A Mission can spend fuel on the basis of this read. Check every indexed
 /// byte before reusing its calls, including those in a worker transcript.
+/// An ignored path cannot refresh a previously indexed family member.
 // spec[impl trail.settle.final]
-pub(crate) fn sync_receipt_file(db: &Connection, harness: &str, path: &Path) -> Result<()> {
-    sync_source(db, harness, path, &SyncOptions::default(), None, TextRead::Receipt, None)?;
-    Ok(())
+pub(crate) fn sync_receipt_file(db: &Connection, harness: &str, path: &Path) -> Result<bool> {
+    let (action, _) = sync_source(db, harness, path, &SyncOptions::default(), None, TextRead::Receipt, None)?;
+    Ok(action != "ignored")
 }
 
 /// Check batches of storage-bound text before writing decoded records and their cursor.
@@ -732,6 +733,14 @@ pub(crate) fn read_selected(
     Ok(())
 }
 
+#[cfg(unix)]
+pub(crate) fn open_replay_file(path: &Path) -> io::Result<File> {
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+}
+
 fn sync_source(
     db: &Connection,
     harness: &str,
@@ -764,10 +773,7 @@ fn sync_source(
     let mut f = crate::windows::source(&path)?;
     #[cfg(unix)]
     let mut f = if mode != TextRead::Normal {
-        File::options()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&path)?
+        open_replay_file(&path)?
     } else {
         File::open(&path)?
     };
@@ -974,7 +980,9 @@ fn sync_source(
             let retained_nonempty = !retained.is_empty() || (staging && retain_prior);
             let mut dec = Decoder::new(db, src.clone(), state, keep_text, retained);
             dec.writes = writes;
-            dec.check_final_privacy = history;
+            // A prior exclusion leaves no retained reply. Recheck it on a
+            // receipt replay without opting the source into text retention.
+            dec.check_final_privacy = mode != TextRead::Normal;
             dec.record_completions = mode == TextRead::Completion;
             dec.reply_media = match mode {
                 TextRead::Turn(selection) => Some(selection),

@@ -777,6 +777,80 @@ fn reason_family_mismatch() {
     assert_eq!(reason(&finished(), &[("w1", stray)], SESSION, 0), json!("family_mismatch"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_non_file_cannot_refresh_a_worker_receipt() {
+    use std::os::unix::net::UnixListener;
+    let (dir, db) = scratch();
+    let parent = dir.write(&format!("{SESSION}.jsonl"), &finished(), false);
+    fs::create_dir_all(dir.0.join(SESSION).join("subagents")).unwrap();
+    let rows = [
+        claude("user", 3, json!({"role":"user","content":"Draft one section"}), Some("w1")),
+        claude("assistant", 4, reply("w1-m", "end_turn", done()), Some("w1")),
+    ];
+    let worker = dir.write(&format!("{SESSION}/subagents/agent-w1.jsonl"), &rows, false);
+    assert!(receipt(&db, &parent, 0)["microfuel"].as_i64().unwrap() > 0);
+    assert_eq!(priced(&db).len(), 2);
+    // Bind under a short name to stay inside the socket path limit.
+    let socket = dir.0.join("worker");
+    let _listener = UnixListener::bind(&socket).unwrap();
+    fs::rename(socket, &worker).unwrap();
+    let manifest = json!({"started_at_secs":0,"sources":[{"harness":"claude","id":SESSION,"path":path_str(&parent)}]});
+    assert_eq!(receipt(&db, &parent, 0), json!({"microfuel":null,"reason":"family_mismatch"}));
+    let live = mission::measure(&db, &manifest, mission::Reading::Live).unwrap();
+    assert_eq!(live, json!({"observed_microfuel":null,"reason":"family_mismatch"}));
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_worker_discovery_skips_non_files_before_reading_headers() {
+    let (dir, _db) = scratch();
+    let parent = dir.write("p.jsonl", &[], false);
+    let header = json!({"type":"session_meta","payload":{"id":OTHER,"parent_thread_id":SESSION}});
+    let worker = dir.write("w.jsonl", &[header], false);
+    let _socket = std::os::unix::net::UnixListener::bind(dir.0.join("s.jsonl")).unwrap();
+    assert_eq!(mission::codex_workers(&parent, SESSION).unwrap(), [worker]);
+}
+
+// spec[verify trail.settle.final]
+#[test]
+fn receipts_never_reopen_an_exchange_blocked_by_the_reply() {
+    for keep_text in [true, false] {
+        let (dir, db) = scratch();
+        let rows = [
+            prompt(1, "Draft a section"),
+            claude(
+                "assistant",
+                2,
+                reply("m1", "end_turn", json!([{"type":"text","text":"Subject: sample"}])),
+                None,
+            ),
+        ];
+        let path = dir.write(&format!("{SESSION}.jsonl"), &rows, false);
+        sync_file(
+            &db,
+            "claude",
+            &path,
+            &SyncOptions {
+                keep_text,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let manifest = json!({"started_at_secs":0,"sources":[{"harness":"claude","id":SESSION,"path":path_str(&path)}]});
+        assert_eq!(receipt(&db, &path, 0), json!({"microfuel":null,"reason":"blocked_exchange"}));
+        let live = mission::measure(&db, &manifest, mission::Reading::Live).unwrap();
+        assert_eq!(live, json!({"observed_microfuel":null,"reason":"blocked_exchange"}));
+        assert!(priced(&db).is_empty());
+        let private: bool = db
+            .query_row("SELECT blocked AND prompt IS NULL AND final IS NULL FROM exchanges", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(private);
+    }
+}
+
 #[test]
 fn reason_session_without_exchange() {
     let mut meta = prompt(1, "Write the release notes");
