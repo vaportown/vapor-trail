@@ -17,9 +17,19 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
+
+// Unix discovery mirrors os.walk. Windows must inspect each name without
+// following a redirect even while classifying entries or replaying saved paths.
+#[cfg(windows)]
+pub(crate) use crate::windows::metadata as path_metadata;
+#[cfg(windows)]
+pub(crate) use crate::windows::metadata as entry_metadata;
+#[cfg(unix)]
+pub(crate) use std::fs::{metadata as path_metadata, symlink_metadata as entry_metadata};
 
 pub const VERSION: i64 = 5;
 /// Raised whenever decoding changes what Trail stores for a source, so existing
@@ -177,7 +187,11 @@ pub fn temp_file(dir: &Path, prefix: &str) -> io::Result<(PathBuf, File)> {
             .map(|d| d.subsec_nanos())
             .unwrap_or(0);
         let candidate = dir.join(format!("{prefix}{pid:x}{nanos:x}{n:x}"));
-        match fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&candidate) {
+        #[cfg(unix)]
+        let created = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&candidate);
+        #[cfg(windows)]
+        let created = crate::windows::private_file(&candidate);
+        match created {
             Ok(file) => return Ok((candidate, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -185,7 +199,7 @@ pub fn temp_file(dir: &Path, prefix: &str) -> io::Result<(PathBuf, File)> {
     }
 }
 
-fn create_database(path: &Path) -> Result<()> {
+pub(crate) fn create_database(path: &Path) -> Result<()> {
     // Never expose an uninitialized destination or replace a concurrent creator.
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let (stage, file) = temp_file(parent, ".trail-init-")?;
@@ -208,7 +222,7 @@ fn create_database(path: &Path) -> Result<()> {
 /// `Path(p).expanduser()` for `~` and `~/...`.
 pub fn expanduser(p: &str) -> PathBuf {
     if p == "~" || p.starts_with("~/") {
-        if let Some(home) = std::env::var_os("HOME") {
+        if let Some(home) = user_home() {
             let mut out = PathBuf::from(home);
             if p.len() > 2 {
                 out.push(&p[2..]);
@@ -251,6 +265,7 @@ pub fn path_str(p: &Path) -> String {
 }
 
 /// Recognize a Trail database before permitting any SQLite writes or chmod.
+#[cfg(unix)]
 fn require_owned_database(info: &fs::Metadata) -> Result<()> {
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
@@ -263,7 +278,10 @@ fn require_owned_database(info: &fs::Metadata) -> Result<()> {
 /// Open a saved report without creating a database, migrating tables, or widening access.
 pub(crate) fn open_report_db(path: &str) -> Result<Connection> {
     let path = expanduser(path);
+    #[cfg(unix)]
     require_owned_database(&fs::symlink_metadata(&path)?)?;
+    #[cfg(windows)]
+    let _private = crate::windows::database(&path, false)?;
     // macOS exposes temporary directories through /var. Resolve the directory only,
     // leaving SQLite to reject a link in the final filename even if it changes.
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -283,39 +301,46 @@ pub(crate) fn open_report_db(path: &str) -> Result<Connection> {
 
 pub fn open_db(path: &str) -> Result<Connection> {
     let memory = path == ":memory:";
+    #[cfg(unix)]
     let mut mode = None;
+    #[cfg(windows)]
+    let _guard;
     let target = if memory {
         PathBuf::from(":memory:")
     } else {
         let path = expanduser(path);
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::os::unix::fs::DirBuilderExt::mode(fs::DirBuilder::new().recursive(true), 0o700).create(parent)?;
-        }
-        let info = match fs::symlink_metadata(&path) {
-            Ok(info) => info,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                create_database(&path)?;
-                fs::symlink_metadata(&path)?
+        #[cfg(unix)]
+        let input = {
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::os::unix::fs::DirBuilderExt::mode(fs::DirBuilder::new().recursive(true), 0o700).create(parent)?;
             }
-            Err(e) => return Err(e.into()),
+            let info = match fs::symlink_metadata(&path) {
+                Ok(info) => info,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    create_database(&path)?;
+                    fs::symlink_metadata(&path)?
+                }
+                Err(e) => return Err(e.into()),
+            };
+            require_owned_database(&info)?;
+            // Check the permanent header without opening an unrelated SQLite database,
+            // which could otherwise recover its journal or create WAL sidecars.
+            mode = Some(info.permissions().mode());
+            fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path)?
         };
-        require_owned_database(&info)?;
-        // Check the permanent header without opening an unrelated SQLite database,
-        // which could otherwise recover its journal or create WAL sidecars.
+        #[cfg(windows)]
+        let input = {
+            _guard = crate::windows::database(&path, true)?;
+            &_guard.file
+        };
         let mut header = Vec::with_capacity(100);
-        fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&path)?
-            .take(100)
-            .read_to_end(&mut header)?;
+        input.take(100).read_to_end(&mut header)?;
         if header.len() != 100
             || !header.starts_with(b"SQLite format 3\0")
             || i64::from(u32::from_be_bytes(header[68..72].try_into().unwrap())) != APPLICATION_ID
         {
             return value("Existing file is not a Trail database");
         }
-        mode = Some(info.permissions().mode());
         path
     };
     let db = if memory {
@@ -338,6 +363,7 @@ pub fn open_db(path: &str) -> Result<Connection> {
         if app != APPLICATION_ID || !(1..=VERSION).contains(&version) {
             return value("Unknown Trail database format");
         }
+        #[cfg(unix)]
         if mode.is_some_and(|m| m & 0o077 != 0) {
             fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;
         }
@@ -359,8 +385,15 @@ pub fn account_key(provider: &str, native_account_id: &str) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn user_home() -> Option<std::ffi::OsString> {
+    let home = std::env::var_os("HOME");
+    #[cfg(windows)]
+    let home = home.filter(|p| !p.is_empty()).or_else(|| std::env::var_os("USERPROFILE"));
+    home
+}
+
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+    user_home().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
 
 fn is_hex64(name: &str) -> bool {
@@ -382,12 +415,16 @@ pub(crate) fn default_roots_for(home: &Path) -> Vec<(&'static str, PathBuf)> {
     for (harness, prefix, child) in [("codex", "codex", "home/sessions"), ("claude", "claude", "config/projects")] {
         for family in [format!("{prefix}-profiles"), format!("{prefix}-personal")] {
             let directory = diocles.join(family);
+            #[cfg(windows)]
+            let Ok(_held) = crate::windows::directories(&directory, false) else {
+                continue;
+            };
             let Ok(entries) = fs::read_dir(&directory) else { continue };
             let mut profiles: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
             profiles.sort();
             for profile in profiles {
                 let name = profile.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let link = fs::symlink_metadata(&profile).map(|m| m.file_type().is_symlink()).unwrap_or(false);
+                let link = is_symlink(&profile);
                 if is_hex64(&name) && !link {
                     roots.push((harness, profile.join(child)));
                     if harness == "codex" {
@@ -404,6 +441,10 @@ pub(crate) fn default_roots_for(home: &Path) -> Vec<(&'static str, PathBuf)> {
             if is_symlink(&directory) {
                 continue;
             }
+            #[cfg(windows)]
+            let Ok(_held) = crate::windows::directories(&directory, false) else {
+                continue;
+            };
             let Ok(entries) = fs::read_dir(&directory) else { continue };
             let mut profiles: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
             profiles.sort();
@@ -411,7 +452,7 @@ pub(crate) fn default_roots_for(home: &Path) -> Vec<(&'static str, PathBuf)> {
                 let Some(name) = profile.file_name().and_then(|n| n.to_str()) else {
                     continue;
                 };
-                if name.starts_with('.') || is_symlink(&profile) || !fs::metadata(&profile).map(|m| m.is_dir()).unwrap_or(false) {
+                if name.starts_with('.') || is_symlink(&profile) || !path_metadata(&profile).map(|m| m.is_dir()).unwrap_or(false) {
                     continue;
                 }
                 if harness == "codex" {
@@ -427,17 +468,28 @@ pub(crate) fn default_roots_for(home: &Path) -> Vec<(&'static str, PathBuf)> {
 }
 
 fn is_symlink(p: &Path) -> bool {
-    fs::symlink_metadata(p).map(|m| m.file_type().is_symlink()).unwrap_or(false)
+    #[cfg(unix)]
+    {
+        fs::symlink_metadata(p).map(|m| m.file_type().is_symlink()).unwrap_or(false)
+    }
+    #[cfg(windows)]
+    {
+        path_metadata(p).is_err()
+    }
 }
 
 fn sorted_entries(dir: &Path) -> Option<Vec<(String, PathBuf, bool)>> {
+    #[cfg(windows)]
+    let _parents = crate::windows::directories(dir, false).ok()?;
     let entries = fs::read_dir(dir).ok()?;
     let mut out: Vec<(String, PathBuf, bool)> = entries
         .filter_map(|e| {
             let e = e.ok()?;
             let path = e.path();
-            // os.walk classifies with is_dir(), which follows symlinks.
-            let is_dir = fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
+            #[cfg(unix)]
+            let is_dir = path_metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
+            #[cfg(windows)]
+            let is_dir = path_metadata(&path).ok()?.is_dir();
             Some((e.file_name().to_string_lossy().into_owned(), path, is_dir))
         })
         .collect();
@@ -473,13 +525,17 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 pub fn discover(harness: &str, root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let root = normalize(root);
-    if fs::metadata(&root).map(|m| m.is_file()).unwrap_or(false) {
+    #[cfg(windows)]
+    let Ok(_parents) = crate::windows::parents(&root, false) else {
+        return out;
+    };
+    if path_metadata(&root).map(|m| m.is_file()).unwrap_or(false) {
         if !is_symlink(&root) && root.extension().is_some_and(|e| e == "jsonl") {
             out.push(root);
         }
         return out;
     }
-    if !fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false) || is_symlink(&root) {
+    if !path_metadata(&root).map(|m| m.is_dir()).unwrap_or(false) || is_symlink(&root) {
         return out;
     }
     if harness == "antigravity" {
@@ -491,7 +547,7 @@ pub fn discover(harness: &str, root: &Path) -> Vec<PathBuf> {
             let generated = child.join(".system_generated");
             let logs = generated.join("logs");
             let p = logs.join("transcript.jsonl");
-            if fs::symlink_metadata(&p).is_err() {
+            if entry_metadata(&p).is_err() {
                 continue;
             }
             if ![&p, &logs, &generated, &child].iter().any(|x| is_symlink(x)) {
@@ -622,6 +678,7 @@ pub fn sync_file_checked(
     sync_source(db, harness, path, opts, Some(check), TextRead::Normal, None)
 }
 
+#[cfg(unix)]
 fn history_source_unchanged(path: &Path, file: &File, before: &fs::Metadata) -> io::Result<bool> {
     let version = |m: &fs::Metadata| (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
     let named = fs::symlink_metadata(path)?;
@@ -665,7 +722,13 @@ fn sync_source(
     let path = normalize(path);
     let live_key = key(&[harness, &path_str(&absolute(&path))]);
     let staging_key = format!("checked:{live_key}");
-    let followed = fs::metadata(&path)?;
+    #[cfg(windows)]
+    let _parents = crate::windows::parents(&path, false)?;
+    #[cfg(windows)]
+    if is_symlink(&path) {
+        return value("A link cannot supply an indexed transcript");
+    }
+    let followed = path_metadata(&path)?;
     if followed.is_dir() {
         return Err(Error::Io(io::Error::new(
             io::ErrorKind::IsADirectory,
@@ -675,6 +738,9 @@ fn sync_source(
     if !followed.is_file() {
         return Ok(("ignored", 0));
     }
+    #[cfg(windows)]
+    let mut f = crate::windows::source(&path)?;
+    #[cfg(unix)]
     let mut f = if mode != TextRead::Normal {
         File::options()
             .read(true)
@@ -687,7 +753,7 @@ fn sync_source(
     if !info.is_file() {
         return Ok(("ignored", 0));
     }
-    let size = info.size();
+    let size = info.len();
     if mode != TextRead::Normal && size > crate::history::MAX_SOURCE_BYTES {
         return value("History source exceeds the replay limit");
     }
@@ -699,8 +765,19 @@ fn sync_source(
             return value("The completion source changed");
         }
     }
-    let mtime_ns = i128::from(info.mtime()) * 1_000_000_000 + i128::from(info.mtime_nsec());
-    let signature = (info.dev().to_string(), info.ino().to_string(), size as i64, mtime_ns.to_string());
+    #[cfg(unix)]
+    let signature = {
+        let mtime_ns = i128::from(info.mtime()) * 1_000_000_000 + i128::from(info.mtime_nsec());
+        (info.dev().to_string(), info.ino().to_string(), size as i64, mtime_ns.to_string())
+    };
+    #[cfg(windows)]
+    let revision = crate::windows::Revision::read(&f)?;
+    #[cfg(windows)]
+    if revision.length() != size {
+        return value("The source changed while opening; retry the file");
+    }
+    #[cfg(windows)]
+    let signature = revision.signature();
     let keep_text = opts.keep_text;
     let mut chunk = || {
         transaction(db, "BEGIN IMMEDIATE", || {
@@ -1015,6 +1092,7 @@ fn sync_source(
                 None,
             )?;
             dec.writes.flush()?;
+            #[cfg(unix)]
             if check.is_some() {
                 let now = fs::metadata(&path)?;
                 if info.dev() != now.dev()
@@ -1025,6 +1103,11 @@ fn sync_source(
                     return value("The source changed during checked ingestion; retry the file");
                 }
             }
+            #[cfg(windows)]
+            if !revision.unchanged(&path, &f, mode == TextRead::Normal)? {
+                return value("The source changed during ingestion; retry the file");
+            }
+            #[cfg(unix)]
             if mode != TextRead::Normal && !history_source_unchanged(&path, &f, &info)? {
                 return value("The source changed during history replay");
             }
@@ -1102,10 +1185,19 @@ pub fn cmd_sync(db: &Connection, args: &SyncArgs, out: &mut dyn Write) -> Result
         }
     }
     for (_, p) in &provided {
-        if fs::symlink_metadata(expanduser(p)).is_err() && fs::metadata(expanduser(p)).is_err() {
+        #[cfg(windows)]
+        let _parents = {
+            let path = expanduser(p);
+            let held = crate::windows::parents(&path, false)?;
+            if is_symlink(&path) {
+                return value("Use a local transcript without a link or junction");
+            }
+            held
+        };
+        if entry_metadata(expanduser(p)).is_err() && path_metadata(expanduser(p)).is_err() {
             return value("Explicit transcript source does not exist");
         }
-        if fs::metadata(expanduser(p)).is_err() {
+        if path_metadata(expanduser(p)).is_err() {
             return value("Explicit transcript source does not exist");
         }
     }
@@ -1150,8 +1242,10 @@ pub fn cmd_sync(db: &Connection, args: &SyncArgs, out: &mut dyn Write) -> Result
     }
     let skipped: i64 = db.query_row("SELECT coalesce(sum(skipped),0) FROM sources", [], |r| r.get(0))?;
     counts.insert("skipped_records".into(), Value::from(skipped));
+    #[cfg(unix)]
     let indexed_any =
         counts.get("indexed").and_then(Value::as_u64).unwrap_or(0) > 0 || counts.get("appended").and_then(Value::as_u64).unwrap_or(0) > 0;
+    #[cfg(unix)]
     if indexed_any && has_unpriced_model(db).unwrap_or(false) {
         let recent = recent_models_in_use(db).unwrap_or_default();
         crate::pricing::maybe_auto_refresh_rates(&recent);
@@ -1160,6 +1254,7 @@ pub fn cmd_sync(db: &Connection, args: &SyncArgs, out: &mut dyn Write) -> Result
     Ok(())
 }
 
+#[cfg(unix)]
 fn has_unpriced_model(db: &Connection) -> Result<bool> {
     let mut stmt = db.prepare_cached(
         "SELECT DISTINCT \
@@ -1181,6 +1276,7 @@ fn has_unpriced_model(db: &Connection) -> Result<bool> {
     Ok(false)
 }
 
+#[cfg(unix)]
 pub(crate) fn recent_models_in_use(db: &Connection) -> Result<Vec<(String, String)>> {
     let max_ts: Option<f64> = db.query_row("SELECT max(timestamp) FROM calls", [], |r| r.get(0))?;
     let Some(latest) = max_ts else {
@@ -1541,7 +1637,7 @@ fn on_demand_text(db: &Connection, record: &Map<String, Value>, source: Option<&
         if !registered.contains(&key(&[&harness, &path_str(&absolute(&p))])) {
             continue;
         }
-        if is_symlink(&p) || !fs::metadata(&p).map(|m| m.is_file()).unwrap_or(false) {
+        if is_symlink(&p) || !path_metadata(&p).map(|m| m.is_file()).unwrap_or(false) {
             continue;
         }
         // Native adapters recheck the session ID, exchange ID, and mail exclusions.
@@ -1725,6 +1821,16 @@ fn write_exchanges(db: &Connection, args: &ExportArgs, out: &mut dyn Write) -> R
 /// Write to `path` through a synced temporary file in the same folder.
 pub fn atomic_write(path: &Path, body: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    #[cfg(windows)]
+    let _parents = {
+        let held = crate::windows::parents(path, false)?;
+        match path_metadata(path) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Ok(meta) if meta.is_file() => {}
+            _ => return value("Choose a regular local export file without links"),
+        }
+        held
+    };
     let (scratch, file) = temp_file(parent, "tmp")?;
     let result = (|| -> Result<()> {
         let mut writer = io::BufWriter::new(file);
@@ -1735,7 +1841,7 @@ pub fn atomic_write(path: &Path, body: impl FnOnce(&mut dyn Write) -> Result<()>
         fs::rename(&scratch, path)?;
         Ok(())
     })();
-    if scratch.exists() {
+    if result.is_err() {
         let _ = fs::remove_file(&scratch);
     }
     result

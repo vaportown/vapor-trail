@@ -14,8 +14,8 @@
   "export.filters": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "The 0.6.13 release binary on fresh synthetic databases exported one answer when a file with an inbox name was selected directly under postmail and none on directory discovery. A synthetic header in a prompt or reply, or a mail tool name, suppressed the entire named turn. With no turn ID the earlier exchange remained. The CLI export test confirmed opt-in text, retained tool metadata, omitted raw payloads and reasoning, and preserved an excerpt quoted by the answer. Only the private selected-turn reread uses the new projection.",
-    "fingerprint": "6da16b19bc7ca9bcdf76b60cf57f2e564187f3a78b1f5b6628983a4269850244"
+    "evidence": "The 0.6.14 exchange export test passed with synthetic tool payloads, private text, and mail exclusions. Discovery keeps the existing Unix checks. On Windows, the guarded file lookup rejects redirected roots and the export pins the destination folder.",
+    "fingerprint": "5d7fd692b3ef127a19034db8e4ad929638948e2db1b7f878c173292cabb9283e"
   },
   "export.private": {
     "assessment": "supported",
@@ -37,9 +37,9 @@
   },
   "fuel.counts": {
     "assessment": "supported",
-    "date": "2026-12-17",
-    "evidence": "On macOS with src/py.rs at cd0392bc, cargo test --locked passed all nine wide_ tests. The indexed Unix builds preserve exact JSON token totals through 2,049 calls and a 33.3 percent cache share with equal input classes. The Windows preview excludes indexed reports.",
-    "fingerprint": "ea8ea55aef119df199c4f8acd7ab412d95b1ee63447f2e3334635ff5853eeb54"
+    "date": "2026-12-18",
+    "evidence": "Removing the Unix gates in src/py.rs exposes the same integer serialization to Windows. All nine wide-count tests passed, including equal cache shares and decimal model totals. Windows target Clippy compiled those tests.",
+    "fingerprint": "d314cb2956b4eebddbdeff433dfed3a09a3bb3914dc0e92766af92eb06f4203b"
   },
   "fuel.coverage": {
     "assessment": "supported",
@@ -49,9 +49,9 @@
   },
   "fuel.scale": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "At 822d403 pricing.rs scales dollars by 100 and converts one million microfuel to one fuel. The decimal arithmetic test passed. Trail 0.6.6 priced 1,000 fresh claude-sonnet-4-6 input tokens at 300,000 microfuel and the same count of cache reads at 30,000. The report tests priced a maximum-size output and added three large calls above the receipt limit. The fixed-point conversion matched the decimal reference at 16,510 values. A signed 64-bit receipt could not represent the largest amount. The README helper request returned 450000 microfuel. The release build matched the reference across 19,580 calls. Tests cover the even last digit at a tie and unchanged saved call IDs. The estimate reads the full integer total before converting to fuel. In a 32,000-call fixture the terminal printed 9,511,602,413,006,485,504.00, the same amount as the JSON and the independent calculation. Grouping preserved both signs across 2,098 binary exponents. Badge spend retained 100000000000000000000 in the URL field. Forecasts read the wide report price and add it before conversion.",
-    "fingerprint": "0eadae8e1112c1b209f8b7baad2eca11e21ad296aa29f404c9af569057a8731c"
+    "date": "2026-12-18",
+    "evidence": "The release command priced 1,000 fresh Claude Sonnet 4.6 input tokens at 300,000 microfuel and 1,000 cache reads at 30,000. Decimal arithmetic and wide sum tests passed. Windows uses the same built-in prices.",
+    "fingerprint": "54a7f82052ddcceb55ba2bb08e2e5d588cac5ab6c39b1be29edddfcb010a9814"
   },
   "group.exchange": {
     "assessment": "supported",
@@ -61,9 +61,9 @@
   },
   "history.prompts": {
     "assessment": "supported",
-    "date": "2026-12-16",
-    "evidence": "In 0.6.10 the history CLI accepted 64 distinct IDs and a 16 KiB request. It rejected 65 IDs, duplicates, or a 16385-byte request. It returned a 65536-byte prompt without the reply and withheld a longer prompt. History tests cover changed, excluded, and absent sources.",
-    "fingerprint": "aa7895c3f821a9bdeaa15fdce3583ae4e684acb898d4ea7f0c6dc0c3c72cc7c2"
+    "date": "2026-12-18",
+    "evidence": "The 0.6.14 history CLI tests passed for selected human prompts and distinguished suppression from source loss. The source lookup uses no-follow metadata on Windows before reopening any selected entry.",
+    "fingerprint": "192f2b22a5da6d122de0fae4cf684fa614cf0b5ef3ae6426c8562080e139f17a"
   },
   "index.revision": {
     "assessment": "supported",
@@ -79,15 +79,15 @@
   },
   "install.schedule": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "Trail 0.6.6 refused a bad digest, then installed identical bytes under the default and custom temporary prefixes without creating service files. At 822d403 install.rs gates the sync command on --background. The plist uses 900 seconds. The timer specifies OnStartupSec=2min and OnUnitInactiveSec=15min. Neither service was started.",
-    "fingerprint": "e15dcbd647d99af352b7f6f792c7e88d56f58abde1f25d216417fd042538aaf7"
+    "date": "2026-12-18",
+    "evidence": "The 0.6.14 Mac executable refused a wrong SHA-256 and installed matching bytes under two temporary prefixes without creating a service. The optional timers still request 900 seconds or 15 minutes after two minutes. Windows excludes this installer.",
+    "fingerprint": "dd29a9de63820a9ce4bd70195b60a700f8525071c40b5d7099a797d466fa2e5d"
   },
   "install.targets": {
     "assessment": "supported",
-    "date": "2026-12-15",
-    "evidence": "At e4dbf1b, the four targets in release.yml matched the immutable v0.6.9 SHA256SUMS. Verified the Apple silicon executable and checksum list with gh release verify-asset. A bad digest failed, then two installations under a temporary home reported 0.6.9.",
-    "fingerprint": "ee761097ddb8632a392ba9823543da3ab64efdb45ef5dccc6f5f1c7d8183ee9a"
+    "date": "2026-12-18",
+    "evidence": "Release 0.6.14 stages four existing Unix executables and trail-x86_64-pc-windows-msvc.exe. The publisher requires the Windows file and includes every target in SHA256SUMS. The release job runs both reader tests against the Windows executable before upload. I tested both commands on the built Mac executable.",
+    "fingerprint": "8276ba4d17f249badb01ad44466fcc7db9ce14c291601011b3b75a5bd6a46bce"
   },
   "quota.inputs": {
     "assessment": "supported",
@@ -97,21 +97,21 @@
   },
   "quota.runway": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "Synthetic weekly readings rose from 20 to 30 percent in an hour. At the last reading, exhaustion was seven hours away. Resets in two, seven, and 26.8 hours gave true, true, and false. One reading, 3601 seconds of delay, or reaching the reset returned no estimate. The agent guide describes a projection. The tests above check its dependence on the observation interval. Nine priced calls across three weekly meter intervals retained all three validation samples and no unattributed change. That held for output counts of 2^50, 2^51, and the parser limit.",
-    "fingerprint": "95731aa954bf1f2d4b99b215fe8eff511403adc8988af6aac6abe03c66b494df"
+    "date": "2026-12-18",
+    "evidence": "Weekly readings at 20 and 30 percent one hour apart produced seven hours of runway in 0.6.14. Resets in two, seven, and 27 hours produced true, true, and false. A single reading or a delay of 3,601 seconds withheld the forecast.",
+    "fingerprint": "24639c4a32a6772a08aacaa170e97c90e3826ddaa00c96e8098d13cad9e48efa"
   },
   "release.citation": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "Cargo.toml, Cargo.lock, CITATION.cff and the built trail --version agree on 0.6.13. The planned UTC release date in CITATION.cff is 2026-12-18. The parser revision guard passed against v0.6.12.",
-    "fingerprint": "b399f26891a8f1db32c287d41cbe8481db4693a70e89d1358734b40a7e19c8b9"
+    "evidence": "Cargo.toml, CITATION.cff and the built command all identify 0.6.14. The planned UTC publication date is 2026-12-18.",
+    "fingerprint": "0e58f4c955bdf15a6806bcd996e173a8cec6659e4b173c48e1e5f2a560575ebd"
   },
   "replay.source": {
     "assessment": "supported",
-    "date": "2026-12-16",
-    "evidence": "Trail 0.6.10 replayed a synthetic Codex source at 134217728 bytes and withheld a source one byte larger. History tests cover absent and changed paths. The protected replay still compares file identity and modification stamps after reading.",
-    "fingerprint": "0705a77f9c62c4ef72a7f04ea94cecfc0e5d17965364fa9a02ec1aca9545c208"
+    "date": "2026-12-18",
+    "evidence": "I replayed a valid synthetic Claude file of 134,217,728 bytes on 0.6.14. One additional byte withheld the reply. Replacing an indexed file also withheld it. The Windows implementation checks the open and named identities with the local parent directories held.",
+    "fingerprint": "a7156cf592122c421567a9cb25ba5682b58e8ddb7ab5b5864e1365f9ee080614"
   },
   "report.fee": {
     "assessment": "supported",
@@ -146,32 +146,32 @@
   "summary.revision": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "The CLI tests at tree ce9482ce checked a multi-segment native turn, 32 segments and attachments, one beyond each limit, and 64 KiB of text. A changed final byte or different media at the same exchange invalidated the earlier revision. Literal fences across text parts stayed text. Tests also covered deduplication, generated media and a terminal completion following a richer answer.",
-    "fingerprint": "77252f4b5f86ad55d3e127bcd8034f8a09f8a0c84e0ac83092fe2f03b6f50d90"
+    "evidence": "The 0.6.14 summary tests covered multiple segments, late text and attachment changes, oversized replies, and privacy boundaries. The extracted reader refused the old revision and a replacement file with the same contents.",
+    "fingerprint": "ec6f2cb3ba6c3a20dc964f296fc2a4c07a2ca92f32a9db300cbc99c19cd94108"
   },
   "summary.turn": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "The 17 selected-media tests plus the ordered-turn CLI test passed on Codex, Claude and Antigravity fixtures. Verified text-only, media-only and interrupted answers, public labels, private envelope and nested markers, stale attachments, and oversized metadata without payloads. The replacement receipt retained public native bytes and later final messages removed their predecessors. The scanner rejected a noncanonical selection in a two-message turn.",
-    "fingerprint": "e847928f7a5014f07396845a15e2317a67b221cd1b0b61fddabc469664e1c748"
+    "evidence": "Native tests reproduced finished, interrupted, and changed turns. The synthetic reader showed public text alone first and supplied a PDF only for the matching attachment request. Removing the source withheld the attachment.",
+    "fingerprint": "1569648681b5379dd99e0e16bbe502c98146905c1b5debd5e3ada7962fa92b22"
   },
   "summary.verify": {
     "assessment": "supported",
     "date": "2026-12-18",
-    "evidence": "The built 0.6.13 CLI accepted a verified one-turn request padded to exactly 2 MiB and rejected a byte more. It rejected counts 0 and 8193, and gave an unavailable verdict for a well-shaped 8192-entry request against one turn. The Rust CLI suite verified a two-turn prefix, rejected a swap and changed bytes including over-limit media, and preserved the earlier valid prefix without returning text.",
-    "fingerprint": "9465b888e0b8648dba9ba5318e8ef068d32a36b76a1dc9180813d998d9d09437"
+    "evidence": "The 0.6.14 executable accepted a matching 2 MiB request with only a verified count and rejected one extra byte. A changed source became unavailable. The integrated multi-turn test rejected reordered revisions.",
+    "fingerprint": "a71a1748c7a4fbc93ecebde664fb7783e929291534e79d9d3eeacb153ad0cabe"
   },
   "sync.database": {
     "assessment": "supported",
-    "date": "2026-12-14",
-    "evidence": "Trail 0.6.7 created the 0600 index under a temporary XDG_DATA_HOME in WAL mode. With that variable absent it used the temporary home under .local/share. TRAIL_DB selected a separate index. An explicit --db took priority.",
-    "fingerprint": "6f1efaaffcf5b37d77c58f3d8b41901772009abb95e0c920413d927e81cdb3d8"
+    "date": "2026-12-18",
+    "evidence": "On macOS the default, XDG_DATA_HOME, TRAIL_DB, and explicit --db paths each created a private mode 0600 WAL database. The Windows branch restricts the owner and access list, checks sidecars, and rejects redirects. Its negative tests compiled against bundled SQLite for Windows.",
+    "fingerprint": "b3695e845990cde84310e6f6bf0f07f194635da88aa84712e535e776bc06d67a"
   },
   "sync.privacy": {
     "assessment": "supported",
-    "date": "2026-12-14",
-    "evidence": "Trail 0.6.7 left the prompt and final answer null after a default sync and on-demand inspection. An explicit opt-in saved both. A default append and rebuild preserved only the first pair, leaving the new pair null. The parser replay and on-demand lookup tests passed at eef55bfe.",
-    "fingerprint": "6ba670c5023da6827046a00a22b770fb0f3fb66e9a1c79fe1d55a7e54d2305fc"
+    "date": "2026-12-18",
+    "evidence": "A synthetic Claude reply and PDF left the persistent prompt and final columns empty on 0.6.14. Reopening released the selected public reply and requested PDF separately. The export opt-in and checked rebuild tests passed.",
+    "fingerprint": "412f52d3ec558d414e0579d0623bdd25bb4e6692fe42af83b4755bccf04cefe6"
   },
   "sync.resume": {
     "assessment": "supported",

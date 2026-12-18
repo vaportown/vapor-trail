@@ -1497,6 +1497,63 @@
       "expect": ["fuel.buckets"],
       "expectBroken": []
     },
+    "targets.windows-arch": {
+      "path": ".github/workflows/release.yml",
+      "before": "- target: x86_64-pc-windows-msvc",
+      "after": "- target: i686-pc-windows-msvc",
+      "expect": [
+        "install.targets"
+      ]
+    },
+    "targets.windows-table": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "| Windows on x86-64 | `x86_64-pc-windows-msvc.exe` |",
+      "after": "| Windows on x86-64 | `i686-pc-windows-msvc.exe` |",
+      "expect": ["install.targets"]
+    },
+    "targets.windows-skip-check": {
+      "path": ".github/workflows/release.yml",
+      "before": "test -s trail-x86_64-pc-windows-msvc.exe",
+      "after": "echo trail-x86_64-pc-windows-msvc.exe",
+      "expect": [
+        "install.targets"
+      ]
+    },
+    "sync.private-permissions": {
+      "path": "src/windows/security.rs",
+      "before": "O:{owner}D:P(A;OICI;FA;;;{owner})",
+      "after": "O:{owner}D:P(A;OICI;FA;;;WD)",
+      "expect": [
+        "sync.database"
+      ]
+    },
+    "sync.sidecar-permissions": {
+      "path": "src/windows.rs",
+      "before": "security::private(&file, false)?;\n    Ok(Database {",
+      "after": "let _ = security::private(&file, false);\n    Ok(Database {",
+      "expect": [
+        "sync.database"
+      ]
+    },
+    "replay.windows-named-id": {
+      "path": "src/windows.rs",
+      "before": "self.volume == named.volume && self.id == named.id",
+      "after": "self.volume == named.volume",
+      "expect": [
+        "history.prompts",
+        "replay.source",
+        "summary.revision",
+        "summary.turn",
+        "summary.verify"
+      ]
+    },
+    "replay.windows-inspection": {
+      "path": "src/windows.rs",
+      "before": "if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {",
+      "after": "if false {",
+      "expect": ["history.prompts", "replay.source", "summary.revision", "summary.turn", "summary.verify"]
+    },
     "targets.drop-arm": {
       "path": ".github/workflows/release.yml",
       "before": "- target: aarch64-unknown-linux-musl",

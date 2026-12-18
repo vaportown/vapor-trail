@@ -453,7 +453,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "vapor-trail"
-version = "0.6.13"
+version = "0.6.14"
 dependencies = [
  "base64",
  "clap",
@@ -468,6 +468,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "socket2",
+ "windows-sys",
 ]
 
 [[package]]

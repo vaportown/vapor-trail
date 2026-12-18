@@ -3,8 +3,6 @@
 
 //! The `trail` command-line contract: output, exit status, atomic batches, and installation.
 
-#![cfg(unix)]
-
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
@@ -24,7 +22,11 @@ impl Scratch {
         Scratch(dir)
     }
     fn db(&self) -> String {
-        self.0.join("trail.sqlite3").to_string_lossy().into_owned()
+        #[cfg(unix)]
+        let folder = self.0.clone();
+        #[cfg(windows)]
+        let folder = self.0.join("private");
+        folder.join("trail.sqlite3").to_string_lossy().into_owned()
     }
 }
 
@@ -38,6 +40,7 @@ fn trail(home: &Path, args: &[&str], stdin: &[u8]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_trail"))
         .args(args)
         .env("HOME", home)
+        .env("USERPROFILE", home)
         .env_remove("TRAIL_DB")
         .env_remove("XDG_DATA_HOME")
         .env_remove("XDG_CONFIG_HOME")
@@ -368,7 +371,10 @@ fn history_replays_only_requested_human_words_and_distinguishes_suppression_from
     let parked = home.0.join("temporarily-offline");
     fs::rename(&file, &parked).unwrap();
     assert_eq!(run(request.clone())["counts"]["unavailable"], 2);
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&parked, &file).unwrap();
+    #[cfg(windows)]
+    fs::hard_link(&parked, &file).unwrap();
     assert_eq!(run(request.clone())["counts"]["unavailable"], 2);
     fs::remove_file(&file).unwrap();
     fs::rename(&parked, &file).unwrap();
@@ -493,6 +499,7 @@ fn exchange_exports_require_opt_in_and_exclude_tool_payloads_and_mail() {
     assert!(rejected.stdout.is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn installs_exact_bytes_and_preserves_foreign_executable() {
     let s = Scratch::new();
@@ -668,7 +675,10 @@ fn completion_uses_only_a_successful_native_turn_and_its_original_time() {
     let physical = scratch.0.join("storage");
     fs::create_dir(&physical).unwrap();
     let home = Scratch(scratch.0.join("home"));
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&physical, &home.0).unwrap();
+    #[cfg(windows)]
+    fs::create_dir(&home.0).unwrap();
     let sessions = home.0.join(".codex/sessions");
     fs::create_dir_all(&sessions).unwrap();
     let path = sessions.join("rollout-progress.jsonl");
@@ -737,7 +747,6 @@ fn completion_uses_only_a_successful_native_turn_and_its_original_time() {
             .write_all(&encode(n).as_bytes()[encode(n - 1).len()..])
             .unwrap();
         if n == 5 {
-            use sha2::{Digest, Sha256};
             // Both physical files declare the same native identity and have identical content.
             let other = sessions.join("rollout-copy.jsonl");
             fs::copy(&path, &other).unwrap();
@@ -1017,6 +1026,7 @@ fn helper_usage_uses_the_same_price_basis_without_opening_an_index() {
     assert!(!price(&counts).status.success());
 }
 
+#[cfg(unix)]
 #[test]
 fn rates_cache_overlay_and_refresh_prices_command() {
     use serde_json::{json, Value};
@@ -1103,6 +1113,7 @@ fn rates_cache_overlay_and_refresh_prices_command() {
 }
 
 // spec[verify fuel.price.quarantine+2]
+#[cfg(unix)]
 #[test]
 fn refresh_prices_quarantines_corrupt_rates_and_keeps_last_valid_cache() {
     use serde_json::{json, Value};

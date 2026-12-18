@@ -137,11 +137,13 @@
     },
     "install.targets": {
       "maxAgeDays": 365,
-      "statement": "Trail publishes a verified executable for Apple silicon Macs and three Linux targets.",
+      "statement": "Trail publishes verified executables for Apple silicon Macs, Windows x86-64, and three Linux targets.",
       "sources": [
         {"path": ".github/workflows/release.yml", "range": {"start": "- target: x86_64-unknown-linux-gnu", "end": "os: macos-latest # cost-lint: native-surface"}},
         {"path": ".github/workflows/release.yml", "range": {"start": "if [ \"${{ matrix.musl }}\" = true ]; then", "end": "sh tools/smoke-linux-containers.sh \"$binary\" \"$version\""}},
         {"path": ".github/workflows/release.yml", "line": "cp \"$binary\" \"dist/trail-${{ matrix.target }}\""},
+        {"path": ".github/workflows/release.yml", "line": "Copy-Item -LiteralPath $binary -Destination \"dist/trail-$target.exe\""},
+        {"path": ".github/workflows/release.yml", "line": "test -s trail-x86_64-pc-windows-msvc.exe"},
         {"path": ".github/workflows/release.yml", "line": "sha256sum trail-* vapor_trail-*.whl > SHA256SUMS"},
         {"path": ".github/workflows/release.yml", "line": "bash ../tools/publish-release.sh \"$GITHUB_REF_NAME\" trail-* vapor_trail-*.whl SHA256SUMS"},
         {"path": "tools/publish-release.sh", "range": {"start": "for asset in \"$@\"; do", "end": "gh release edit \"$tag\" --draft=false"}}
@@ -149,6 +151,9 @@
       "targets": [
         {"path": "README.md", "quote": "tag=$(gh release view --repo vaportown/vapor-trail"},
         {"path": "README.md", "quote": "The [Homebrew formula]"},
+        {"path": "README.md", "quote": "| Windows on x86-64 |", "context": "line"},
+        {"path": "README.md", "quote": "On Windows, run these commands"},
+        {"path": "README.md", "quote": "$exe = \"trail-x86_64-pc-windows-msvc.exe\""},
         {"path": "README.md", "quote": "| Apple silicon Mac |", "context": "line"},
         {"path": "README.md", "quote": "| Linux on ARM64 |", "context": "line"},
         {"path": "README.md", "quote": "| Linux on x86-64, including", "context": "line"},
@@ -261,7 +266,7 @@
         {"path": "src/parser.rs", "range": {"start": "pub static MAIL: LazyLock<Regex> = LazyLock::new(|| {", "end": "LazyLock::new(|| Regex::new(r\"(?i)(?:^|[/\\\\._-])(?:inbox|protonmail|email|mail)(?:$|[/\\\\._-])\").unwrap());"}},
         {"path": "src/index.rs", "line": "if !matches!(name.as_str(), \"tool-results\" | \"file-history\" | \"debug\" | \"memory\") && !MAIL_PATH.is_match(&name) {"},
         {"path": "src/index.rs", "line": "&& !MAIL_PATH.is_match(&name)"},
-        {"path": "src/index.rs", "range": {"start": "if fs::metadata(&root).map(|m| m.is_file()).unwrap_or(false) {", "end": "out.push(root);"}},
+        {"path": "src/index.rs", "range": {"start": "if path_metadata(&root).map(|m| m.is_file()).unwrap_or(false) {", "end": "out.push(root);"}},
         {"path": "src/index.rs", "line": "state.insert(\"mail_path\".into(), Value::Bool(MAIL_PATH.is_match(&parent)));"},
         {"path": "src/parser.rs", "range": {"start": "let cwd = p.get(\"cwd\");", "end": "self.s.insert(\"own\".into(), Value::String(key_of(native)));"}},
         {"path": "src/parser.rs", "range": {"start": "let cwd = row.get(\"cwd\");", "end": "self.s.insert(\"own\".into(), Value::String(key(&[sid])));"}},
@@ -509,7 +514,11 @@
         {"path": "src/cli.rs", "line": ".arg(opt(\"db\"))"},
         {"path": "src/cli.rs", "line": "libc::umask(0o077);"},
         {"path": "src/cli.rs", "range": {"start": "let path = s(&matches, \"db\")", "end": ".unwrap_or_else(database_path);"}},
-        {"path": "src/index.rs", "line": "match fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&candidate) {"},
+        {"path": "src/index.rs", "line": "let created = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&candidate);"},
+        {"path": "src/index.rs", "line": "_guard = crate::windows::database(&path, true)?;"},
+        {"path": "src/windows/security.rs", "range": {"start": "fn descriptor() -> io::Result<Local> {", "end": "Ok(Local(result))"}},
+        {"path": "src/windows/security.rs", "range": {"start": "pub(super) fn private(file: &File, directory: bool) -> io::Result<()> {", "end": "|| (directory && flags & inheritable != inheritable)"}},
+        {"path": "src/windows.rs", "range": {"start": "pub(crate) fn database(path: &Path, create: bool) -> Result<Database> {", "end": "Ok(Database {"}},
         {"path": "src/index.rs", "range": {"start": "if mode.is_some_and(|m| m & 0o077 != 0) {", "end": "fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;"}},
         {"path": "src/index.rs", "line": "db.query_row(\"PRAGMA journal_mode=WAL\", [], |_| Ok(()))?;"}
       ],
@@ -585,6 +594,12 @@
         {"path": "src/history.rs", "range": {"start": "pub(crate) fn locate(source: &Source, provided: Option<PathBuf>) -> Option<PathBuf> {", "end": "let tmp = index::open_db(\":memory:\").ok()?;"}},
         {"path": "src/history.rs", "range": {"start": "index::read_selected(&tmp, &s.harness, &path, ids, mode, prefix).ok()?;", "end": "(live.key == s.key).then_some((tmp, matches))"}},
         {"path": "src/index.rs", "line": "if mode != TextRead::Normal && size > crate::history::MAX_SOURCE_BYTES {"},
+        {"path": "src/index.rs", "line": "if !revision.unchanged(&path, &f, mode == TextRead::Normal)? {"},
+        {"path": "src/windows.rs", "range": {"start": "fn component(path: &Path) -> io::Result<(File, fs::Metadata)> {", "end": "Ok(component(path)?.1)"}},
+        {"path": "src/windows.rs", "range": {"start": "pub(crate) fn directories(path: &Path, create: bool) -> io::Result<Vec<File>> {", "end": "Ok(held)"}},
+        {"path": "src/windows.rs", "range": {"start": "pub(crate) fn source(path: &Path) -> io::Result<File> {", "end": "Ok(file)"}},
+        {"path": "src/windows.rs", "range": {"start": "pub(crate) fn read(file: &File) -> io::Result<Self> {", "end": "changed: times.ChangeTime,"}},
+        {"path": "src/windows.rs", "range": {"start": "pub(crate) fn unchanged(&self, path: &Path, open: &File, allow_append: bool) -> io::Result<bool> {", "end": "&& (self == &named || (allow_append && self.volume == named.volume && self.id == named.id && self.length < named.length)))"}},
         {"path": "src/index.rs", "line": "if mode != TextRead::Normal && !history_source_unchanged(&path, &f, &info)? {"}
       ],
       "review": "Try a source at 128 MiB and one above the limit. Check identity, size, and cursor changes before and after replay."

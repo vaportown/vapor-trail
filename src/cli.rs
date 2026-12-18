@@ -5,13 +5,17 @@
 
 use crate::error::{value, Error, Result};
 use crate::index::{self, ExportArgs, Filters, SyncArgs, SyncOptions};
+#[cfg(unix)]
+use crate::install;
 use crate::py::{self, object};
-use crate::{approvals, badge, install, mission, plans, quota, status, tasks};
+use crate::{approvals, badge, mission, plans, quota, status, tasks};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use rusqlite::Connection;
 use serde_json::Value;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LICENSE: &str = include_str!("../LICENSE");
@@ -108,7 +112,7 @@ pub fn command() -> Command {
             .arg(opt("until").value_name("YYYY-MM-DD").help("exclusive UTC day"))
             .arg(opt("project"))
     };
-    Command::new("trail")
+    let cmd = Command::new("trail")
         .about("Local transcripts, model fuel and account forecasts")
         .disable_version_flag(true)
         .infer_long_args(true)
@@ -261,11 +265,13 @@ pub fn command() -> Command {
                 .arg(opt("theme").value_parser(["dark", "paper"]).default_value("dark"))
                 .arg(flag("markdown").help("print Markdown snippet ready for README.md"))
                 .arg(flag("json")),
-        )
-        .subcommand(sub(
-            "refresh-prices",
-            "fetch the latest models.dev reference rates into the local cache",
-        ))
+        );
+    #[cfg(unix)]
+    let cmd = cmd.subcommand(sub(
+        "refresh-prices",
+        "fetch the latest models.dev reference rates into the local cache",
+    ));
+    let cmd = cmd
         .subcommand(sub(
             "licenses",
             "print the licenses for Vapor Trail and its bundled models.dev prices",
@@ -339,21 +345,22 @@ pub fn command() -> Command {
             sub("approvals", "list Vapor approval requests as vapor.approval trail events")
                 .arg(opt("session").help("Vapor session ID"))
                 .arg(flag("all").help("every recorded state, not only the latest")),
+        );
+    #[cfg(unix)]
+    let cmd = cmd.subcommand(
+        sub("install", "install this verified release binary and optionally schedule indexing")
+            .arg(opt("sha256").required(true).help("trusted release asset digest"))
+            .arg(opt("prefix").help("installation prefix, defaults to ~/.local"))
+            .arg(flag("background").help("schedule metadata-only indexing every 15 minutes")),
+    );
+    cmd.subcommand(
+        sub(
+            "parity-call",
+            "call one library function with JSON arguments from stdin (test harness)",
         )
-        .subcommand(
-            sub("install", "install this verified release binary and optionally schedule indexing")
-                .arg(opt("sha256").required(true).help("trusted release asset digest"))
-                .arg(opt("prefix").help("installation prefix, defaults to ~/.local"))
-                .arg(flag("background").help("schedule metadata-only indexing every 15 minutes")),
-        )
-        .subcommand(
-            sub(
-                "parity-call",
-                "call one library function with JSON arguments from stdin (test harness)",
-            )
-            .hide(true)
-            .arg(Arg::new("function").required(true)),
-        )
+        .hide(true)
+        .arg(Arg::new("function").required(true)),
+    )
 }
 
 fn s(m: &ArgMatches, k: &str) -> Option<String> {
@@ -654,6 +661,7 @@ where
         let _ = e.print();
         return 2;
     };
+    #[cfg(unix)]
     // SAFETY: umask has no preconditions.
     unsafe {
         libc::umask(0o077);
@@ -661,10 +669,17 @@ where
     let result = if name == "licenses" {
         write!(out, "{}\n{}", LICENSE, LICENSE_MODELS_DEV).map_err(Error::from)
     } else if name == "refresh-prices" {
-        let db_path = s(&matches, "db")
-            .map(|p| index::normalize(Path::new(&p)))
-            .unwrap_or_else(|| PathBuf::from(database_path()));
-        crate::pricing::refresh_rates_cache_for_db(5, Some(&db_path)).and_then(|report| print(&mut out, &report))
+        #[cfg(unix)]
+        {
+            let db_path = s(&matches, "db")
+                .map(|p| index::normalize(Path::new(&p)))
+                .unwrap_or_else(|| PathBuf::from(database_path()));
+            crate::pricing::refresh_rates_cache_for_db(5, Some(&db_path)).and_then(|report| print(&mut out, &report))
+        }
+        #[cfg(windows)]
+        {
+            unreachable!("Unix-only command")
+        }
     } else if name == "session-waits" && sub.get_flag("events-page") {
         crate::session_waits::host(
             std::io::stdin().lock(),
@@ -682,14 +697,21 @@ where
         let path = s(&matches, "db").unwrap_or_else(database_path);
         parity_call(&path, sub.get_one::<String>("function").unwrap(), &mut out)
     } else if name == "install" {
-        install::command(
-            &install::InstallArgs {
-                sha256: s(sub, "sha256").unwrap(),
-                prefix: s(sub, "prefix"),
-                background: sub.get_flag("background"),
-            },
-            &mut out,
-        )
+        #[cfg(unix)]
+        {
+            install::command(
+                &install::InstallArgs {
+                    sha256: s(sub, "sha256").unwrap(),
+                    prefix: s(sub, "prefix"),
+                    background: sub.get_flag("background"),
+                },
+                &mut out,
+            )
+        }
+        #[cfg(windows)]
+        {
+            unreachable!("Unix-only command")
+        }
     } else {
         let path = s(&matches, "db")
             .map(|p| index::path_str(&index::normalize(Path::new(&p))))
@@ -726,6 +748,7 @@ fn arg_str(a: &Value, k: &str) -> Option<String> {
 /// Run one library function on an existing database, for the differential test harness.
 fn parity_call(path: &str, function: &str, out: &mut dyn Write) -> Result<()> {
     // Keep parity tests deterministic against the bundled rates only.
+    #[cfg(unix)]
     crate::pricing::disable_rates_cache();
     // A test hook that skips open_db's checks for non-Trail fixtures; refuse it outside the harness.
     if std::env::var_os("TRAIL_PARITY_HARNESS").is_none_or(|v| v != "1") {

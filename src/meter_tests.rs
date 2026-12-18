@@ -714,6 +714,7 @@ fn reason_incomplete_source() {
     assert_eq!(receipt(&db, &path, 0)["reason"], json!("incomplete_source"));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_linked_workers_folder_fails_before_the_session_is_read() {
     // Two checks fail: the session is still being written, or names another session, and

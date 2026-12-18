@@ -11,7 +11,7 @@ env:
   REFERENCE_COMMIT: 297550991169232bce21b1fbb0f237a54730397e
 jobs:
   # "Check Trail" is the check the main branch requires. It passes only when the glibc
-  # checks, musl qualification and reproducibility, macOS and Windows input tests pass.
+  # checks, musl qualification and reproducibility, macOS and Windows reader tests pass.
   required:
     name: Check Trail
     needs: [check, musl, musl-reproducible, macos, windows]
@@ -68,6 +68,7 @@ jobs:
           cmp target/release/trail "$RUNNER_TEMP/trail-first"
           target/release/trail --version
           python3 -I tools/test-standard-input.py target/release/trail
+          python3 -I tools/test-indexed-reader.py target/release/trail
           target/release/trail --db "$RUNNER_TEMP/trail.sqlite3" baseline > /dev/null
           target/release/trail --db "$RUNNER_TEMP/trail.sqlite3" badge --markdown | grep -Fq "https://vapor.town/api/trail/badge.svg?"
           python3 -I tools/build-wheel.py --binary target/release/trail --target x86_64-unknown-linux-gnu --version 0.2.1 --out-dir "$RUNNER_TEMP/wheels"
@@ -325,7 +326,7 @@ jobs:
           done
 
   windows:
-    name: Test the Windows x86-64 standard input commands
+    name: Test the Windows x86-64 index, reader, and standard input commands
     runs-on: windows-2025 # cost-lint: native-surface
     timeout-minutes: 10
     steps:
@@ -337,12 +338,14 @@ jobs:
           components: clippy
       - name: Lint the Windows build
         run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Test the portable library
-        run: cargo test --locked --lib
-      - name: Build the Windows preview
-        run: cargo build --locked --bin trail
-      - name: Expand chapters, check receipts, and refuse indexed commands
-        run: python -I tools/test-standard-input.py target/debug/trail.exe
+      - name: Test the library and the indexed CLI
+        run: cargo test --locked
+      - name: Build the Windows release executable
+        run: cargo build --release --locked --bin trail
+      - name: Expand chapters and check receipts without opening an index
+        run: python -I tools/test-standard-input.py target/release/trail.exe
+      - name: Check private storage, source identity, and withdrawal
+        run: python -I tools/test-indexed-reader.py target/release/trail.exe
 
   macos:
     name: Test on macOS
