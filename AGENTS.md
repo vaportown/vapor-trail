@@ -43,7 +43,7 @@ cumulus spec check --verify-pin ../vapor-spec --diff-base origin/main
 ```
 
 <!-- watch[review.spec] -->
-Before pushing, also run `VAPOR_SPEC_DIR=../vapor-spec sh ../vapor-spec/tool/ci-check.sh origin/main`. It runs the checker from the commit in `.spec/lock.json`.
+Before pushing, also run `VAPOR_SPEC_REQUIRE_LEDGER=true VAPOR_SPEC_DIR=../vapor-spec sh ../vapor-spec/tool/ci-check.sh origin/main`. It runs the checker from the commit in `.spec/lock.json`. Stage the changed files and run `cumulus spec ledger --tighten` to record newly verified statements and lower counts. Review the ledger diff. CI rejects a missing gain or the removal of a verified statement from the base ledger.
 
 ## Verification commands
 

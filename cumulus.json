@@ -8,10 +8,11 @@
         {"path": ".spec/index.json", "pointer": "/statements/trail.event.vapor-text/status", "equals": "proposed"},
         {"path": ".spec/index.json", "pointer": "/statements/trail.event.vapor-text/text"},
         {"path": ".spec/lock.json", "pointer": "/commit"},
+        {"path": ".github/workflows/check.yml", "line": "require-ledger: 'true'"},
         {"path": ".github/workflows/check.yml", "line": "pull_request:"},
         {"path": ".github/workflows/check.yml", "range": {"start": "on:", "end": "permissions:"}},
         {"path": ".github/workflows/check.yml", "range": {"start": "check:", "end": "- name: Install Cumulus"}},
-        {"path": ".github/workflows/check.yml", "line": "uses: vaportown/vapor-spec@28011742f54a70034dc5a91e240535ba237aa0bc # main 2026-12-10"}
+        {"path": ".github/workflows/check.yml", "line": "uses: vaportown/vapor-spec@5dcc97e812393c90ec67b0453aada4634b792734 # main 2026-12-19"}
       ],
       "targets": [
         {"path": "AGENTS.md", "quote": "CI runs the spec check", "context": "line"}

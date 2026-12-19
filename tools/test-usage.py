@@ -77,28 +77,50 @@ def exercise(binary, home):
             wanted = [None, expected] if isinstance(expected, str) else [expected, None]
             record(f"{step}/{name}", [result[field], result.get("reason")], wanted)
 
+    # spec[verify fuel.turn.recorded]
+    def turns(step, expected):
+        with closing(sqlite3.connect(database)) as db:
+            ids = db.execute("SELECT id FROM exchanges ORDER BY started,rowid").fetchall()
+        reports = [run("turn-fuel", ident) for ident, in ids]
+        record(f"{step}/turns", [[r["granularity"], r["microfuel"]] for r in reports],
+               [["turn", amount * 1_000_000] for amount in expected])
+
     # The two edge records keep the edit outside both cursor anchors. At
     # $10/M input and $50/M output, each unedited call costs 300 fuel.
     def history(units):
         return turn(1) + turn(2, units) + turn(3)
 
-    original = history(1)
-    source.write_bytes(original)
+    def correct(contents):
+        stamp = source.stat()
+        source.write_bytes(contents)
+        os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        changed = source.stat()
+        if (stamp.st_size, stamp.st_mtime_ns) != (changed.st_size, changed.st_mtime_ns):
+            raise ValueError("could not reproduce a correction with unchanged metadata")
+
+    source.write_bytes(history(1))
     read("initial", 900_000_000)
-    stamp = source.stat()
-    source.write_bytes(history(2))
-    os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-    changed = source.stat()
-    if (stamp.st_size, stamp.st_mtime_ns) != (changed.st_size, changed.st_mtime_ns):
-        raise ValueError("could not reproduce a correction with unchanged metadata")
+    turns("initial", [300, 300, 300])
+    correct(history(2))
     read("corrected", 1_100_000_000)
+    turns("corrected", [300, 500, 300])
     appended = history(1) + turn(4)
     source.write_bytes(appended)
     read("corrected-and-appended", 1_200_000_000)
+    turns("corrected-and-appended", [300, 300, 300, 300])
     source.write_bytes(appended[:-1] + b" ")
     read("partial", "incomplete_source")
     source.write_bytes(appended)
     read("restored", 1_200_000_000)
+    turns("restored", [300, 300, 300, 300])
+    # Shift 200 fuel between interior turns. Neither the total nor the
+    # cursor anchors can distinguish these histories.
+    correct(history(2) + turn(4))
+    read("second", 1_400_000_000)
+    turns("second", [300, 500, 300, 300])
+    correct(turn(1) + turn(2) + turn(3, 2) + turn(4))
+    read("third", 1_400_000_000)
+    turns("third", [300, 300, 500, 300])
 
     source.write_bytes(turn(1, reply="Subject: sample"))
     database = folder / "metadata.sqlite3"

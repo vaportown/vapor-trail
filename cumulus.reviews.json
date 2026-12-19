@@ -109,9 +109,9 @@
   },
   "release.citation": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "Cargo.toml, Cargo.lock, CITATION.cff and the locked release executable all identify 0.6.15. The citation has the planned UTC date of 2026-12-18. The parser revision check passed against v0.6.14.",
-    "fingerprint": "5e4e36631618c10b9fd4a804f8bcabeda5ecf89679e4d189d51bd808f590f959"
+    "date": "2026-12-19",
+    "evidence": "Cargo.toml and Cargo.lock identify 0.6.16. The locked release binary prints vapor-trail 0.6.16. CITATION.cff names that version and the planned publication date of 2026-12-19 UTC. The release workflow compares the tag with the package version.",
+    "fingerprint": "4094e08df364cb860d3aed6972f5eed22decbef1f8de95defe1f920765577f08"
   },
   "replay.source": {
     "assessment": "supported",
@@ -145,9 +145,9 @@
   },
   "review.spec": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "At 6fcc6966 the proposed statement counts the person’s prompt and excludes added context. The action at 28011742 runs the locked checker after full checkout on every pull request. Errors fail the required glibc job. Both checks passed locally and rejected a copy with only the lock commit changed to 7122a2a. Tests detect dropping or filtering pull requests.",
-    "fingerprint": "8c9d7df702a602d5cf8f8d92ae174220a6384e497275cd499542d972d090a5ac"
+    "date": "2026-12-19",
+    "evidence": "I read trail.event.vapor-text at 6fcc6966. It remains proposed and distinguishes the person’s prompt from context added by Vapor. I compared the local index to that commit in a trusted clone and ran the action from 5dcc97e8 with the required ledger option. The new turn-fuel test failed without a ledger row and passed after tightening. The action passes the pull request base to the checker at the locked commit.",
+    "fingerprint": "ecfb675b9e6398d1ea02d997aa5638e63004bf2084d369d7b8a05730d650c190"
   },
   "summary.revision": {
     "assessment": "supported",
