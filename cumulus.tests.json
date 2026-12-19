@@ -703,14 +703,14 @@
     },
     "spec.ci-remove": {
       "path": ".github/workflows/check.yml",
-      "before": "      - name: Check names and citations against the pinned spec\n        uses: vaportown/vapor-spec@28011742f54a70034dc5a91e240535ba237aa0bc # main 2026-12-10\n",
+      "before": "      - name: Check names and citations against the pinned spec\n        uses: vaportown/vapor-spec@5dcc97e812393c90ec67b0453aada4634b792734 # main 2026-12-19\n",
       "after": "",
       "expect": ["review.spec"],
       "expectBroken": ["review.spec"]
     },
     "spec.ci-repin": {
       "path": ".github/workflows/check.yml",
-      "before": "vapor-spec@28011742f54a70034dc5a91e240535ba237aa0bc",
+      "before": "vapor-spec@5dcc97e812393c90ec67b0453aada4634b792734",
       "after": "vapor-spec@main",
       "expect": ["review.spec"],
       "expectBroken": ["review.spec"]
@@ -812,6 +812,13 @@
       "before": "cumulus spec check --verify-pin ../vapor-spec",
       "after": "cumulus spec check",
       "expect": ["review.spec"]
+    },
+    "spec.ledger-floor": {
+      "path": ".github/workflows/check.yml",
+      "before": "require-ledger: 'true'",
+      "after": "require-ledger: 'false'",
+      "expect": ["review.spec"],
+      "expectBroken": ["review.spec"]
     },
     "spec.pre-push": {
       "kind": "document",
@@ -1750,8 +1757,15 @@
     },
     "cursor.ack-reader": {
       "path": "parser-revision.ack",
-      "before": "Vapor 0.7.8 bundles Trail 0.3.0",
-      "after": "Vapor 0.7.7 bundles Trail 0.3.0",
+      "before": "Vapor 0.7.77 bundles Trail 0.6.16",
+      "after": "Vapor 0.7.76 bundles Trail 0.6.16",
+      "expect": ["index.revision"]
+    },
+    "cursor.upgrade-order": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "upgrade to Vapor 0.7.77 before syncing",
+      "after": "upgrade to Vapor 0.7.77 after syncing",
       "expect": ["index.revision"]
     },
     "cursor.old-reader": {

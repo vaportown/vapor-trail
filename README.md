@@ -61,7 +61,7 @@ foreach ($asset in @($exe, "SHA256SUMS")) {
 **Before sharing an index with Vapor**, use the Trail binary bundled with your host. Run `vapor trail --version` to identify it. Test a standalone release against a separate database with `trail --db PATH`.
 
 <!-- watch[index.revision] -->
-This source build writes parser revision 6. On the next sync, Trail reads older sources again. Totals can fall when a final reply matches the mail filter. Trail 0.6.15 and the reader bundled with Vapor 0.7.75 refuse to sync those sources after the upgrade.
+If you share an index with Vapor, upgrade to Vapor 0.7.77 before syncing it with Trail 0.6.16. Trail writes parser revision 6 and reads older sources again on the next sync. Totals can fall when a final reply matches the mail filter. Trail 0.6.15 and the reader bundled with Vapor 0.7.76 refuse to sync those sources after the upgrade.
 
 The [Homebrew formula](https://github.com/vaportown/homebrew-tap/blob/main/Formula/vapor-trail.rb) can lag behind the GitHub release. Check the version before choosing this installation path.
 

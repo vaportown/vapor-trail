@@ -6,6 +6,7 @@
   "verified": [
     "fuel.price.basis",
     "fuel.price.quarantine",
+    "fuel.turn.recorded",
     "summary.chapter.same-call",
     "summary.media.context",
     "summary.media.extract",

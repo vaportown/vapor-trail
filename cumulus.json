@@ -8,10 +8,11 @@
         {"path": ".spec/index.json", "pointer": "/statements/trail.event.vapor-text/status", "equals": "proposed"},
         {"path": ".spec/index.json", "pointer": "/statements/trail.event.vapor-text/text"},
         {"path": ".spec/lock.json", "pointer": "/commit"},
+        {"path": ".github/workflows/check.yml", "line": "require-ledger: 'true'"},
         {"path": ".github/workflows/check.yml", "line": "pull_request:"},
         {"path": ".github/workflows/check.yml", "range": {"start": "on:", "end": "permissions:"}},
         {"path": ".github/workflows/check.yml", "range": {"start": "check:", "end": "- name: Install Cumulus"}},
-        {"path": ".github/workflows/check.yml", "line": "uses: vaportown/vapor-spec@28011742f54a70034dc5a91e240535ba237aa0bc # main 2026-12-10"}
+        {"path": ".github/workflows/check.yml", "line": "uses: vaportown/vapor-spec@5dcc97e812393c90ec67b0453aada4634b792734 # main 2026-12-19"}
       ],
       "targets": [
         {"path": "AGENTS.md", "quote": "CI runs the spec check", "context": "line"}
@@ -209,8 +210,8 @@
       "sources": [
         {"path": "src/index.rs", "line": "pub const PARSER_REVISION: i64 = 6;"},
         {"path": "src/index.rs", "line": "if state_number(state, \"parser_revision\").unwrap_or(0.0) > limits().1 as f64 {"},
-        {"path": "parser-revision.ack", "line": "5"},
-        {"path": "parser-revision.ack", "line": "Vapor 0.7.8 bundles Trail 0.3.0, which reads sources indexed at parser revision 5."},
+        {"path": "parser-revision.ack", "line": "6"},
+        {"path": "parser-revision.ack", "line": "Vapor 0.7.77 bundles Trail 0.6.16, which reads sources indexed at parser revision 6."},
         {"path": "src/index.rs", "line": "(LINE_LIMIT, PARSER_REVISION)"},
         {"path": "src/index.rs", "line": "let was_checked = checked_cursor(&prior_state)?;"},
         {"path": "src/index.rs", "line": "|| stored_revision != parser_revision as f64"},
@@ -220,7 +221,7 @@
         {"path": "tools/parser-revision-guard.py", "line": "VAPOR_RELEASE = re.compile(r\"\\bVapor v?\\d+\\.\\d+(?:\\.\\d+)?\\b\")"},
         {"path": "tools/parser-revision-guard.py", "range": {"start": "if now == before:", "end": "if len(lines) < 2 or lines[0].strip() != str(now) or not VAPOR_RELEASE.search(lines[1]):"}}
       ],
-      "mentions": ["parser revision", "Vapor 0.7.75", "PARSER_REVISION"],
+      "mentions": ["parser revision", "Vapor 0.7.76", "Vapor 0.7.77", "PARSER_REVISION"],
       "review": "Check the previous reader, the host that bundles the new reader, and source cursor tests. Keep the release guard and the guidance on separate databases in sync."
     },
     "index.schema": {

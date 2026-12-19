@@ -48,7 +48,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check names and citations against the pinned spec
-        uses: vaportown/vapor-spec@28011742f54a70034dc5a91e240535ba237aa0bc # main 2026-12-10
+        uses: vaportown/vapor-spec@5dcc97e812393c90ec67b0453aada4634b792734 # main 2026-12-19
+        with:
+          require-ledger: 'true'
       - name: Install Cumulus
         uses: vaportown/cumulus@54335460ec7aa3dd6eb0f13f19bc8f874fbb2f8b # v0.13.0
       - name: Test which instructions a source edit affects
