@@ -35,7 +35,10 @@ def exercise(binary, home):
     for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
         env[key] = str(home)
     source = home / (SESSION + ".jsonl")
-    database = home / "index.sqlite3"
+    # On Windows the database folder must have the private access list Trail
+    # creates. Let the first command create it inside the temporary profile.
+    folder = home / "private"
+    database = folder / "index.sqlite3"
     manifest = json.dumps({"started_at_secs": 0, "sources": [
         {"harness": "claude", "id": SESSION, "path": str(source)},
     ]}).encode()
@@ -43,7 +46,9 @@ def exercise(binary, home):
 
     def run(*args, body=b""):
         result = subprocess.run([binary, "--db", database, *args], cwd=home, env=env, input=body,
-                                capture_output=True, check=True, timeout=15)
+                                capture_output=True, timeout=15)
+        if result.returncode:
+            raise ValueError(f"{args[0]} exited {result.returncode}: {result.stderr.decode(errors='replace')}")
         return json.loads(result.stdout)
 
     def record(step, actual, expected):
@@ -96,9 +101,9 @@ def exercise(binary, home):
     read("restored", 1_200_000_000)
 
     source.write_bytes(turn(1, reply="Subject: sample"))
-    database = home / "metadata.sqlite3"
+    database = folder / "metadata.sqlite3"
     sync("fresh")
-    database = home / "retained.sqlite3"
+    database = folder / "retained.sqlite3"
     sync("opt-in", "--include-text")
     stamp = source.stat()
     os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 2_000_000_000))
