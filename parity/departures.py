@@ -25,7 +25,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-PARSER_REVISION = 5  # src/index.rs PARSER_REVISION
+PARSER_REVISION = 6  # src/index.rs PARSER_REVISION
 BASIS = "models.dev/2026-12-13/standard-text-v1"  # src/pricing.rs BASIS
 HANDBACK_TOOLS = ("SubagentHandback", "StructuredOutput")  # src/parser.rs HANDBACK_TOOLS
 # Vapor's prompts, as src/parser.rs own_words matches them.
@@ -393,7 +393,7 @@ def receipt(modules, db, manifest):
     def sync_file(db, harness, path):
         # Compute the expected price and reason on a scratch copy, independently
         # of the cursor comparisons on the two persistent fixture databases.
-        return _read_receipt(index, raw_sync, db, harness, path, rebuild=True)
+        return raw_sync(db, harness, path, rebuild=True)
 
     def unsettled(reason):
         return {"microfuel": None, "reason": reason}
@@ -565,14 +565,44 @@ def _model_less_codex():
             _codex("event_msg", {"type": "task_complete", "turn_id": "t1"}, 4)]
 
 
+def _reply_exclusion(modules):
+    """Inspect final replies even when 0.1 would skip them. Honor the retention choice."""
+    index = modules["index"]
+    from trail.parser import MAIL
+    original = index.Decoder
+
+    class ReplyDecoder(original):
+        @property
+        def keep_text(self):
+            # 0.1 skips decoding the final text when this flag is false.
+            return True
+
+        @keep_text.setter
+        def keep_text(self, value):
+            self.retain_final = value
+
+        def activity(self, stamp, status=None, final=None):
+            if not self.retain_final and not (final and MAIL.search(final)):
+                final = None
+            return super().activity(stamp, status, final)
+
+    index.Decoder = ReplyDecoder
+    return lambda: setattr(index, "Decoder", original)
+
+
 DONE = [{"type": "text", "text": "Done."}]
 HANDBACK = [{"type": "tool_use", "id": "h1", "name": "SubagentHandback", "input": {}}]
 # id, why, install (None for the receipt), fixture files [(harness, path, rows)]
 DEPARTURES = [
-    ("parser-revision-5",
-     "Raising PARSER_REVISION makes databases indexed at revision 4 re-read their sources with the fixed "
-     "decoder; sources.state records revision 5, and the schema version is 5.",
+    ("parser-revision-6",
+     "Sources indexed before parser revision 6 are read again on sync. The schema version is 5.",
      _revision, [("codex", "rollout-fixture.jsonl", _model_less_codex()[:3])]),
+    ("reply-exclusion",
+     "An exchange whose final reply matches the mail filter is excluded even without retained text.",
+     _reply_exclusion,
+     [("claude", "s-fixture.jsonl", [
+         _claude("user", 1, {"role": "user", "content": "Draft one section"}),
+         _claude("assistant", 2, _reply("m1", "end_turn", [{"type": "text", "text": "Subject: sample"}]))])]),
     ("codex-receipt-model",
      "A Codex token_usage_record without a model takes the model the current turn context named, when the "
      "record carries that turn_id; 0.1 stored every model-less receipt as unknown.",
@@ -644,33 +674,6 @@ DEPARTURES = [
 ]
 
 
-def _read_receipt(index, sync, db, harness, path, rebuild):
-    """Let 0.1 inspect the final reply for mail, keeping its per-exchange retention choice."""
-    from trail.parser import MAIL
-    original = index.Decoder
-
-    class ReceiptDecoder(original):
-        @property
-        def keep_text(self):
-            # 0.1 skips decoding the final text when this flag is false.
-            return True
-
-        @keep_text.setter
-        def keep_text(self, value):
-            self.retain_final = value
-
-        def activity(self, stamp, status=None, final=None):
-            if not self.retain_final and not (final and MAIL.search(final)):
-                final = None
-            return super().activity(stamp, status, final)
-
-    index.Decoder = ReceiptDecoder
-    try:
-        return sync(db, harness, path, rebuild=rebuild)
-    finally:
-        index.Decoder = original
-
-
 def _receipt_sync(index, db, harness, path):
     """Compute the expected cursor from the fixture bytes, independently of the Rust reader."""
     src = index.key(harness, str(path.absolute()))
@@ -686,7 +689,7 @@ def _receipt_sync(index, db, harness, path):
         # Ask 0.1 to resume an unfinished record even if the timestamp matches.
         db.execute("UPDATE sources SET mtime=NULL WHERE src=?", (src,))
         db.commit()
-    result = _read_receipt(index, index.sync_file, db, harness, path, rebuild)
+    result = index.sync_file(db, harness, path, rebuild=rebuild)
     row = db.execute(query, (src,)).fetchone()
     if row and result[0] != "unchanged":
         state = json.loads(row["state"])

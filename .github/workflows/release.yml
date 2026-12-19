@@ -83,6 +83,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -I tools/test-indexed-reader.py $binary
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I tools/test-usage.py $binary
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Path dist | Out-Null
           Copy-Item -LiteralPath $binary -Destination "dist/trail-$target.exe"
       - name: Test and build
@@ -99,6 +101,7 @@ jobs:
             sh tools/smoke-linux-containers.sh "$binary" "$version"
           fi
           "$binary" --version
+          python3 -I tools/test-usage.py "$binary"
           "$binary" --db "$RUNNER_TEMP/trail.sqlite3" baseline > /dev/null
           digest=$(shasum -a 256 "$binary" | cut -d ' ' -f 1)
           HOME="$RUNNER_TEMP/home" "$binary" install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"

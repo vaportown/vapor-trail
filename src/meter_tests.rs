@@ -832,6 +832,154 @@ fn codex_worker_discovery_skips_non_files_before_reading_headers() {
     assert_eq!(mission::codex_workers(&parent, SESSION).unwrap(), [worker]);
 }
 
+// spec[verify trail.content.retain-opt-in]
+#[test]
+fn reply_exclusion_does_not_depend_on_retention_or_chunk_boundaries() {
+    let mut codex_rows = super::tests::native("thread");
+    codex_rows.last_mut().unwrap()["payload"]["content"] = json!("Subject: sample");
+    let mut completion = codex_rows[..codex_rows.len() - 1].to_vec();
+    completion.push(codex(
+        "event_msg",
+        json!({"type":"task_complete","last_agent_message":"Subject: sample"}),
+        6,
+    ));
+    let claude_rows = vec![
+        prompt(1, "Draft a section"),
+        claude(
+            "assistant",
+            2,
+            reply("m1", "end_turn", json!([{"type":"text","text":"Subject: sample"}])),
+            None,
+        ),
+    ];
+    let agy_rows = vec![
+        json!({"type":"USER_INPUT","source":"USER_EXPLICIT","step_index":0,"created_at":moment(1),"content":"<USER_REQUEST>Draft a section</USER_REQUEST>"}),
+        json!({"type":"PLANNER_RESPONSE","source":"MODEL","step_index":1,"created_at":moment(2),"status":"DONE","content":"Subject: sample"}),
+    ];
+    for (harness, rows) in [
+        ("codex", codex_rows),
+        ("codex", completion),
+        ("claude", claude_rows),
+        ("antigravity", agy_rows),
+    ] {
+        for append in [false, true] {
+            let (dir, db) = scratch();
+            let opts = SyncOptions::default();
+            let name = "transcript.jsonl";
+            let path = if append {
+                let (last, prefix) = rows.split_last().unwrap();
+                let path = dir.write(name, prefix, false);
+                sync_file(&db, harness, &path, &opts).unwrap();
+                assert_eq!(
+                    db.query_row("SELECT blocked FROM exchanges", [], |r| r.get::<_, i64>(0)).unwrap(),
+                    0
+                );
+                dir.write(name, std::slice::from_ref(last), true)
+            } else {
+                dir.write(name, &rows, false)
+            };
+            sync_file(&db, harness, &path, &opts).unwrap();
+            let hidden: bool = db
+                .query_row(
+                    "SELECT blocked AND prompt IS NULL AND final IS NULL AND words=0 AND chars=0 FROM exchanges",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(hidden, "{harness}, append={append}");
+            assert!(priced(&db).is_empty());
+        }
+    }
+}
+
+#[test]
+fn revision_five_usage_is_recomputed_once_and_older_readers_refuse_the_upgrade() {
+    let (dir, db) = scratch();
+    let opts = SyncOptions::default();
+    let mut rows = super::tests::native("thread");
+    rows.last_mut().unwrap()["payload"]["content"] = json!("Subject: sample");
+    let path = dir.write("rollout.jsonl", &rows, false);
+    with_limits(LINE_LIMIT, 5, || sync_file(&db, "codex", &path, &opts)).unwrap();
+    // Revision 5 counted this exchange in a metadata-only index.
+    db.execute("UPDATE exchanges SET blocked=0", []).unwrap();
+    assert_eq!(priced(&db).len(), 1);
+    assert_eq!(sync_file(&db, "codex", &path, &opts).unwrap().0, "indexed");
+    assert!(priced(&db).is_empty());
+    assert_eq!(sync_file(&db, "codex", &path, &opts).unwrap(), ("unchanged", 0));
+    with_limits(LINE_LIMIT, 5, || {
+        let rebuild = SyncOptions {
+            rebuild: true,
+            ..Default::default()
+        };
+        let error = sync_file(&db, "codex", &path, &rebuild).unwrap_err();
+        assert!(error.to_string().contains("newer"), "{error}");
+    });
+    assert!(priced(&db).is_empty());
+}
+
+// spec[verify trail.content.retain-opt-in]
+#[test]
+fn metadata_replay_keeps_an_excluded_reply_out_of_usage() {
+    let (dir, db) = scratch();
+    let rows = [
+        prompt(1, "Draft a section"),
+        claude(
+            "assistant",
+            2,
+            reply("m1", "end_turn", json!([{"type":"text","text":"Subject: sample"}])),
+            None,
+        ),
+        prompt(3, "Run the tests"),
+        claude("assistant", 4, reply("m2", "end_turn", done()), None),
+    ];
+    let path = dir.write(&format!("{SESSION}.jsonl"), &rows, false);
+    let check = |db: &Connection| {
+        let mut stmt = db
+            .prepare("SELECT blocked, prompt IS NULL, final IS NULL FROM exchanges ORDER BY started")
+            .unwrap();
+        let flags = stmt
+            .query_map([], |r| Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(flags, [(true, true, true), (false, false, false)]);
+        assert_eq!(priced(db).len(), 1);
+    };
+    sync_file(
+        &db,
+        "claude",
+        &path,
+        &SyncOptions {
+            keep_text: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    check(&db);
+    drop(db);
+    let db = open_db(&path_str(&dir.0.join("db.sqlite3"))).unwrap();
+    let changed = path.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(2);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(changed)
+        .unwrap();
+    for rebuild in [false, true] {
+        sync_file(
+            &db,
+            "claude",
+            &path,
+            &SyncOptions {
+                rebuild,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        check(&db);
+    }
+}
+
 // spec[verify trail.settle.final]
 #[test]
 fn receipts_never_reopen_an_exchange_blocked_by_the_reply() {

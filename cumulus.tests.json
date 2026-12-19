@@ -66,8 +66,8 @@
     },
     "export.inspect-final": {
       "path": "src/parser.rs",
-      "before": "self.keep_text || self.check_final_privacy",
-      "after": "self.check_final_privacy",
+      "before": "if final_text.as_deref().is_some_and(",
+      "after": "if self.keep_text && final_text.as_deref().is_some_and(",
       "expect": ["export.filters", "fuel.receipt-source"],
       "expectBroken": ["export.filters", "fuel.receipt-source"]
     },
@@ -87,10 +87,10 @@
     },
     "export.codex-answer": {
       "path": "src/parser.rs",
-      "before": "phase == Some(\"final_answer\") && self.inspect_final()",
-      "after": "phase == Some(\"final_answer\") && false",
-      "expect": ["export.filters", "summary.revision", "summary.turn", "summary.verify"],
-      "expectBroken": ["export.filters", "summary.revision"]
+      "before": "phase == Some(\"final_answer\")).then(|| self.selected_reply(content))",
+      "after": "phase == Some(\"final_answer\") && self.keep_text).then(|| self.selected_reply(content))",
+      "expect": ["export.filters", "fuel.receipt-source", "summary.revision", "summary.turn", "summary.verify"],
+      "expectBroken": ["export.filters", "fuel.receipt-source", "summary.revision"]
     },
     "export.tool-record": {
       "path": "src/index.rs",
@@ -277,7 +277,7 @@
     "export.filename": {
       "kind": "document",
       "path": "README.md",
-      "before": "A mail-related filename alone may leave an exchange visible",
+      "before": "A mail-related filename alone may leave a directly selected exchange visible",
       "after": "A mail-related filename always hides the exchange",
       "expect": ["export.filters"]
     },
@@ -1574,10 +1574,10 @@
       "expect": ["fuel.receipt-source"]
     },
     "receipt.reply-privacy": {
-      "path": "src/index.rs",
-      "before": "dec.check_final_privacy = mode != TextRead::Normal;",
-      "after": "dec.check_final_privacy = history;",
-      "expect": ["fuel.receipt-source"]
+      "path": "src/parser.rs",
+      "before": ".then(|| self.selected_reply(parts))",
+      "after": ".then(String::new)",
+      "expect": ["export.filters", "fuel.receipt-source", "summary.revision", "summary.turn", "summary.verify"]
     },
     "receipt.nonblocking": {
       "path": "src/index.rs",
@@ -1708,8 +1708,8 @@
     },
     "cursor.current": {
       "path": "src/index.rs",
-      "before": "pub const PARSER_REVISION: i64 = 5;",
-      "after": "pub const PARSER_REVISION: i64 = 6;",
+      "before": "pub const PARSER_REVISION: i64 = 6;",
+      "after": "pub const PARSER_REVISION: i64 = 7;",
       "expect": ["index.revision"]
     },
     "cursor.stamped": {
@@ -1752,6 +1752,13 @@
       "path": "parser-revision.ack",
       "before": "Vapor 0.7.8 bundles Trail 0.3.0",
       "after": "Vapor 0.7.7 bundles Trail 0.3.0",
+      "expect": ["index.revision"]
+    },
+    "cursor.old-reader": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "refuse to sync those sources after the upgrade",
+      "after": "can sync those sources after the upgrade",
       "expect": ["index.revision"]
     },
     "cursor.line-limit": {
