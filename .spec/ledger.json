@@ -6,6 +6,10 @@
   "verified": [
     "fuel.price.basis",
     "fuel.price.quarantine",
+    "summary.chapter.same-call",
+    "summary.media.context",
+    "summary.media.extract",
+    "trail.content.retain-opt-in",
     "trail.event.append-once",
     "trail.event.vapor-text",
     "trail.settle.final"

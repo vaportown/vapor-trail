@@ -33,10 +33,9 @@ pub(crate) use std::fs::{metadata as path_metadata, symlink_metadata as entry_me
 
 pub const VERSION: i64 = 5;
 /// Raised whenever decoding changes what Trail stores for a source, so existing
-/// databases re-read their sources on the next sync. 5: a Codex receipt without a
-/// model takes its own turn context's model, a Claude Code worker handback completes
-/// the worker, and only the person's words in Vapor's prompts count.
-pub const PARSER_REVISION: i64 = 5;
+/// databases re-read their sources on the next sync. Revision 6 excludes mail
+/// in final replies even when the source has no retained text.
+pub const PARSER_REVISION: i64 = 6;
 const LINE_LIMIT: u64 = 16 * 1024 * 1024;
 
 #[cfg(test)]
@@ -980,9 +979,6 @@ fn sync_source(
             let retained_nonempty = !retained.is_empty() || (staging && retain_prior);
             let mut dec = Decoder::new(db, src.clone(), state, keep_text, retained);
             dec.writes = writes;
-            // A prior exclusion leaves no retained reply. Recheck it on a
-            // receipt replay without opting the source into text retention.
-            dec.check_final_privacy = mode != TextRead::Normal;
             dec.record_completions = mode == TextRead::Completion;
             dec.reply_media = match mode {
                 TextRead::Turn(selection) => Some(selection),

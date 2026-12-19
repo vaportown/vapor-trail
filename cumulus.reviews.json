@@ -13,9 +13,9 @@
   },
   "export.filters": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "The 0.6.14 exchange export test passed with synthetic tool payloads, private text, and mail exclusions. Discovery keeps the existing Unix checks. On Windows, the guarded file lookup rejects redirected roots and the export pins the destination folder.",
-    "fingerprint": "5d7fd692b3ef127a19034db8e4ad929638948e2db1b7f878c173292cabb9283e"
+    "date": "2026-12-19",
+    "evidence": "With src/parser.rs 8858f96d2 on 9c46ee94, the CLI export test omitted filtered exchanges, tool payloads, and reasoning. The reply exclusion test covered fresh and appended answers from three clients. The usage replay kept both text fields empty and zero visible calls after a timestamp change and rebuild.",
+    "fingerprint": "ec725805a53507296112099f9b21cd16874d34fc9f8c1ff7816d62b76c148701"
   },
   "export.private": {
     "assessment": "supported",
@@ -49,9 +49,9 @@
   },
   "fuel.receipt-source": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "On fbdb7fe with mission.rs blob 0d7934f4 and index.rs blob 5dab2c43, both reading modes followed same-size edits and appends, excluded reply mail, and rejected an ignored worker. The socket fixture also placed a missing, mismatched, or partial parent after that worker. The parent reason won in all six checks. A fresh and a warm index both refused the nonregular worker. Restoring the worker restored the charge.",
-    "fingerprint": "84ccc7dee65b1490331b724271b0d6361f8c5677eaf0d46a8a51690d0b15b24d"
+    "date": "2026-12-19",
+    "evidence": "On 9c46ee94 with src/parser.rs 8858f96d2, I changed a charge in place in 12,000 records. Live and final readings matched the fresh index. A corrected prefix with an append also matched. The worker replay refused a pipe, counted the restored worker once, and returned blocked_exchange on a filtered answer. The socket regression passed.",
+    "fingerprint": "bf4feeeb1ecaf59a76220dcd9dd1656276d172e77a6aadfbf86db1ec3745a82a"
   },
   "fuel.scale": {
     "assessment": "supported",
@@ -73,9 +73,9 @@
   },
   "index.revision": {
     "assessment": "supported",
-    "date": "2026-12-15",
-    "evidence": "Vapor 0.7.7 (2976ead) used Trail 0.1.3 at revision 4, which refuses newer cursors. Vapor 0.7.8 (074e055) bundled Trail 0.3.0 at revision 5. At e4dbf1b, checked the release guard and ran the revision and cursor tests. Bundled 0.6.7 and standalone 0.6.9 each reported zero exchanges on a separate temporary database.",
-    "fingerprint": "9cbb78fa28839b7adeca3f80ce1290ef2f23a7197cdaa11bc00c9b4c9da0e7a5"
+    "date": "2026-12-19",
+    "evidence": "On 9c46ee94 with src/index.rs e281f21de, I upgraded separate metadata and text indexes from Trail 0.6.15 and the reader from Vapor 0.7.75. The first sync replayed each source at revision 6. The second processed zero bytes. Both older readers refused sync and rebuild without changing any rows. The release guard blocked publication pending a matching Vapor reader.",
+    "fingerprint": "071900b13cb91667e523e75d6f5541d526142d166f20b78f263f93f0dc509452"
   },
   "index.schema": {
     "assessment": "supported",
@@ -151,21 +151,21 @@
   },
   "summary.revision": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "On 02c02f3 with index.rs blob 5dab2c43, I verified the shared replay path. I reviewed the group and revision checks in chapters/input.rs. The ordered turn and media tests passed, including the final byte of a long reply, the attachment limit after deduplication, and followups above the segment limit. Changing reply text with the same exchange IDs invalidated the prefix.",
-    "fingerprint": "aa021f4ad4b6645696d32cc8a768262f5302799593a5a2c304e796a8a45681b9"
+    "date": "2026-12-19",
+    "evidence": "On 9c46ee94 with src/parser.rs 8858f96d2, the CLI turn and media tests passed. I checked chapters/input.rs against segment order, text, outcome, and attachment membership. Editing the reply or withdrawing a file invalidated the saved result.",
+    "fingerprint": "8e2f8236fa9f30ed9943e0b3016af51345c813ca109b84800c182f11e61794a9"
   },
   "summary.turn": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "On 02c02f3 with index.rs blob 5dab2c43, I verified the shared replay path. The summary CLI and media tests passed for ordered segments, interrupted turns, stale attachments, and oversized text and followups. I checked the limits of 32 segments, 32 attachments, and 64 KiB against chapters/input.rs and chapters/media.rs. The metadata and status paths keep content separate.",
-    "fingerprint": "a7412c851193222fed147fa8d3ce17b170af521e5042834b5d965fe471c11f44"
+    "date": "2026-12-19",
+    "evidence": "With src/parser.rs 8858f96d2 on 9c46ee94, I compared chapters/input.rs and chapters/media.rs with the 32 segment, 32 attachment, and 64 KiB limits. The CLI tests passed for oversized, interrupted, stale, private, and media-only replies. The packaged reader returned the selected reply and a separate attachment.",
+    "fingerprint": "ed68582f656bbca48229755dff5721f1f12f66797f6b62fc3020022ba8ca66b0"
   },
   "summary.verify": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "On 02c02f3 with index.rs blob 5dab2c43, I verified the shared replay path. The CLI accepted two ordered revisions in a 2 MiB request and withheld text. Swapping the revisions or changing the reply invalidated the prefix. A list of 8,192 entries reached verification. Another entry or one byte over 2 MiB failed input validation.",
-    "fingerprint": "dae890ffcefb9c2130229b608310a5c5095650d70a5ab81c32eb50d8843b518a"
+    "date": "2026-12-19",
+    "evidence": "With src/parser.rs 8858f96d2 on 9c46ee94, the CLI verified two ordered revisions without text and refused a swap or a changed reply. The boundary replay reached verification with 8,192 entries and a 2 MiB request. One more entry or byte failed input validation.",
+    "fingerprint": "f6eefc1be81c459a7ff034569d509f5439e741c24c628191739b2d05041bf110"
   },
   "sync.database": {
     "assessment": "supported",

@@ -83,6 +83,30 @@ jobs:
           HOME="$RUNNER_TEMP/home" target/release/trail install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
           cmp target/release/trail "$RUNNER_TEMP/prefix/bin/trail"
           HOME="$RUNNER_TEMP/home" "$RUNNER_TEMP/prefix/bin/trail" install --sha256 "$digest" --prefix "$RUNNER_TEMP/prefix"
+      - name: Replay usage and keep every result from the pull request base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          reader=target/release/trail
+          replay=tools/test-usage.py
+          python3 -I "$replay" "$reader" | sort > "$RUNNER_TEMP/results"
+          test -s "$RUNNER_TEMP/results"
+          cat "$RUNNER_TEMP/results"
+          if test -n "$BASE"; then
+            previous=$(git ls-tree --name-only "$BASE" -- "$replay")
+            if test -n "$previous"; then
+              git show "$BASE:$replay" > "$RUNNER_TEMP/base.py"
+              if ! cmp -s "$RUNNER_TEMP/base.py" "$replay"; then
+                python3 -I "$RUNNER_TEMP/base.py" "$reader" | sort > "$RUNNER_TEMP/expected"
+                test -s "$RUNNER_TEMP/expected"
+                comm -23 "$RUNNER_TEMP/expected" "$RUNNER_TEMP/results" > "$RUNNER_TEMP/lost"
+                cat "$RUNNER_TEMP/lost"
+                test ! -s "$RUNNER_TEMP/lost"
+              fi
+            fi
+          fi
       - name: Prove the static check rejects this glibc binary
         run: |
           if sh tools/check-static-binary.sh target/release/trail; then
@@ -194,6 +218,7 @@ jobs:
           cargo build --release --locked --target "${{ matrix.target }}"
           binary="target/${{ matrix.target }}/release/trail"
           sh tools/check-static-binary.sh "$binary"
+          python3 -I tools/test-usage.py "$binary"
           "$binary" --version
           "$binary" --db "$RUNNER_TEMP/trail.sqlite3" baseline > /dev/null
           digest=$(sha256sum "$binary" | cut -d ' ' -f 1)
@@ -353,6 +378,8 @@ jobs:
         run: python -I tools/test-standard-input.py target/release/trail.exe
       - name: Check private storage, source identity, and withdrawal
         run: python -I tools/test-indexed-reader.py target/release/trail.exe
+      - name: Replay corrected and excluded usage
+        run: python -I tools/test-usage.py target/release/trail.exe
 
   macos:
     name: Test on macOS
@@ -367,3 +394,4 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked
+      - run: python3 -I tools/test-usage.py target/debug/trail

@@ -60,7 +60,8 @@ foreach ($asset in @($exe, "SHA256SUMS")) {
 <!-- claim[index.revision] -->
 **Before sharing an index with Vapor**, use the Trail binary bundled with your host. Run `vapor trail --version` to identify it. Test a standalone release against a separate database with `trail --db PATH`.
 
-Vapor 0.7.8 bundled Trail 0.3.0, which reads parser revision 5. Vapor 0.7.7 and earlier stop syncing sources indexed at revision 5. A later cursor format can also require a newer reader.
+<!-- watch[index.revision] -->
+This source build writes parser revision 6. On the next sync, Trail reads older sources again. Totals can fall when a final reply matches the mail filter. Trail 0.6.15 and the reader bundled with Vapor 0.7.75 refuse to sync those sources after the upgrade.
 
 The [Homebrew formula](https://github.com/vaportown/homebrew-tap/blob/main/Formula/vapor-trail.rb) can lag behind the GitHub release. Check the version before choosing this installation path.
 
@@ -145,7 +146,7 @@ trail export --format exchanges --output exchanges.jsonl
 - **On-demand inspection.** With `--include-text`, `trail show` uses saved text when available. It can read missing text from the local transcript in memory without writing it to SQLite. For a custom location, pass `--source PATH`.
 - **Explicit local opt-in.** `trail sync --include-text` saves prompts and final answers locally for selected sources. Later metadata-only runs can preserve those fields, even with `--rebuild`.
 - **Private exchange exports.** By default, `trail export --format exchanges` writes metadata such as session IDs and tool names. Add `--include-text` to include saved prompts and final answers. Missing text stays `null`. Buildlog exports reject `--include-text`.
-- **Mail filtering.** Trail omits exchanges it flags as mail. Review files you select directly. A mail-related filename alone may leave an exchange visible.
+- **Mail filtering.** Trail omits exchanges it flags as mail from reports, usage totals, and exports. This source build checks final replies on every decode, including metadata-only syncs and rebuilds. A mail-related filename alone may leave a directly selected exchange visible.
 - **Excluded fields.** Trail omits tool arguments, file diffs, tool outputs, and reasoning traces as separate fields. A saved prompt or answer can repeat that material. Keep private databases and `exchanges` exports outside shared repositories.
 
 ## Fuel, budgets, and subscription value
@@ -422,7 +423,8 @@ The compatibility suite checks these differences against the original Python imp
 - **Harness-injected envelopes.** Codex daemon-recovery envelopes (`<codex_internal_context>`), Claude Code local shell-escape markers (`<bash-input>`, `<bash-stdout>`, and `<bash-stderr>`) and standalone interrupt markers (`[Request interrupted by user]` or `[Request interrupted by user for tool use]`), and Antigravity's no-tool continuation nudge do not open exchanges. Model calls that follow stay in the active exchange.
 - **Claude Code forked history.** Rows carrying a `forkedFrom` field are copies of an ancestor session and are skipped so neither their prompts nor their usage count twice. Rows written after the fork omit `forkedFrom` and index as usual.
 - **Price basis for settled Mission work.** A successful `trail mission-receipt` includes `basis`, the price table used to compute its `microfuel`.
-- **Corrected Mission usage.** In this source build, `trail mission-receipt` reads the indexed bytes of each parent and worker transcript on every call, including with `--live`. Trail compares those bytes with a SHA-256 digest in the cursor. If the digest differs or is missing, Trail decodes that source again. Receipt replay checks replies for mail without opting into text storage.
+- **Corrected Mission usage.** In this source build, `trail mission-receipt` reads the indexed bytes of each parent and worker transcript on every call, including with `--live`. Trail compares those bytes with a SHA-256 digest in the cursor. If the digest differs or is missing, Trail decodes that source again.
+- **Final replies.** Metadata and text indexes apply the same mail filter to final replies. Checking a reply leaves text storage off unless you opted in.
 - **Spend during a Mission pass.** Run `trail mission-receipt --live` with the same input to include usage already reported in open turns. A successful reading gives `observed_microfuel` and `basis`. Missing workers or unpriced calls leave the amount null with a reason. Readings can change and never settle the pass. Use the ordinary receipt after the pass finishes.
 - **Reasons beside a null Mission receipt.** `trail mission-receipt` prints `{"microfuel": null, "reason": NAME}` when it cannot settle. The reason is the first check that fails, in this order: each source in manifest order (its path, including a Claude Code session's `subagents` folder, before Trail reads the file), the session family, the exchanges, the workers the sessions started, and the calls.
 

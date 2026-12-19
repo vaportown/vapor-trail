@@ -672,7 +672,6 @@ pub struct Decoder<'a> {
     source: String,
     pub s: State,
     capture_all: bool,
-    pub(crate) check_final_privacy: bool,
     pub(crate) record_completions: bool,
     pub(crate) reply_media: Option<crate::chapters::media::Read<'a>>,
     codex_final_candidate: Option<String>,
@@ -693,7 +692,6 @@ impl<'a> Decoder<'a> {
             source,
             s: state,
             capture_all: keep_text,
-            check_final_privacy: false,
             record_completions: false,
             reply_media: None,
             codex_final_candidate: None,
@@ -844,10 +842,6 @@ impl<'a> Decoder<'a> {
         )
     }
 
-    fn inspect_final(&self) -> bool {
-        self.keep_text || self.check_final_privacy
-    }
-
     // Only the protected, in-memory turn reread projects reply blocks.
     // Leave the indexed record and the legacy reporting interface unchanged.
     fn reply_body<'b>(&self, body: Option<&'b Value>, envelopes: &[&Map<String, Value>]) -> Option<&'b Value> {
@@ -879,7 +873,10 @@ impl<'a> Decoder<'a> {
         if !truthy_opt(self.s.get("exchange")) {
             return Ok(());
         }
-        if self.inspect_final() && final_text.as_deref().is_some_and(|f| !f.is_empty() && MAIL.is_match(f)) {
+        // spec[impl trail.content.retain-opt-in]
+        // An excluded exchange has no retained reply on replay. Inspect the
+        // incoming reply before making the separate decision to save it.
+        if final_text.as_deref().is_some_and(|f| !f.is_empty() && MAIL.is_match(f)) {
             self.block()?;
         }
         // A late tool or repeated final message can advance exchanges.ended. The
@@ -1443,7 +1440,7 @@ impl<'a> Decoder<'a> {
             if let Some(capture) = self.media().filter(|_| phase == Some("final_answer")) {
                 capture.reply(content)?;
             }
-            let final_text = (phase == Some("final_answer") && self.inspect_final()).then(|| self.selected_reply(content));
+            let final_text = (phase == Some("final_answer")).then(|| self.selected_reply(content));
             if self.record_completions && final_text.as_ref().is_some_and(|text| !text.trim().is_empty()) {
                 self.codex_final_candidate = self.s.get("exchange").and_then(Value::as_str).map(str::to_owned);
             }
@@ -1465,11 +1462,7 @@ impl<'a> Decoder<'a> {
                 "completed"
             };
             let last = self.reply_body(p.get("last_agent_message"), &[row, p]);
-            let final_text = if self.inspect_final() {
-                Some(self.selected_reply(last)).filter(|s| !s.is_empty())
-            } else {
-                None
-            };
+            let final_text = last.map(|value| self.selected_reply(Some(value))).filter(|s| !s.is_empty());
             if let (Some(capture), Some(last)) = (self.media(), last) {
                 capture.receipt(last, final_text.as_deref())?;
             }
@@ -1659,7 +1652,7 @@ impl<'a> Decoder<'a> {
         let is_final = handback.is_some() || matches!(msg.get("stop_reason").and_then(Value::as_str), Some("end_turn" | "stop_sequence"));
         // A handback without text keeps any final text an earlier message gave.
         let parts = self.reply_body(parts, &[row, msg]);
-        let final_text = (is_final && self.inspect_final())
+        let final_text = is_final
             .then(|| self.selected_reply(parts))
             .filter(|text| handback.is_none() || !text.is_empty());
         let status = if self.record_completions && (synthetic || truthy_opt(row.get("isApiErrorMessage")) || truthy_opt(row.get("error"))) {
@@ -1806,7 +1799,7 @@ impl<'a> Decoder<'a> {
             None
         };
         let content = self.reply_body(row.get("content"), &[row]);
-        let final_text = ((is_final || candidate) && self.inspect_final()).then(|| self.selected_reply(content));
+        let final_text = (is_final || candidate).then(|| self.selected_reply(content));
         if let Some(capture) = self.media().filter(|_| is_final) {
             capture.reply(content)?;
         }
