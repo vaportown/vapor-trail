@@ -1,2 +1,2 @@
-5
-Vapor 0.7.8 bundles Trail 0.3.0, which reads sources indexed at parser revision 5.
+6
+Vapor 0.7.77 bundles Trail 0.6.16, which reads sources indexed at parser revision 6.

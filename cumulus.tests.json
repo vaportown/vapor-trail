@@ -1757,8 +1757,15 @@
     },
     "cursor.ack-reader": {
       "path": "parser-revision.ack",
-      "before": "Vapor 0.7.8 bundles Trail 0.3.0",
-      "after": "Vapor 0.7.7 bundles Trail 0.3.0",
+      "before": "Vapor 0.7.77 bundles Trail 0.6.16",
+      "after": "Vapor 0.7.76 bundles Trail 0.6.16",
+      "expect": ["index.revision"]
+    },
+    "cursor.upgrade-order": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "upgrade to Vapor 0.7.77 before syncing",
+      "after": "upgrade to Vapor 0.7.77 after syncing",
       "expect": ["index.revision"]
     },
     "cursor.old-reader": {
