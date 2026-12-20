@@ -109,9 +109,9 @@
   },
   "release.citation": {
     "assessment": "supported",
-    "date": "2026-12-19",
-    "evidence": "Cargo.toml and Cargo.lock identify 0.6.16. The locked release binary prints vapor-trail 0.6.16. CITATION.cff names that version and the planned publication date of 2026-12-19 UTC. The release workflow compares the tag with the package version.",
-    "fingerprint": "4094e08df364cb860d3aed6972f5eed22decbef1f8de95defe1f920765577f08"
+    "date": "2026-12-20",
+    "evidence": "Cargo.toml, Cargo.lock, CITATION.cff and the locked release executable all identify 0.6.17 (trail --version prints vapor-trail 0.6.17). The citation has the planned UTC date of 2026-12-20.",
+    "fingerprint": "39982a5c7f8de336540a3e7be4c87b55868bfae8014b964f36ad46ae1b1ac0a3"
   },
   "replay.source": {
     "assessment": "supported",
