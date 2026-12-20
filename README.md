@@ -211,6 +211,14 @@ Read `resets_at` as the deadline supplied by the meter. Trail estimates when you
 
 Within each active quota window, Trail fits quota drawdown against observed fuel. It reports measured intervals, unattributed bar movement, held-out error, remaining fuel range, active and wall-clock runway, and whether reset arrives first. Pass `trail forecast --account ACCOUNT --model MODEL --mix INPUT READ WRITE OUTPUT` to evaluate a four-class token mix. Confirming `'ChatGPT Pro 200'`, `'Claude Ultra'`, or `'Google AI Ultra 20x'` via `trail plan` adds dated ceiling comparisons (365.25-day year, linear weekly drawdown). Other confirmed tier names are recorded on the account without a published reference ceiling.
 
+To compare what each harness delivers over time, list every verified quota window with the priced usage billed to its harness:
+
+```sh
+trail quota-windows --since 1797292800
+```
+
+Each window holds the readings of one meter that share a reset, and `--since` keeps every window whose last reading is at or after it, from its first reading. Its `priced_fuel` counts the calls billed to that harness between the first and last reading, including a subagent's calls billed through its parent session. A fork runs as its own process and counts only through its own billing windows. `unbound_calls` counts calls of the same provider in the window with no known payer, so a large count marks `priced_fuel` as a floor. The weekly, five-hour, and model-group meters of one harness cover the same calls, so add `priced_fuel` across windows of one meter only. The `complete_*` fields add up only the spans between readings in which every indexed call has a payer, so `complete_priced_fuel / complete_movement_pp` gives local fuel per meter point. Calls made on the same harness from another machine or the web move the meter without adding fuel, and each reading rounds to a whole point, so the ratio needs many points of movement.
+
 ## Read human prompts for local search
 
 <!-- claim[history.prompts] -->

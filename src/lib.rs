@@ -28,6 +28,7 @@ pub mod plans;
 pub mod pricing;
 pub mod py;
 pub mod quota;
+pub mod quota_windows;
 #[cfg(unix)]
 pub mod redaction_client;
 mod session_waits;
