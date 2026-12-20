@@ -1533,3 +1533,32 @@ fn quota_windows_bind_only_subagents_through_the_parent_and_return_whole_windows
     assert_eq!(late["windows"], whole["windows"], "a window open at since comes back whole");
     assert_eq!(run(&["--since", "3001"])["windows"].as_array().unwrap().len(), 0);
 }
+
+/// A parent with a static payer and no billing window passes that payer to its subagent.
+#[test]
+fn quota_windows_bind_a_subagent_to_its_parents_static_payer() {
+    use serde_json::Value;
+    let s = Scratch::new();
+    let acct = "a".repeat(64);
+    let meters = format!(
+        "[{{\"account\":\"{acct}\",\"provider\":\"openai\",\"bucket\":\"weekly\",\"used\":0,\"reset\":9000,\"at\":1000,\"plan\":\"pro\"}},\
+          {{\"account\":\"{acct}\",\"provider\":\"openai\",\"bucket\":\"weekly\",\"used\":10,\"reset\":9000,\"at\":2000,\"plan\":\"pro\"}}]"
+    );
+    let out = trail(&s.0, &["--db", &s.db(), "meter-batch"], meters.as_bytes());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let db = s.indexed();
+    db.execute_batch(&format!(
+        "INSERT INTO sources(src,harness,sid,session_key,parent,kind,account,active) VALUES
+           ('p','codex','codex:parent','codex:parent',NULL,'parent','{acct}',1),
+           ('w','codex','codex:worker','codex:worker','codex:parent','worker',NULL,1);
+         INSERT INTO exchanges(src,id,started,ended,status) VALUES ('w','e_w',1500,1600,'ok');
+         INSERT INTO calls(src,exchange_id,call_id,model,timestamp,input,cache_read,cache_write,output,method) VALUES
+           ('w','e_w','c1','gpt-4.1',1500,1000000,0,0,0,'receipt');"
+    ))
+    .unwrap();
+    let out = trail(&s.0, &["--db", &s.db(), "quota-windows"], b"");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["windows"][0]["calls"], 1);
+    assert_eq!(report["windows"][0]["unbound_calls"], 0);
+}
