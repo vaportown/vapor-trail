@@ -217,7 +217,7 @@ To compare what each harness delivers over time, list every verified quota windo
 trail quota-windows --since 1797292800
 ```
 
-Each window holds the readings of one meter that share a reset. Its `priced_fuel` counts the calls billed to that harness between the first and last reading, including a subagent's calls billed through its parent session. `unbound_calls` counts calls of the same provider in the window with no known payer, so a large count marks `priced_fuel` as a floor. The `complete_*` fields add up only the spans between readings in which every call has a payer, so `complete_priced_fuel / complete_movement_pp` estimates fuel per meter point.
+Each window holds the readings of one meter that share a reset, and `--since` keeps every window whose last reading is at or after it, from its first reading. Its `priced_fuel` counts the calls billed to that harness between the first and last reading, including a subagent's calls billed through its parent session. A fork runs as its own process and counts only through its own billing windows. `unbound_calls` counts calls of the same provider in the window with no known payer, so a large count marks `priced_fuel` as a floor. The weekly, five-hour, and model-group meters of one harness cover the same calls, so add `priced_fuel` across windows of one meter only. The `complete_*` fields add up only the spans between readings in which every indexed call has a payer, so `complete_priced_fuel / complete_movement_pp` gives local fuel per meter point. Use on the same harness from another machine or the web moves the meter without adding fuel, and each reading rounds to a whole point, so the ratio needs many points of movement.
 
 ## Read human prompts for local search
 

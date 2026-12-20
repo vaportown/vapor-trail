@@ -193,7 +193,7 @@ pub fn command() -> Command {
             .arg(
                 opt("since")
                     .value_parser(parse_int)
-                    .help("UTC Unix timestamp of the earliest reading"),
+                    .help("UTC Unix timestamp; list whole windows whose last reading is at or after it"),
             ),
         )
         .subcommand(

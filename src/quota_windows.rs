@@ -75,13 +75,18 @@ fn group(rows: Vec<Map<String, Value>>) -> Vec<Window> {
     windows
 }
 
-/// The payer of each priced call: its own session's account, or for a subagent session the
-/// account of its parent's billing window at the call's time. `trail_usage` binds only the
-/// call's own session, which leaves subagent calls unbound.
-const USAGE: &str = "SELECT u.*, coalesce(u.account, (SELECT w.account FROM exchanges e
-   JOIN sources s ON s.src=e.src AND s.active=1
-   JOIN billing_windows w ON w.session=s.parent AND w.start<=u.timestamp AND w.end>u.timestamp
-   WHERE e.id=u.exchange_id LIMIT 1)) AS payer
+/// The payer of each priced call: its own session's account, or for a subagent session
+/// the payer of its parent at the call's time (the parent's billing window, else the
+/// parent's own account). A subagent runs in its parent's process, so it shares the
+/// parent's sign-in. A fork is a separate process and stays unbound. Only one level is
+/// followed. `trail_usage` binds only the call's own session, which leaves subagent
+/// calls unbound.
+const USAGE: &str = "SELECT u.*, coalesce(u.account, (SELECT coalesce(
+     (SELECT w.account FROM billing_windows w
+       WHERE w.session=s.parent AND w.start<=u.timestamp AND w.end>u.timestamp LIMIT 1),
+     (SELECT p.account FROM sources p WHERE p.sid=s.parent AND p.active=1 AND p.account IS NOT NULL LIMIT 1))
+   FROM calls c JOIN sources s ON s.src=c.src AND s.active=1
+   WHERE c.exchange_id=u.exchange_id AND c.call_id=u.call_id AND s.kind='worker' LIMIT 1)) AS payer
  FROM trail_usage u WHERE u.timestamp>=? ORDER BY u.timestamp";
 
 type Bound = Vec<(f64, Map<String, Value>)>;
@@ -120,15 +125,20 @@ fn between<T>(items: &[T], time: impl Fn(&T) -> f64, start: f64, end: f64) -> &[
     &items[lo..hi.max(lo)]
 }
 
-/// Every quota window of a verified account with a reading at or after `since`.
+/// Every quota window of a verified account whose last reading is at or after `since`.
+/// A window open at `since` comes back whole, from its first reading.
 pub fn windows(db: &Connection, since: Option<i64>) -> Result<Value> {
     let since = since.unwrap_or(0);
-    let windows = group(db::maps(
+    let windows: Vec<Window> = group(db::maps(
         db,
-        "SELECT provider,account,bucket,at,reset,used,plan FROM meters WHERE at>=? ORDER BY account,provider,bucket,at",
-        [since],
-    )?);
-    let calls = calls(db, since)?;
+        "SELECT provider,account,bucket,at,reset,used,plan FROM meters ORDER BY account,provider,bucket,at",
+        [],
+    )?)
+    .into_iter()
+    .filter(|w| w.readings.last().is_some_and(|r| r.at >= since))
+    .collect();
+    let earliest = windows.iter().map(|w| w.readings[0].at).min().unwrap_or(since);
+    let calls = calls(db, earliest)?;
 
     let mut out = Vec::with_capacity(windows.len());
     for window in windows {
@@ -178,9 +188,9 @@ pub fn windows(db: &Connection, since: Option<i64>) -> Result<Value> {
         entry.insert("plan".into(), plan.map_or(Value::Null, Value::String));
         entry.insert("reset".into(), Value::from(last.reset));
         entry.insert("first_at".into(), Value::from(first.at));
-        entry.insert("first_used".into(), Value::from(first.used));
+        entry.insert("first_used".into(), crate::py::float_value(first.used));
         entry.insert("last_at".into(), Value::from(last.at));
-        entry.insert("last_used".into(), Value::from(last.used));
+        entry.insert("last_used".into(), crate::py::float_value(last.used));
         entry.insert("readings".into(), Value::from(window.readings.len()));
         entry.extend(usage);
         entry.insert("unbound_calls".into(), Value::from(unbound));
