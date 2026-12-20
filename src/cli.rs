@@ -186,6 +186,17 @@ pub fn command() -> Command {
             "list observed plans, quota windows and unattributed native readings",
         ))
         .subcommand(
+            sub(
+                "quota-windows",
+                "list each verified quota window with the priced usage bound to its account",
+            )
+            .arg(
+                opt("since")
+                    .value_parser(parse_int)
+                    .help("UTC Unix timestamp of the earliest reading"),
+            ),
+        )
+        .subcommand(
             sub("meter", "record a provider quota observation")
                 .arg(opt("account").required(true))
                 .arg(opt("provider").required(true).value_parser(PROVIDERS))
@@ -505,6 +516,7 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
             print(out, &object([("confirmed", Value::Bool(true))]))
         }
         "accounts" => print(out, &quota::accounts(db)?),
+        "quota-windows" => print(out, &crate::quota_windows::windows(db, m.get_one::<i64>("since").copied())?),
         "meter" => {
             let at = m.get_one::<i64>("at").copied().unwrap_or_else(now);
             // Python's sqlite3 opened an implicit transaction before the insert.

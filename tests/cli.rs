@@ -1439,3 +1439,52 @@ fn refresh_prices_quarantines_corrupt_rates_and_keeps_last_valid_cache() {
 
 #[path = "cli/summary_media.rs"]
 mod summary_media;
+
+/// A subagent's calls count toward the account of its parent's billing window, and only
+/// spans in which every call has a payer measure fuel per meter point.
+#[test]
+fn quota_windows_bind_subagent_calls_through_the_parent_and_keep_unclaimed_spans_out() {
+    use serde_json::Value;
+    let s = Scratch::new();
+    let acct = "a".repeat(64);
+    let meters = format!(
+        "[{{\"account\":\"{acct}\",\"provider\":\"openai\",\"bucket\":\"weekly\",\"used\":0,\"reset\":9000,\"at\":1000,\"plan\":\"pro\"}},\
+          {{\"account\":\"{acct}\",\"provider\":\"openai\",\"bucket\":\"weekly\",\"used\":10,\"reset\":9004,\"at\":2000,\"plan\":\"pro\"}},\
+          {{\"account\":\"{acct}\",\"provider\":\"openai\",\"bucket\":\"weekly\",\"used\":30,\"reset\":9001,\"at\":3000,\"plan\":\"pro\"}}]"
+    );
+    let out = trail(&s.0, &["--db", &s.db(), "meter-batch"], meters.as_bytes());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let db = s.indexed();
+    db.execute_batch(
+        "INSERT INTO sources(src,harness,sid,session_key,parent,kind,active) VALUES
+           ('p','codex','codex:parent','codex:parent',NULL,'parent',1),
+           ('w','codex','codex:worker','codex:worker','codex:parent','worker',1),
+           ('o','codex','codex:other','codex:other',NULL,'parent',1);
+         INSERT INTO billing_windows VALUES('codex:parent','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',900,3100);
+         INSERT INTO exchanges(src,id,started,ended,status) VALUES
+           ('p','e_p',1100,2900,'ok'),('w','e_w',1100,1900,'ok'),('o','e_o',2100,2200,'ok');
+         INSERT INTO calls(src,exchange_id,call_id,model,timestamp,input,cache_read,cache_write,output,method) VALUES
+           ('p','e_p','c1','gpt-4.1',1100,1000000,0,0,0,'receipt'),
+           ('w','e_w','c2','gpt-4.1',1500,1000000,0,0,0,'receipt'),
+           ('p','e_p','c3','gpt-4.1',2500,1000000,0,0,0,'receipt'),
+           ('o','e_o','c4','gpt-4.1',2100,1000000,0,0,0,'receipt');",
+    )
+    .unwrap();
+    let out = trail(&s.0, &["--db", &s.db(), "quota-windows"], b"");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let windows = report["windows"].as_array().unwrap();
+    assert_eq!(windows.len(), 1, "drifting resets stay one window");
+    let w = &windows[0];
+    assert_eq!((w["first_used"].as_f64(), w["last_used"].as_f64()), (Some(0.0), Some(30.0)));
+    assert_eq!(w["calls"], 3, "the parent's two calls and the subagent's one");
+    assert_eq!(w["unbound_calls"], 1, "the other session's call has no payer");
+    let fuel = w["priced_fuel"].as_f64().unwrap();
+    assert!(fuel > 0.0);
+    // The second span holds the unclaimed call, so only the first span's 10 points
+    // and its two calls count.
+    assert_eq!(w["complete_spans"], 1);
+    assert_eq!(w["complete_movement_pp"].as_f64(), Some(10.0));
+    let complete = w["complete_priced_fuel"].as_f64().unwrap();
+    assert!((complete * 3.0 - fuel * 2.0).abs() < 1e-6, "{complete} of {fuel}");
+}
