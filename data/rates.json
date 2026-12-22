@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-13",
+  "date": "2026-12-19",
   "providers": {
     "anthropic": {
       "claude-fable-5": {
@@ -327,6 +327,12 @@
         "input": 0.3,
         "input_audio": 0.3,
         "output": 2.5
+      },
+      "gemini-helium": {
+        "cache_read": 0.075,
+        "input": 1.5,
+        "input_audio": 1.5,
+        "output": 7.5
       },
       "gemini-pro-latest": {
         "cache_read": 0.2,
@@ -991,6 +997,6 @@
       }
     }
   },
-  "sha256": "288fd220416e907cf0a70d70bd7c819838c121db269fd690aaceaca11dd752b6",
+  "sha256": "8722f614f212fc5a5a212c656a3ae9866f27333a1858cd242ad76e122ebdbf3a",
   "source": "https://models.dev/api.json"
 }
