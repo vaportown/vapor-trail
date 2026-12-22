@@ -6,7 +6,6 @@
   "exceptions": [
     {"name": "account", "path": "cumulus.json", "reason": "The selectors quote the released trail accounts command, --account option, and payer fields verbatim. Remove this exception when those spellings change."},
     {"name": "account", "path": "cumulus.tests.json", "reason": "The regression cases edit literal CLI arguments and SQL columns for the payer. Update the fixtures when Trail changes those spellings."},
-    {"name": "account", "path": "docs/**", "reason": "the worked example runs the published trail accounts command and --account option and quotes their JSON keys; change it with those spellings"},
     {"name": "task", "path": "cumulus.json", "reason": "The pricing and exchange selectors name src/tasks.rs exactly. Remove this exception when that path and its identifiers change."},
     {"name": "task", "path": "cumulus.tests.json", "reason": "The source edits target the literal src/tasks.rs path. Move these fixtures with the Rust module."},
     {"name": "task", "path": "skills/vapor-trail/SKILL.md", "reason": "Two commands run the published trail task subcommand to group exchanges. Use its replacement when the CLI changes."},
