@@ -109,9 +109,9 @@
   },
   "release.citation": {
     "assessment": "supported",
-    "date": "2026-12-20",
-    "evidence": "Cargo.toml, Cargo.lock, CITATION.cff and the locked release executable all identify 0.6.17 (trail --version prints vapor-trail 0.6.17). The citation has the planned UTC date of 2026-12-20.",
-    "fingerprint": "39982a5c7f8de336540a3e7be4c87b55868bfae8014b964f36ad46ae1b1ac0a3"
+    "date": "2026-12-22",
+    "evidence": "Compared the package and lock entry with the citation. The tested binary from the staged release reports vapor-trail 0.6.18. The citation names December 22, 2026, the planned UTC publication date. Check it once more against the tag date before publishing.",
+    "fingerprint": "e77974393287951638f33085eba24d5423f9b19d499606bb238ef7661312266c"
   },
   "replay.source": {
     "assessment": "supported",
@@ -151,21 +151,21 @@
   },
   "summary.revision": {
     "assessment": "supported",
-    "date": "2026-12-19",
-    "evidence": "On 9c46ee94 with src/parser.rs 8858f96d2, the CLI turn and media tests passed. I checked chapters/input.rs against segment order, text, outcome, and attachment membership. Editing the reply or withdrawing a file invalidated the saved result.",
-    "fingerprint": "8e2f8236fa9f30ed9943e0b3016af51345c813ca109b84800c182f11e61794a9"
+    "date": "2026-12-22",
+    "evidence": "Compared the grouping, segment and media queries with v0.6.17. The pinned SQLite tests grouped two segments of one native turn, rebound both prepared statements for successive exchanges, changed a final reply and withdrew media without changing the exchange ID. The changed turn no longer matched. Order, outcome, limits, revision fields and duplicate and blocked-source checks stay in force. Only activity output needs usage and tool counts.",
+    "fingerprint": "9723fd17708480787df1b765f793af8d2250c2714398412344ef72355549ffc6"
   },
   "summary.turn": {
     "assessment": "supported",
-    "date": "2026-12-19",
-    "evidence": "With src/parser.rs 8858f96d2 on 9c46ee94, I compared chapters/input.rs and chapters/media.rs with the 32 segment, 32 attachment, and 64 KiB limits. The CLI tests passed for oversized, interrupted, stale, private, and media-only replies. The packaged reader returned the selected reply and a separate attachment.",
-    "fingerprint": "ed68582f656bbca48229755dff5721f1f12f66797f6b62fc3020022ba8ca66b0"
+    "date": "2026-12-22",
+    "evidence": "The 0.6.18 test run covered multi-segment input, failed and interrupted turns, oversized status, missing sources and media selection. Compared the 16 KiB request, 128 MiB source, 32 segments, 64 KiB text, 32 attachments and 2,048 status members with the turn reader. Playback retained only the requested payload. Removing references changed the next read and the old result could no longer authorize a payload.",
+    "fingerprint": "0435bf62e212a4847b7b99b9864c94dc5601b6d7a2afa9a1e98787d29250e473"
   },
   "summary.verify": {
     "assessment": "supported",
-    "date": "2026-12-19",
-    "evidence": "With src/parser.rs 8858f96d2 on 9c46ee94, the CLI verified two ordered revisions without text and refused a swap or a changed reply. The boundary replay reached verification with 8,192 entries and a 2 MiB request. One more entry or byte failed input validation.",
-    "fingerprint": "f6eefc1be81c459a7ff034569d509f5439e741c24c628191739b2d05041bf110"
+    "date": "2026-12-22",
+    "evidence": "Verified the starting prefix against one protected replay with the locked 0.37.0 SQLite wrapper. Each exchange rebinds the segment and media queries. A valid sequence returns a verdict and count. A swapped or changed turn fails verification and the result omits transcript text. The request checks still cap input at 2 MiB and the prefix at 8,192 revisions. An isolated 8,192-turn fixture also matched independently computed revisions.",
+    "fingerprint": "a7dd32ddaba758d2b338cf4f20cddb9985151f71f6ef6a736bf2f69a2260f431"
   },
   "sync.database": {
     "assessment": "supported",

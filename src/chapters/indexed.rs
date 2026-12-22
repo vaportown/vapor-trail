@@ -28,6 +28,11 @@ fn count(n: u64, singular: &str, plural: &str) -> String {
 }
 
 pub(super) fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {
+    load_groups(db, session, false)
+}
+
+// Only the fallback activity timeline displays usage and tool counts.
+fn load_groups(db: &Connection, session: &str, count_activity: bool) -> Result<Vec<Group>> {
     let mut source = db.prepare(
         "SELECT src,harness,kind='parent' AND skipped=0 AND size IS NOT NULL AND size=cursor
          FROM sources WHERE active=1 AND sid=? LIMIT 2",
@@ -43,11 +48,11 @@ pub(super) fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {
         "SELECT e.id,CASE WHEN ?1='codex' THEN nullif(e.native_turn,'') END,e.status,
          e.blocked!=0,EXISTS(SELECT 1 FROM exchanges x JOIN sources s ON s.src=x.src
            WHERE x.id=e.id AND x.src!=e.src AND s.active=1),
-         (SELECT count(*) FROM trail_usage u WHERE u.exchange_id=e.id),
-         (SELECT count(*) FROM trail_tools t WHERE t.exchange_id=e.id)
+         CASE WHEN ?4 THEN (SELECT count(*) FROM trail_usage u WHERE u.exchange_id=e.id) ELSE 0 END,
+         CASE WHEN ?4 THEN (SELECT count(*) FROM trail_tools t WHERE t.exchange_id=e.id) ELSE 0 END
          FROM exchanges e WHERE e.src=?2 ORDER BY e.started,e.rowid LIMIT ?3",
     )?;
-    let mut rows = query.query(params![harness, src, MAX_SEGMENTS + 1])?;
+    let mut rows = query.query(params![harness, src, MAX_SEGMENTS + 1, count_activity])?;
     let mut groups: IndexMap<(bool, String), Group> = IndexMap::new();
     let mut segments = 0;
     while let Some(row) = rows.next()? {
@@ -98,13 +103,14 @@ pub(super) fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {
 // spec[impl session.timeline.not-stored]
 pub fn read(db: &Connection, session: &str, input: Option<impl Read>, expand: Option<u32>, mut out: impl Write) -> Result<()> {
     let supplied = input.map(super::parse).transpose()?;
+    let count_activity = supplied.is_none();
     let groups = if db.is_autocommit() {
         let snapshot = db.unchecked_transaction()?;
-        let groups = groups(&snapshot, session)?;
+        let groups = load_groups(&snapshot, session, count_activity)?;
         snapshot.commit()?;
         groups
     } else {
-        groups(db, session)?
+        load_groups(db, session, count_activity)?
     };
     if groups.iter().any(|g| g.blocked) {
         return value(UNAVAILABLE);
@@ -181,4 +187,43 @@ pub fn read(db: &Connection, session: &str, input: Option<impl Read>, expand: Op
     serde_json::to_writer(&mut out, &reader)?;
     writeln!(out)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_activity_timeline_counts_usage_and_tools() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::index::SCHEMA).unwrap();
+        db.execute_batch(
+            "INSERT INTO sources(src,harness,sid,kind,size,active) VALUES('s','codex','sid','parent',0,1);
+             INSERT INTO exchanges(src,id,native_turn,started,ended,status) VALUES
+               ('s','e_111111111111111111111111','one',1,2,'superseded'),
+               ('s','e_222222222222222222222222','one',2,3,'completed');
+             INSERT INTO calls(src,exchange_id,call_id,model,timestamp,input,cache_read,cache_write,output,method)
+               VALUES('s','e_111111111111111111111111','c','model',1,1,0,0,1,'receipt');
+             INSERT INTO tools(src,exchange_id,tool_id,name,started,status)
+               VALUES('s','e_222222222222222222222222','t','tool',2,'ok');",
+        )
+        .unwrap();
+        let proof = groups(&db, "sid").unwrap();
+        assert_eq!(proof.len(), 1);
+        assert_eq!(proof[0].members.len(), 2);
+        assert_eq!(proof[0].outcome, Some("Completed"));
+        assert_eq!((proof[0].calls, proof[0].tools), (0, 0));
+
+        let mut output = Vec::new();
+        read(&db, "sid", None::<&[u8]>, None, &mut output).unwrap();
+        let reader: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(
+            reader["latest_turn"]["summary"],
+            "Completed. Recorded 1 usage record and 1 tool action."
+        );
+
+        db.execute("UPDATE exchanges SET blocked=1 WHERE started=2", []).unwrap();
+        assert!(groups(&db, "sid").unwrap()[0].blocked);
+        assert!(read(&db, "sid", None::<&[u8]>, None, Vec::new()).is_err());
+    }
 }

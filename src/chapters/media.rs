@@ -32,8 +32,11 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn references(db: &Connection, exchange: &str) -> Result<Vec<Reference>> {
-    let mut stmt = db.prepare_cached("SELECT id,kind,label FROM reply_media WHERE exchange=? ORDER BY rowid LIMIT ?")?;
+pub(super) fn select_references(db: &Connection) -> rusqlite::Result<rusqlite::Statement<'_>> {
+    db.prepare("SELECT id,kind,label FROM reply_media WHERE exchange=? ORDER BY rowid LIMIT ?")
+}
+
+pub(super) fn references(stmt: &mut rusqlite::Statement<'_>, exchange: &str) -> Result<Vec<Reference>> {
     let rows = stmt.query_map(params![exchange, MAX_ATTACHMENTS + 1], |row| {
         Ok(Reference {
             id: row.get(0)?,
@@ -372,7 +375,8 @@ mod tests {
             {"type":"diagram","mermaid":"graph LR\nC-->D"}
         ]);
         capture.reply(Some(&content)).unwrap();
-        let ids = references(&db, capture.exchange).unwrap();
+        let mut select = select_references(&db).unwrap();
+        let ids = references(&mut select, capture.exchange).unwrap();
         let retained = || {
             db.query_row("SELECT count(payload) FROM reply_media", [], |row| row.get::<_, usize>(0))
                 .unwrap()
@@ -389,5 +393,14 @@ mod tests {
         assert_eq!(resolve(&db, &member, &ids[0].id, "revision").unwrap()["action"], "unavailable");
         assert_eq!(resolve(&db, &[], &ids[1].id, "revision").unwrap()["action"], "unavailable");
         assert_eq!(resolve(&db, &member, &ids[1].id, "revision").unwrap()["action"], "ready");
+        let other = Capture {
+            exchange: "other",
+            ..capture
+        };
+        other.reply(Some(&content)).unwrap();
+        capture.reply(None).unwrap();
+        assert!(references(&mut select, capture.exchange).unwrap().is_empty());
+        assert_eq!(references(&mut select, other.exchange).unwrap().len(), 2);
+        assert_eq!(retained(), 0);
     }
 }
