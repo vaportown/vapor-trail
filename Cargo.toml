@@ -6,7 +6,7 @@ rust-version = "1.85"
 description = "Local agent transcripts, model fuel, and subscription forecasts"
 license = "MIT"
 repository = "https://github.com/vaportown/vapor-trail"
-homepage = "https://vapor.town/studio#trail"
+homepage = "https://github.com/vaportown/vapor-trail"
 readme = "README.md"
 include = ["src/**", "data/**", "LICENSE", "reference/LICENSE.models.dev", "README.md"]
 

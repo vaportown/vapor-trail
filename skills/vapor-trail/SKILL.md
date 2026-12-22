@@ -42,4 +42,4 @@ Use `trail` to price fresh input, cache reads, cache writes, and output without 
 
 - Never commit `trail.sqlite3` or `trail export --format exchanges` files into shared Git repositories or worktrees.
 - Keep default metadata-only indexing with `trail sync`. Use `trail show EXCHANGE_ID --include-text` only when the local owner asks to inspect a specific exchange. The command can display previously saved text or read the local transcript on demand.
-- Reference docs and interactive calculators: `https://vapor.town/blog/measuring-ai-subscription-subsidies` and `https://vapor.town/tools/agent-cost-calculator`.
+- Worked example: `https://github.com/vaportown/vapor-trail/blob/main/docs/measuring-ai-subscription-subsidies.md`.

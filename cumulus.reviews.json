@@ -91,9 +91,9 @@
   },
   "install.targets": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "Release 0.6.14 stages four existing Unix executables and trail-x86_64-pc-windows-msvc.exe. The publisher requires the Windows file and includes every target in SHA256SUMS. The release job runs both reader tests against the Windows executable before upload. I tested both commands on the built Mac executable.",
-    "fingerprint": "8276ba4d17f249badb01ad44466fcc7db9ce14c291601011b3b75a5bd6a46bce"
+    "date": "2026-12-22",
+    "evidence": "2026-12-22, branch rex/new-site: only vapor.town links, the Vapor descriptions, and the Homebrew install lines changed; read the diff against the claim's sources, which keep the same behaviour (badge.rs changes its link target only).",
+    "fingerprint": "b01409e290e080ca90e698241f71437c07ed4ae49a0a1ac18bb2e6c270691cf3"
   },
   "quota.inputs": {
     "assessment": "supported",
@@ -121,9 +121,9 @@
   },
   "report.fee": {
     "assessment": "supported",
-    "date": "2026-12-14",
-    "evidence": "At 389ff6dd, the November, December, and January filters counted 1, 2, and 1 calls at UTC boundaries. A second payer left the counts unchanged. The December value of 1.848 dollars divided by 200 rounded to 0.009. Omitting the payer or using month 13 returned exit 1.",
-    "fingerprint": "08d628bd1485c921a6a80890e673a6f2a71a22401f0c54d19d0ba5df0620b014"
+    "date": "2026-12-22",
+    "evidence": "2026-12-22, branch rex/new-site: only vapor.town links, the Vapor descriptions, and the Homebrew install lines changed; read the diff against the claim's sources, which keep the same behaviour (badge.rs changes its link target only).",
+    "fingerprint": "32e536bd048716275d5f91261a43ff922b777ffeeef85f7ac1b1fb6a301a76b6"
   },
   "report.list": {
     "assessment": "supported",
@@ -175,9 +175,9 @@
   },
   "sync.privacy": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "A synthetic Claude reply and PDF left the persistent prompt and final columns empty on 0.6.14. Reopening released the selected public reply and requested PDF separately. The export opt-in and checked rebuild tests passed.",
-    "fingerprint": "412f52d3ec558d414e0579d0623bdd25bb4e6692fe42af83b4755bccf04cefe6"
+    "date": "2026-12-22",
+    "evidence": "2026-12-22, branch rex/new-site: only vapor.town links, the Vapor descriptions, and the Homebrew install lines changed; read the diff against the claim's sources, which keep the same behaviour (badge.rs changes its link target only).",
+    "fingerprint": "183192a4090af5ee9c03504aca7afc054d57dabd5cfd648ccb1a33c9006792a5"
   },
   "sync.resume": {
     "assessment": "supported",

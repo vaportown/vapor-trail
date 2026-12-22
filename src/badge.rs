@@ -109,7 +109,7 @@ pub fn build_badge(db: &Connection, args: &BadgeArgs, now_secs: f64) -> Result<V
     let badge_url = format!(
         "https://vapor.town/api/trail/badge.svg?spend={spend_qs}&fee={fee_qs}&cache={cache_hit_pct:.1}&window={window_param}&h={harness_qs}{theme_qs}"
     );
-    let target_url = "https://vapor.town/tools/agent-cost-calculator";
+    let target_url = "https://github.com/vaportown/vapor-trail";
     let markdown = format!("[![Vapor Trail coding agent token scorecard]({badge_url})]({target_url})");
 
     Ok(object([
@@ -194,6 +194,6 @@ mod tests {
         assert!(md.contains("https://vapor.town/api/trail/badge.svg?"));
         assert!(md.contains("cache=96.0"));
         assert!(md.contains("h=claude"));
-        assert!(md.contains("](https://vapor.town/tools/agent-cost-calculator)"));
+        assert!(md.contains("](https://github.com/vaportown/vapor-trail)"));
     }
 }

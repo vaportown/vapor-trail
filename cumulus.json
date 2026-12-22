@@ -152,7 +152,6 @@
       ],
       "targets": [
         {"path": "README.md", "quote": "tag=$(gh release view --repo vaportown/vapor-trail"},
-        {"path": "README.md", "quote": "The [Homebrew formula]"},
         {"path": "README.md", "quote": "| Windows on x86-64 |", "context": "line"},
         {"path": "README.md", "quote": "On Windows, run these commands"},
         {"path": "README.md", "quote": "$exe = \"trail-x86_64-pc-windows-msvc.exe\""},
@@ -163,7 +162,6 @@
       ],
       "mentions": [
         "The two musl builds are static",
-        "brew install vaportown/tap/vapor-trail",
         "If you skipped `trail install`",
         "Both musl binaries must stay static"
       ],
