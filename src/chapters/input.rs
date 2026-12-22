@@ -121,7 +121,7 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
     }
 
     let report = render_turn(
-        &replay,
+        &mut TurnReader::new(&replay)?,
         &source,
         sid,
         &groups,
@@ -193,8 +193,29 @@ fn oversized_digest(replay: &Connection, source: &history::Source, group: &index
     Ok(Some(content.finalize().into()))
 }
 
+// Prepare once per protected replay. Every turn still reads its current rows.
+struct TurnReader<'db> {
+    replay: &'db Connection,
+    segments: rusqlite::Statement<'db>,
+    attachments: rusqlite::Statement<'db>,
+}
+
+impl<'db> TurnReader<'db> {
+    fn new(replay: &'db Connection) -> Result<Self> {
+        let segments = replay.prepare(
+            "SELECT started,coalesce(length(cast(prompt AS BLOB)),0)+coalesce(length(cast(final AS BLOB)),0),
+             prompt,final FROM exchanges WHERE src=? AND id=?",
+        )?;
+        Ok(Self {
+            replay,
+            segments,
+            attachments: media::select_references(replay)?,
+        })
+    }
+}
+
 fn render_turn(
-    replay: &Connection,
+    reader: &mut TurnReader<'_>,
     source: &history::Source,
     sid: &str,
     groups: &[indexed::Group],
@@ -205,17 +226,13 @@ fn render_turn(
     let metadata_only = read != Projection::Content;
     let group = &groups[ordinal];
     let id = &group.id;
-    let mut select = replay.prepare(
-        "SELECT started,coalesce(length(cast(prompt AS BLOB)),0)+coalesce(length(cast(final AS BLOB)),0),
-         prompt,final FROM exchanges WHERE src=? AND id=?",
-    )?;
     let mut segments = Vec::new();
     let mut total = 0;
     let mut attachment_count = 0;
     let mut first = None;
     let mut oversized = group.members.len() > MAX_SEGMENTS;
     for member in &group.members {
-        let mut rows = select.query(params![source.key, member])?;
+        let mut rows = reader.segments.query(params![source.key, member])?;
         let Some(row) = rows.next()? else {
             return Ok(unavailable("index_changed"));
         };
@@ -229,7 +246,7 @@ fn render_turn(
             continue;
         }
         total += row.get::<_, usize>(1)?;
-        let attachments = media::references(replay, member)?;
+        let attachments = media::references(&mut reader.attachments, member)?;
         attachment_count += attachments.len();
         if total > MAX_TEXT || attachment_count > media::MAX_ATTACHMENTS {
             if read != Projection::Status {
@@ -257,7 +274,7 @@ fn render_turn(
     }
     let previous = ordinal.checked_sub(1).map(|n| groups[n].id.as_str());
     let bytes = if oversized {
-        let Some(proof) = oversized_digest(replay, source, group)? else {
+        let Some(proof) = oversized_digest(reader.replay, source, group)? else {
             return Ok(unavailable("incomplete_text"));
         };
         serde_json::to_vec(&(
@@ -407,6 +424,7 @@ fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {
         return Ok(unavailable("source_unavailable"));
     };
     let live = indexed::groups(&replay, sid)?;
+    let mut reader = TurnReader::new(&replay)?;
     for (n, (group, expected)) in selected.iter().zip(&prefix.revisions).enumerate() {
         let Some(now) = live.get(n) else {
             return Ok(unavailable("index_changed"));
@@ -415,7 +433,7 @@ fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {
             return Ok(unavailable("source_changed_or_withheld"));
         }
         let row = render_turn(
-            &replay,
+            &mut reader,
             &source,
             sid,
             &groups,
@@ -452,4 +470,42 @@ pub fn verify(db: &Connection, input: impl Read, mut out: impl Write) -> Result<
     serde_json::to_writer(&mut out, &answer)?;
     writeln!(out)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefix_reuses_statements_and_reads_each_current_segment() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(index::SCHEMA).unwrap();
+        media::initialize(&db).unwrap();
+        let sid = "claude:111111111111111111111111";
+        db.execute(
+            "INSERT INTO sources(src,harness,sid,kind,dev,inode,mtime,size,active)
+             VALUES('s','claude',?,'parent','0','0','0',0,1)",
+            [sid],
+        )
+        .unwrap();
+        db.execute_batch(
+            "INSERT INTO exchanges(src,id,started,ended,status,prompt,final) VALUES
+             ('s','e_111111111111111111111111',1,2,'completed','One','First'),
+             ('s','e_222222222222222222222222',3,4,'completed','Two','Last');",
+        )
+        .unwrap();
+        let source = history::source(&db, sid).unwrap().unwrap();
+        let groups = indexed::groups(&db, sid).unwrap();
+        let mut reader = TurnReader::new(&db).unwrap();
+        let mut read = |n, expected| render_turn(&mut reader, &source, sid, &groups, n, expected, Projection::Status).unwrap();
+        let first = read(0, None);
+        let last = read(1, None);
+        let revision = last["source_revision"].as_str().unwrap();
+        assert_eq!(read(1, Some(revision)), json!({"action":"verified","revision":revision}));
+        db.execute("UPDATE exchanges SET final='Edit' WHERE id=?", [&groups[1].id]).unwrap();
+        assert_eq!(read(1, Some(revision)), unavailable("revision_changed"));
+        assert_eq!(read(0, first["source_revision"].as_str())["action"], "verified");
+        assert_eq!(reader.segments.get_status(rusqlite::StatementStatus::Run), 5);
+        assert_eq!(reader.attachments.get_status(rusqlite::StatementStatus::Run), 5);
+    }
 }
