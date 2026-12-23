@@ -197,7 +197,7 @@ trail plan --account sample --provider openai --sku 'ChatGPT Pro 200' --at 18000
 trail forecast --account sample --model gpt-6.2-sol --fuel 100 --as-of 1800000030
 ```
 
-Codex transcripts also include native quota readings, which Trail preserves during `sync`. Sessions without a verified login appear as unassigned historical sessions in `trail accounts`. Only intervals with a verified login train a forecast (`trail bind-window` links a verified session window to its payer).
+Codex transcripts also include native quota readings, which Trail preserves during `sync`. In `trail accounts`, readings from a session without a verified login show `null` instead of a payer. Only intervals with a verified login train a forecast (`trail bind-window` links a verified session window to its payer).
 
 <!-- claim[quota.runway] -->
 Read `resets_at` as the deadline supplied by the meter. Trail estimates when you will run out of quota. For example, take two readings in one window. If usage rises from 20% to 30% in one hour, that pace leaves seven hours before exhaustion. A reset in two hours arrives first. One reading alone gives no pace.

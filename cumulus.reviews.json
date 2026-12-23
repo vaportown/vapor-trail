@@ -103,9 +103,9 @@
   },
   "quota.runway": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "Weekly readings at 20 and 30 percent one hour apart produced seven hours of runway in 0.6.14. Resets in two, seven, and 27 hours produced true, true, and false. A single reading or a delay of 3,601 seconds withheld the forecast.",
-    "fingerprint": "24639c4a32a6772a08aacaa170e97c90e3826ddaa00c96e8098d13cad9e48efa"
+    "date": "2026-12-23",
+    "evidence": "At 0343f7d I read forecast and bucket_report in src/quota.rs, then ran the verified 0.6.18 Mac binary on disposable databases on 2026-12-23. Weekly readings of 20% and 30% an hour apart gave 7.0 hours to exhaustion, and resets_at repeated the reset I had entered. A reset 2 hours after the second reading came first, one 7 hours after it too, and one 27 hours after it did not. One reading gave null for the pace. A forecast 3,600 seconds after the last reading kept the pace; at 3,601 seconds, and from the second of the reset on, it was stale and the pace null. Two different readings for one second gave conflicting_latest and fit unknown. The README block ran as printed: 35% used, 65% left, and the dated ChatGPT Pro 200 comparison. Confirming Claude Pro recorded the tier without a reference scenario. Readings from an unbound Codex transcript showed null in trail accounts and were absent from the forecast until bind-window named the payer. The forecast changed no login and bought nothing.",
+    "fingerprint": "d14f86c3d5fa4d44ad396ee4199c447069c90a6ae05d2b651828ad191a4c96ae"
   },
   "release.citation": {
     "assessment": "supported",
@@ -121,9 +121,9 @@
   },
   "report.fee": {
     "assessment": "supported",
-    "date": "2026-12-14",
-    "evidence": "At 389ff6dd, the November, December, and January filters counted 1, 2, and 1 calls at UTC boundaries. A second payer left the counts unchanged. The December value of 1.848 dollars divided by 200 rounded to 0.009. Omitting the payer or using month 13 returned exit 1.",
-    "fingerprint": "08d628bd1485c921a6a80890e673a6f2a71a22401f0c54d19d0ba5df0620b014"
+    "date": "2026-12-23",
+    "evidence": "At 0343f7d (Rust sources as in release v0.6.18, except the badge link) I read month_bounds and report in src/tasks.rs: the month runs from midnight UTC on day one up to, not including, the next month. On 2026-12-23 I ran the verified 0.6.18 Mac binary on synthetic calls. Payer work-a had one call each at 23:59:59 on 30 November, 00:00:00 on 1 December, 23:59:59 on 31 December, and 00:00:00 on 1 January, 1 dollar each. The November, December, and January reports counted 1, 2, and 1 calls. December: 2 dollars over a fee of 200 gives 0.01, and over 2.5 gives 0.8. Payer work-b had two December calls worth 1 dollar together, giving 0.005, and neither payer changed the other. Omitting the payer or the month, a fee of 0, and month 13 each exited 1. The command lines in the README and the skill ran as printed, with my own aliases.",
+    "fingerprint": "32e536bd048716275d5f91261a43ff922b777ffeeef85f7ac1b1fb6a301a76b6"
   },
   "report.list": {
     "assessment": "supported",
@@ -175,9 +175,9 @@
   },
   "sync.privacy": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "A synthetic Claude reply and PDF left the persistent prompt and final columns empty on 0.6.14. Reopening released the selected public reply and requested PDF separately. The export opt-in and checked rebuild tests passed.",
-    "fingerprint": "412f52d3ec558d414e0579d0623bdd25bb4e6692fe42af83b4755bccf04cefe6"
+    "date": "2026-12-23",
+    "evidence": "At 0343f7d I read retain_prior and on_demand_text in src/index.rs and the text switches in src/parser.rs, then followed synthetic prompts through the verified 0.6.18 Mac binary in a private home folder on 2026-12-23. After a default sync of two Claude Code transcripts, prompt and final were NULL and neither word occurred anywhere in the database files, whose mode was 0600. show without the option printed null; with --include-text it printed the text as on-demand, and the database files kept the same digests. An opt-in for one source filled only its row (then shown as retained). After an appended exchange, a default sync and a default sync --rebuild kept that saved text and left the new exchange NULL. The exchanges export held null by default and the saved text with --include-text; a buildlog export with it exited 1. A transcript in a custom folder needed --source PATH, and a deleted one gave unavailable. README lines 17, 102, 128 to 141, 458, and 477, AGENTS.md line 19, and the skill say the same.",
+    "fingerprint": "37e696c56a6ac24e03e33034482a28546bd66ab09d98d2f5a0f4fb4c51914d82"
   },
   "sync.resume": {
     "assessment": "supported",
