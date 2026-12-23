@@ -61,7 +61,7 @@ python3 -I parity/fuzz.py /tmp/trail-reference target/release/trail --cases 80
 
 `parity/harness.py` replays the Python 0.1 test suite and repeats each call in the binary through the hidden `trail parity-call FUNCTION` subcommand (JSON arguments on stdin). It skips the few calls made while a test monkeypatches a Python constant; `src/index_tests.rs` covers those cases natively. `parity/fuzz.py` compares both implementations on seeded, mutated transcripts. A behavior change that intentionally departs from 0.1 needs a matching harness or fuzz exception and a note in `README.md`.
 
-Anneal ([`google/anneal`](https://github.com/google/anneal)) was evaluated for the Vapor suite on 2026-12-09 and not adopted. Trail uses `unsafe` for `libc` and Windows API calls, which Anneal treats as unchecked FFI, and its alpha refuses the structs, strings, and dependencies that Trail's pricing and indexing code uses. The decision and the conditions for revisiting it live in [`vaportown/vapor` `AGENTS.md`](https://github.com/vaportown/vapor/blob/main/AGENTS.md#verifiers-evaluated-and-not-adopted); do not add Anneal checks here before those conditions hold.
+Anneal ([`google/anneal`](https://github.com/google/anneal)) was evaluated for the Vapor suite on 2026-12-09 and not adopted. Trail uses `unsafe` for `libc` and Windows API calls, which Anneal treats as unchecked FFI, and its alpha refuses the structs, strings, and dependencies that Trail's pricing and indexing code uses. The decision and the conditions for revisiting it are in the [`AGENTS.md` of Vapor 0.7.85](https://github.com/vaportown/vapor/blob/v0.7.85/AGENTS.md#verifiers-evaluated-and-not-adopted); do not add Anneal checks here before those conditions hold.
 
 When updating `reference/models.dev-*.json.gz`, regenerate the rate table with:
 
@@ -118,7 +118,7 @@ Trail stores `PARSER_REVISION` from `src/index.rs` with every source it indexes,
 
 ## Writing & documentation standards (`WRITING.md` & `STYLE.md`)
 
-Use the [Vapor README guide](https://github.com/vaportown/.github/blob/main/README_GUIDELINES.md#keep-readmes-and-vaportown-aligned) for the opening and first example. Keep a copyable [Ask your agent](https://github.com/vaportown/.github/blob/main/DOCUMENTATION_GUIDELINES.md#offer-a-copyable-agent-prompt) request beside the manual setup steps. After a shared section changes, [update the website from the merged README](https://github.com/vaportown/vaportown/blob/main/docs/engineering/content-review.md#update-a-developer-guide).
+Use the [Vapor README guide](https://github.com/vaportown/.github/blob/main/README_GUIDELINES.md#keep-readmes-and-vaportown-aligned) for the opening and first example. Keep a copyable [Ask your agent](https://github.com/vaportown/.github/blob/main/DOCUMENTATION_GUIDELINES.md#offer-a-copyable-agent-prompt) request beside the manual setup steps.
 
 All prose in `README.md`, documentation, CLI help strings, and pull requests must follow [`WRITING.md`](WRITING.md) and [`STYLE.md`](STYLE.md):
 

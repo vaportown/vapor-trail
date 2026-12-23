@@ -391,7 +391,7 @@ To write aggregate timing and fuel figures for a list of reviewed public entries
 trail export --format buildlog --scope manifest.json --output trail.cache.json
 ```
 
-This produces a scoped public export containing only approved event IDs, numeric counts, priced fuel, and timing coverage, while leaving prompts, file paths, and private session logs out. See the [Buildlog editorial guide](https://github.com/vaportown/vaportown/blob/main/buildlog/EDITORIAL.md) for the manifest format and review process.
+This produces a scoped public export containing only approved event IDs, numeric counts, priced fuel, and timing coverage, while leaving prompts, file paths, and private session logs out. See the [Buildlog editorial guide](https://github.com/vaportown/vaportown/blob/9e53b8dea7861299ee4573be42462fe801d1b07d/buildlog/EDITORIAL.md) for the review process, and `read_scope` in [`src/buildlog.rs`](src/buildlog.rs) for the fields of the manifest.
 
 ## Limits
 
