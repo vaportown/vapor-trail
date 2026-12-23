@@ -91,9 +91,9 @@
   },
   "install.targets": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "Release 0.6.14 stages four existing Unix executables and trail-x86_64-pc-windows-msvc.exe. The publisher requires the Windows file and includes every target in SHA256SUMS. The release job runs both reader tests against the Windows executable before upload. I tested both commands on the built Mac executable.",
-    "fingerprint": "8276ba4d17f249badb01ad44466fcc7db9ce14c291601011b3b75a5bd6a46bce"
+    "date": "2026-12-23",
+    "evidence": "Release v0.6.18 is immutable and its tag points to 5bbc3b53, the commit this branch builds on. On 2026-12-23 I ran the README block in an empty directory: the Mac executable and SHA256SUMS passed gh release verify-asset, and the binary printed vapor-trail 0.6.18. I downloaded and verified the other four executables too. All five digests match SHA256SUMS. The two musl files are static, the gnu file asks for GLIBC_2.39, and the release run 51051786150 started both musl files on Ubuntu 22.04, Debian 12, and Alpine. Release 0.3.0 has no x86-64 musl file and 0.3.1 has one. Installing under a temporary prefix copied the same bytes, and a wrong digest exited 1 without writing. A new database reported zero exchanges.",
+    "fingerprint": "b01409e290e080ca90e698241f71437c07ed4ae49a0a1ac18bb2e6c270691cf3"
   },
   "quota.inputs": {
     "assessment": "supported",

@@ -14,7 +14,7 @@ Raw token totals distort what coding agents spend:
 
 Vapor Trail separates fresh input, cache reads, cache writes, and output. It prices them in **fuel** (`1 fuel = $0.01`, or `1,000,000 microfuel`) when the rate and usage data support a price.
 
-Trail runs standalone as `trail`, powers usage forecasts in [Vapor](https://github.com/vaportown/vapor), and exports scoped usage summaries. Trail keeps transcripts local. Default indexing leaves prompt and answer fields empty for new exchanges. To follow one exchange from token counts to a forecast, read [What coding agent transcripts hide about token costs and quotas](docs/measuring-ai-subscription-subsidies.md).
+Trail runs standalone as `trail`, comes with [Vapor](https://github.com/vaportown/vapor) as `vapor trail`, and exports scoped usage summaries. Trail keeps transcripts local. Default indexing leaves prompt and answer fields empty for new exchanges. To follow one exchange from token counts to a forecast, read [What coding agent transcripts hide about token costs and quotas](docs/measuring-ai-subscription-subsidies.md).
 
 ## Install
 
@@ -187,7 +187,7 @@ trail badge --markdown --days 30 --fee 200
 
 ## Quota meters and runway forecasts
 
-When paired with [Vapor](https://github.com/vaportown/vapor), `vapord` writes verified 5-hour and weekly quota readings into Trail automatically so Vapor can say when your usage will run out. Standalone scripts can record observations with `trail meter` (or pipe JSON `{account, provider, bucket, used, reset, at, plan}` rows to `trail meter-batch`). Confirm your subscription tier with `trail plan` and test a fuel budget with `trail forecast`:
+When paired with [Vapor](https://github.com/vaportown/vapor), `vapord` writes verified 5-hour and weekly quota readings into Trail, where `trail forecast` can use them. Standalone scripts can record observations with `trail meter` (or pipe JSON `{account, provider, bucket, used, reset, at, plan}` rows to `trail meter-batch`). Confirm your subscription tier with `trail plan` and test a fuel budget with `trail forecast`:
 
 ```sh
 trail accounts
@@ -197,12 +197,12 @@ trail plan --account sample --provider openai --sku 'ChatGPT Pro 200' --at 18000
 trail forecast --account sample --model gpt-6.2-sol --fuel 100 --as-of 1800000030
 ```
 
-Codex transcripts also include native quota readings, which Trail preserves during `sync`. Sessions without a verified account match appear as unassigned historical sessions in `trail accounts`. Only account-verified intervals train a forecast (`trail bind-window` links a verified session window to its payer).
+Codex transcripts also include native quota readings, which Trail preserves during `sync`. Sessions without a verified login appear as unassigned historical sessions in `trail accounts`. Only intervals with a verified login train a forecast (`trail bind-window` links a verified session window to its payer).
 
 <!-- claim[quota.runway] -->
 Read `resets_at` as the deadline supplied by the meter. Trail estimates when you will run out of quota. For example, take two readings in one window. If usage rises from 20% to 30% in one hour, that pace leaves seven hours before exhaustion. A reset in two hours arrives first. One reading alone gives no pace.
 
-Within each active quota window, Trail fits quota drawdown against observed fuel. It reports measured intervals, unattributed bar movement, held-out error, remaining fuel range, active and wall-clock runway, and whether reset arrives first. Pass `trail forecast --account ACCOUNT --model MODEL --mix INPUT READ WRITE OUTPUT` to evaluate a four-class token mix. Confirming `'ChatGPT Pro 200'`, `'Claude Ultra'`, or `'Google AI Ultra 20x'` via `trail plan` adds dated ceiling comparisons (365.25-day year, linear weekly drawdown). Other confirmed tier names are recorded on the account without a published reference ceiling.
+Within each active quota window, Trail fits quota drawdown against observed fuel. It reports measured intervals, unattributed bar movement, held-out error, remaining fuel range, active and wall-clock runway, and whether reset arrives first. Pass `trail forecast --account PAYER_ALIAS --model MODEL --mix INPUT READ WRITE OUTPUT` to evaluate a four-class token mix. Confirming `'ChatGPT Pro 200'`, `'Claude Ultra'`, or `'Google AI Ultra 20x'` via `trail plan` adds dated ceiling comparisons (365.25-day year, linear weekly drawdown). Other confirmed tier names are recorded for the login without a published reference ceiling.
 
 To compare what each harness delivers over time, list every verified quota window with the priced usage billed to its harness:
 
@@ -396,9 +396,9 @@ This produces a scoped public export containing only approved event IDs, numeric
 ## Limits
 
 - **Local files only.** Trail reads transcripts already written by Claude Code, Codex, and Antigravity on local disk; it never intercepts API traffic or uploads transcripts.
-- **Forecasts require live window evidence.** Trail withholds the pace estimate after a reset, with conflicting latest readings, or without a usable interval. Readings older than one hour are stale. `forecast` never buys credits or switches accounts.
+- **Forecasts require live window evidence.** Trail withholds the pace estimate after a reset, with conflicting latest readings, or without a usable interval. Readings older than one hour are stale. `forecast` never buys credits or switches logins.
 - **Ambiguous cumulative deltas stay unpriced.** If a log records only cumulative totals across a long-context boundary, Trail leaves that call unpriced and reports exact coverage (`priced_calls / calls`).
-- **Antigravity account attribution.** Linking Antigravity usage to a quota forecast requires a provider account ID and a single local Antigravity enrollment.
+- **Antigravity logins.** Linking Antigravity usage to a quota forecast requires the provider's ID for the login and a single local Antigravity enrollment.
 
 <a id="verification--architecture"></a>
 ## Verification & architecture

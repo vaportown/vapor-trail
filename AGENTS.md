@@ -20,7 +20,7 @@ Vapor Trail (`vaportown/vapor-trail`) is a Rust command-line tool and library (`
 - **Disjoint integer accounting.** Normalize vendor token fields into disjoint `fresh_input`, `cache_read`, `cache_write`, and `output` counts before pricing.
 - **Price units.** Represent prices in integer microfuel (`1,000,000 microfuel = 1 fuel = $0.01`), computed with exact decimal arithmetic and half-up rounding.
 - **Pricing coverage.** Leave cumulative deltas that cross a pricing-tier boundary with ambiguous individual request sizes unpriced (`None`).
-- **Verified account attribution.** Only quota intervals bound to a verified account match train `trail forecast`. Keep unverified native quota observations separated under unassigned historical sessions, and leave stale, conflicting, or under-observed forecasts unknown.
+- **Verified login attribution.** Only quota intervals bound to a verified login train `trail forecast`. Keep unverified native quota observations separated under unassigned historical sessions, and leave stale, conflicting, or under-observed forecasts unknown.
 - **Reproducible distribution.** Two release builds of one commit must produce identical bytes. CI checks this with `cmp`, for the glibc build and for both musl builds. The musl builds compile mimalloc, whose C code stamps a build date and time, so CI and the release set `SOURCE_DATE_EPOCH` to the commit's time. Today the bytes match only for the same commit on the same runner image, toolchain, and build paths. A third party cannot yet reproduce a published digest, because build paths are embedded and the Rust toolchain is not pinned.
 
 ## Names and required behaviour (`vapor-spec`)
