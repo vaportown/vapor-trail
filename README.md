@@ -1,8 +1,10 @@
-<p align="center"><a href="https://vapor.town/studio#trail"><img src="https://vapor.town/studio-icons/trail.svg" width="80" height="80" alt="Vapor Trail"></a></p>
+<p align="center"><a href="https://vapor.town/trail"><img src="https://vapor.town/studio-icons/trail.svg" width="80" height="80" alt="Vapor Trail"></a></p>
 
 # Vapor Trail
 
 Keep a priced record of your Claude Code, Codex, and Antigravity sessions in cents (`fuel`), and forecast how much work fits before quotas reset (one local binary, SQLite, MIT).
+
+[Check token usage and API costs](https://vapor.town/docs/trail) · [Install Trail](#install) · [Vapor docs](https://vapor.town/docs)
 
 ## Why raw token counts mislead
 
@@ -14,7 +16,9 @@ Raw token totals distort what coding agents spend:
 
 Vapor Trail separates fresh input, cache reads, cache writes, and output. It prices them in **fuel** (`1 fuel = $0.01`, or `1,000,000 microfuel`) when the rate and usage data support a price.
 
-Trail runs standalone as `trail`, powers runway estimates in [Vapor](https://github.com/vaportown/vapor) ([`Vapor.app`](https://github.com/vaportown/vapor-mac) and `vapor tui`), and exports scoped usage summaries for [vapor.town/buildlog](https://vapor.town/buildlog). Trail keeps transcripts local. Default indexing leaves prompt and answer fields empty for new exchanges. For the full six-category ecosystem comparison and interactive cache-tier pricing models, read [What coding agent transcripts hide about token costs and quotas](https://vapor.town/blog/measuring-ai-subscription-subsidies) or open the [coding agent pricing and subscription calculator](https://vapor.town/tools/agent-cost-calculator).
+Run `trail` on its own or use `vapor trail` with the [complete Vapor release](https://vapor.town/trail#start).
+
+Trail keeps transcripts local. Default indexing leaves prompt and answer fields empty for new exchanges.
 
 ## Install
 
@@ -392,7 +396,7 @@ The output contains counts, observed durations, and cursor positions. Command te
 
 ## Buildlog exports
 
-To publish aggregate timing and fuel figures for reviewed public entries on [vapor.town/buildlog](https://vapor.town/buildlog), run:
+To export timing and fuel figures for the events in your local manifest, run the following command.
 
 ```sh
 trail export --format buildlog --scope manifest.json --output trail.cache.json
@@ -477,7 +481,7 @@ A single input price can overstate what a session costs. With the bundled `claud
 
 ### Can Vapor Trail measure whether a $100 or $200 subscription pays for itself?
 
-Yes. Pass `--month YYYY-MM --fee 200` to `trail fuel` (with your payer alias, as shown in the fuel section above) to divide your priced API-equivalent output by the monthly subscription fee, or run `trail badge --markdown --days 30 --fee 200` to print a ready-to-paste 30-day README SVG scorecard snippet computed locally (zero prompt bytes uploaded). You can also model plans in the [coding agent pricing and subscription calculator](https://vapor.town/tools/agent-cost-calculator).
+Yes. Pass `--month YYYY-MM --fee 200` to `trail fuel` (with your payer alias, as shown in the fuel section above) to divide your priced API-equivalent output by the monthly subscription fee, or run `trail badge --markdown --days 30 --fee 200` to print a ready-to-paste 30-day README SVG scorecard snippet computed locally (zero prompt bytes uploaded).
 
 ### Does Vapor Trail upload my prompts or proxy API requests?
 
@@ -485,15 +489,12 @@ No. `trail` reads local transcripts and writes metadata to an owner-only SQLite 
 
 Keep [exchange exports](#privacy-and-local-metadata) private. With `--include-text`, an export can include a saved answer that quotes a tool’s output.
 
-## Vapor suite
+## Other Vapor tools
 
-- **[Vapor](https://github.com/vaportown/vapor)** can switch harnesses in the same terminal when Claude Code or Codex hits a quota limit.
-- **[Vapor for Mac](https://github.com/vaportown/vapor-mac)** opens the menu with `⌘⇧V` by default. Press `⌘O` in the menu to open the session window.
-- **[Vapor Browser](https://github.com/vaportown/vapor-browser)** gives coding agents separate WebKit profiles on macOS.
-- **[Reset claiming](https://vapor.town/docs/reset-claiming)** explains how Codex credits and Claude reset offers work.
-- **[Vapor Diagrams](https://github.com/vaportown/vapor-diagrams)** renders light and dark SVGs from the same diagram.
-- **[Vapor Music](https://github.com/vaportown/vapor-music)** plays a score encoded in a URL.
-- **[Vapor Forum](https://github.com/vaportown/vapor-forum)** keeps project threads, open questions, and saved decisions together.
+- [Vapor](https://vapor.town/) shows the remaining usage on a login. [Check the reset time](https://vapor.town/docs#usage) alongside Trail’s estimate.
+- [Vapor Browser](https://vapor.town/browser) gives coding agents separate WebKit profiles on macOS.
+- [Vapor Field](https://vapor.town/field) records who is working on a file and what they decided.
+- [Vapor Grid](https://vapor.town/grid) queues builds across terminals and can run checks on a second Mac.
 
 ## License
 
