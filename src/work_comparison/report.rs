@@ -61,12 +61,17 @@ fn arm(saved: &Saved, name: &str) -> Result<Value> {
     let same_basis = bases.len() <= 1;
     let subtotal = i64::try_from(known_microfuel).ok().filter(|_| same_basis);
     let complete = sealed == eligible && fully_priced == attempt_count && subtotal.is_some();
-    let per_confirmed = (complete && accepted > 0).then(|| known_microfuel as f64 / SCALE as f64 / accepted as f64);
+    let per_confirmed = if complete && accepted > 0 {
+        Some(known_microfuel as f64 / SCALE as f64 / accepted as f64)
+    } else {
+        None
+    };
+    let success_share = if judged > 0 { Some(accepted as f64 / judged as f64) } else { None };
     Ok(json!({
         "configuration_sha256":if name=="solo"{&saved.manifest.solo_config_sha256}else{&saved.manifest.delegated_config_sha256},
         "sample":{"matched":eligible,"inventory_closed":sealed,"confirmed_success":accepted,"failed":failed,"unjudged":eligible-judged,
             "confirmed_share_of_all":accepted as f64/eligible as f64,"judged":judged,
-            "success_share_of_judged":(judged>0).then(|| accepted as f64/judged as f64)},
+            "success_share_of_judged":success_share},
         "estimated_api_equivalent":{"price_bases":bases,"known_microfuel":subtotal,
             "total_microfuel":subtotal.filter(|_| complete),"fully_priced_attempts":fully_priced,"attempts":attempt_count,
             "fuel_per_confirmed_success":per_confirmed,"final_fuel_per_success":per_confirmed.filter(|_|judged==eligible)},

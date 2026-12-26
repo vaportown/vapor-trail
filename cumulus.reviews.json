@@ -122,7 +122,7 @@
   "report.fee": {
     "assessment": "supported",
     "date": "2026-12-26",
-    "evidence": "Compared the month boundaries, payer filter and fee calculation in src/tasks.rs and CLI against the README and skill at 5bbc3b5. On synthetic calls around both UTC boundaries, two December calls per payer returned 150 and 300 fuel, or 1.5 and 3 times a one dollar fee. Omitting the payer failed.",
+    "evidence": "Compared month boundaries, payer filter, and fee calculation in the fee report and CLI against the README and skill at 5bbc3b5. On synthetic calls around both UTC boundaries, two December calls per payer returned 150 and 300 fuel, or 1.5 and 3 times a one dollar fee. Omitting the payer failed.",
     "fingerprint": "32e536bd048716275d5f91261a43ff922b777ffeeef85f7ac1b1fb6a301a76b6"
   },
   "report.list": {
