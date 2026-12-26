@@ -3,10 +3,10 @@ name = "vapor-trail"
 version = "0.6.18"
 edition = "2021"
 rust-version = "1.85"
-description = "Local agent transcripts, model fuel, and subscription forecasts"
+description = "Check Claude Code, Codex, and Antigravity token usage, estimate API costs, and forecast quotas from local logs"
 license = "MIT"
 repository = "https://github.com/vaportown/vapor-trail"
-homepage = "https://vapor.town/studio#trail"
+homepage = "https://vapor.town/trail"
 readme = "README.md"
 include = ["src/**", "data/**", "LICENSE", "reference/LICENSE.models.dev", "README.md"]
 
