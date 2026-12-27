@@ -1253,7 +1253,10 @@ fn rates_cache_overlay_and_refresh_prices_command() {
     assert!(priced.status.success(), "{}", text(&priced.stderr));
     let body: Value = serde_json::from_slice(&priced.stdout).unwrap();
     // 1000*4 + 100*20 = 6000 -> 600000 microfuel
-    assert_eq!(body, json!({"microfuel": 600000, "basis": vapor_trail::pricing::BASIS}));
+    assert_eq!(body["microfuel"], 600000);
+    let basis = body["basis"].as_str().unwrap();
+    assert_ne!(basis, vapor_trail::pricing::BASIS);
+    assert!((1..=128).contains(&basis.len()));
 
     // VAPOR_TRAIL_NO_CACHE=1 disables the cache overlay.
     let mut child = Command::new(bin)
@@ -1376,10 +1379,9 @@ fn refresh_prices_quarantines_corrupt_rates_and_keeps_last_valid_cache() {
     let q_doc: Value = serde_json::from_slice(&fs::read(&quarantine).unwrap()).unwrap();
     assert!(q_doc["reason"].as_str().unwrap_or("").contains(">=100x rate spike"), "{q_doc}");
     // Last valid snapshot stays active; unknown newly released model stays unpriced.
-    assert_eq!(
-        price_helper("google", "gemini-5-krypton"),
-        json!({"microfuel": 600000, "basis": vapor_trail::pricing::BASIS})
-    );
+    let receipt = price_helper("google", "gemini-5-krypton");
+    assert_eq!(receipt["microfuel"], 600000);
+    assert!(receipt["basis"].as_str().unwrap().contains("+sha256:"));
     assert_eq!(
         price_helper("openai", "gpt-8-unreleased"),
         json!({"microfuel": null, "reason": "unpriced_call"})
@@ -1461,10 +1463,9 @@ fn refresh_prices_quarantines_corrupt_rates_and_keeps_last_valid_cache() {
     assert!(recovered.status.success(), "{}", text(&recovered.stderr));
     assert!(!quarantine.exists());
     // 1000*5 + 100*25 = 7500 -> 750000 microfuel
-    assert_eq!(
-        price_helper("openai", "gpt-8-unreleased"),
-        json!({"microfuel": 750000, "basis": vapor_trail::pricing::BASIS})
-    );
+    let receipt = price_helper("openai", "gpt-8-unreleased");
+    assert_eq!(receipt["microfuel"], 750000);
+    assert!(receipt["basis"].as_str().unwrap().contains("+sha256:"));
 }
 
 #[path = "cli/summary_media.rs"]
@@ -1672,4 +1673,98 @@ fn quota_reports_distinguish_payer_evidence_and_interval_edges() {
         .map(|n| n.as_f64().unwrap());
         assert_eq!(actual, expected.map(f64::from), "{kind} {offset} {direct} {drift}");
     }
+}
+
+// spec[verify fuel.price.basis]
+#[cfg(unix)]
+#[test]
+fn only_selected_rate_changes_affect_helper_and_mixed_mission_receipts() {
+    use serde_json::{json, Value};
+    use vapor_trail::pricing::BASIS;
+    let home = Scratch::new();
+    let cache = home.0.join("rates.json");
+    let db = home.db();
+    let call = |name: &str, body: Value| -> Value {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_trail"))
+            .env("HOME", &home.0)
+            .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+            .env("VAPOR_TRAIL_OFFLINE", "1")
+            .args(["--db", &db, name])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(body.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let helper = |model: &str| {
+        call(
+            "helper-receipt",
+            json!({"provider":"anthropic","model":model,
+        "input":1000,"output":0,"cache_read":0,"cache_write":0}),
+        )
+    };
+    let model = "claude-sonnet-5-5";
+    let bundled = json!({"microfuel":200000, "basis":BASIS});
+    assert_eq!(helper(model), bundled);
+    let mut book = json!({"date":"2026-12-24","providers":{"anthropic":{(model):{"input":2.4,"output":10}}}});
+    let write = |table: &Value| fs::write(&cache, table.to_string()).unwrap();
+    write(&book);
+    let forecast = helper(model);
+    assert_eq!(forecast["microfuel"], 240000);
+    assert_ne!(forecast["basis"], BASIS);
+    let fallback = helper("claude-opus-5-5");
+    assert_eq!(fallback["basis"], BASIS);
+    book["providers"]["anthropic"][model] = json!({"output":10,"input":2.4});
+    book["providers"]["anthropic"]["unrelated"] = json!({"input":1,"output":1});
+    write(&book);
+    assert_eq!(helper(model), forecast);
+    book["providers"]["anthropic"][model]["input"] = json!(3);
+    write(&book);
+    let settled = helper(model);
+    assert_eq!(settled["microfuel"], 300000);
+    assert_ne!(settled["basis"], forecast["basis"]);
+    assert!((1..=128).contains(&settled["basis"].as_str().unwrap().len()));
+
+    let id = "0b5e7c1d-8f4a-4c2e-9a71-3d6f2b8e4c10";
+    let path = home.0.join(format!("{id}.jsonl"));
+    let mut transcript = String::new();
+    for (i, name) in [model, "claude-opus-5-5", model].into_iter().enumerate() {
+        for (n, kind, message) in [
+            (2 * i, "user", json!({"role":"user","content":"Try"})),
+            (
+                2 * i + 1,
+                "assistant",
+                json!({"id":format!("m{i}"),"model":name,
+              "usage":{"input_tokens":1000,"output_tokens":0},"stop_reason":"end_turn",
+              "content":[{"type":"text","text":"Done"}]}),
+            ),
+        ] {
+            transcript.push_str(
+                &json!({"type":kind,"sessionId":id,"uuid":format!("row-{n}"),
+               "timestamp":format!("2026-10-01T12:00:0{n}.000Z"),"message":message})
+                .to_string(),
+            );
+            transcript.push('\n');
+        }
+    }
+    fs::write(&path, transcript).unwrap();
+    let mixed = call(
+        "mission-receipt",
+        json!({"started_at_secs":0, "sources":[{"harness":"claude","id":id,
+        "path":vapor_trail::mission::resolve(&path)}]}),
+    );
+    assert_eq!(
+        mixed,
+        json!({"microfuel":600000 + fallback["microfuel"].as_i64().unwrap(),"basis":settled["basis"]})
+    );
+    book["date"] = json!("2026-12-12");
+    write(&book);
+    assert_eq!(helper(model), bundled);
+    assert_ne!(helper("unrelated")["basis"], BASIS);
+    fs::write(&cache, b"{").unwrap();
+    assert_eq!(helper(model), bundled);
 }

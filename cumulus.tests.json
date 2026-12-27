@@ -1908,8 +1908,8 @@
     },
     "fuel.mission-label": {
       "path": "src/mission.rs",
-      "before": "(\"basis\", Value::from(BASIS))",
-      "after": "(\"rate\", Value::from(BASIS))",
+      "before": "(\"basis\", Value::from(basis.label()))",
+      "after": "(\"rate\", Value::from(basis.label()))",
       "expect": ["fuel.basis"]
     },
     "fuel.live-field": {
@@ -1933,8 +1933,8 @@
     },
     "fuel.helper-label": {
       "path": "src/pricing.rs",
-      "before": "\"microfuel\":microfuel,\"basis\":BASIS",
-      "after": "\"microfuel\":microfuel,\"price\":BASIS",
+      "before": "\"microfuel\":microfuel,\"basis\":basis.label()",
+      "after": "\"microfuel\":microfuel,\"price\":basis.label()",
       "expect": ["fuel.basis"]
     },
     "fuel.another-model": {
@@ -2000,9 +2000,9 @@
     },
     "coverage.missing-prices": {
       "path": "src/pricing.rs",
-      "before": "let base = reference_rates(provider, model)?;",
-      "after": "let base = reference_rates(provider, model).or_else(|| catalog().values().next()?.as_object())?;",
-      "expect": ["fuel.coverage"]
+      "before": "let base = reference_rates(Some(provider), Some(model))?;",
+      "after": "let base = reference_rates(Some(provider), Some(model)).or_else(|| catalog().values().next()?.as_object())?;",
+      "expect": ["fuel.basis", "fuel.coverage"]
     },
     "coverage.assume-one-call": {
       "path": "src/pricing.rs",
@@ -2064,9 +2064,15 @@
       "after": "if false {",
       "expect": ["turn.comparison"]
     },
+    "fuel.override-basis": {
+      "path": "src/pricing.rs",
+      "before": "entries.sort_all_objects();",
+      "after": "entries.take();",
+      "expect": ["fuel.basis"]
+    },
     "turn.report-basis": {
       "path": "src/turn_fuel.rs",
-      "before": "\"granularity\":\"turn\", \"basis\":BASIS",
+      "before": "\"granularity\":\"turn\", \"basis\":turn.basis.label()",
       "after": "\"granularity\":\"turn\", \"basis\":\"\"",
       "expect": ["fuel.basis"]
     },
@@ -2714,8 +2720,8 @@
     },
     "fuel.report-calls": {
       "path": "src/tasks.rs",
-      "before": "if let Some(price) = report_price(row) {",
-      "after": "if let Some(price) = report_price(row).filter(|p| i64::try_from(*p).is_ok()) {",
+      "before": "if let Some(price) = basis.report_price(row) {",
+      "after": "if let Some(price) = basis.report_price(row).filter(|p| i64::try_from(*p).is_ok()) {",
       "expect": ["fuel.scale"],
       "expectBroken": ["fuel.scale"]
     },

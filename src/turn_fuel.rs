@@ -6,7 +6,7 @@
 use crate::db;
 use crate::error::{value, Result};
 use crate::mission::DELEGATES;
-use crate::pricing::{price_call, BASIS};
+use crate::pricing::PriceBasis;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -15,6 +15,7 @@ const LOOKBACK: usize = 256;
 const MIN_COMPARISONS: usize = 5;
 
 struct Turn {
+    basis: PriceBasis,
     members: Vec<String>,
     start: f64,
     end: f64,
@@ -52,6 +53,7 @@ fn read(db: &Connection, id: &str) -> Result<Option<Turn>> {
     let start = rows.iter().filter_map(|r| db::f(r, "started")).fold(f64::INFINITY, f64::min);
     let end = rows.iter().filter_map(|r| db::f(r, "ended")).fold(f64::NEG_INFINITY, f64::max);
     let mut turn = Turn {
+        basis: PriceBasis::default(),
         members,
         start,
         end,
@@ -114,6 +116,7 @@ fn read(db: &Connection, id: &str) -> Result<Option<Turn>> {
         turn.reason = Some("unattributed_workers");
         return Ok(Some(turn));
     }
+    let mut basis = PriceBasis::default();
     let mut total = 0i64;
     let mut priced_ids = HashSet::new();
     for row in db::maps(
@@ -122,7 +125,7 @@ fn read(db: &Connection, id: &str) -> Result<Option<Turn>> {
         FROM trail_usage WHERE exchange_id IN (SELECT value FROM json_each(?))",
         [&ids],
     )? {
-        let Some(cost) = price_call(&row) else {
+        let Some(cost) = basis.price_call(&row) else {
             turn.reason = Some("unpriced_call");
             return Ok(Some(turn));
         };
@@ -134,6 +137,7 @@ fn read(db: &Connection, id: &str) -> Result<Option<Turn>> {
         priced_ids.insert(row["exchange_id"].as_str().unwrap_or_default().to_owned());
     }
     if priced_ids.len() == turn.members.len() {
+        turn.basis = basis;
         turn.microfuel = Some(total);
     } else {
         turn.reason = Some("missing_usage");
@@ -157,7 +161,7 @@ fn compare_snapshot(db: &Connection, id: &str) -> Result<Value> {
         return value("unknown exchange");
     };
     let mut report = json!({
-        "granularity":"turn", "basis":BASIS, "microfuel":turn.microfuel, "percentile":null,
+        "granularity":"turn", "basis":turn.basis.label(), "microfuel":turn.microfuel, "percentile":null,
         "sample_count":0, "candidate_turns":0,"minimum_sample_count":MIN_COMPARISONS,
         "lookback_exchanges":LOOKBACK, "comparison_scope":"earlier_local_parent_turns", "reason":turn.reason
     });
@@ -251,7 +255,7 @@ mod tests {
         assert_eq!(report["candidate_turns"], 7);
         assert_eq!(report["sample_count"], 5);
         assert_eq!(report["percentile"], 60.0);
-        assert_eq!(report["basis"], BASIS);
+        assert_eq!(report["basis"], crate::pricing::BASIS);
         assert_eq!(compare(&db, "unknown").unwrap()["reason"], "unpriced_call");
         let cold = compare(&db, "a").unwrap();
         assert_eq!(cold["reason"], "insufficient_history");

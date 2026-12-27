@@ -17,7 +17,7 @@ use crate::attribution::{self, Evidence, Scope};
 use crate::db;
 use crate::error::Result;
 use crate::py::object;
-use crate::tasks::totals;
+use crate::tasks::totals_with_basis;
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -124,6 +124,7 @@ pub fn windows(db: &Connection, since: Option<i64>) -> Result<Value> {
     let earliest = windows.iter().map(|w| w.readings[0].at).min().unwrap_or(since);
     let calls = calls(db, earliest)?;
 
+    let mut basis = crate::pricing::PriceBasis::default();
     let mut out = Vec::with_capacity(windows.len());
     for window in windows {
         let (first, last) = (&window.readings[0], &window.readings[window.readings.len() - 1]);
@@ -159,8 +160,7 @@ pub fn windows(db: &Connection, since: Option<i64>) -> Result<Value> {
                 complete_microfuel += between(rows, |r| r.0, a, b).iter().filter_map(|r| r.2).sum::<i128>();
             }
         }
-        let mut usage = totals(&inside);
-        usage.remove("basis");
+        let usage = totals_with_basis(&inside, &mut basis);
         let plan = window.readings.iter().rev().find_map(|r| r.plan.clone());
         let mut entry = Map::new();
         entry.insert("provider".into(), Value::String(window.provider));
@@ -184,7 +184,7 @@ pub fn windows(db: &Connection, since: Option<i64>) -> Result<Value> {
         out.push(Value::Object(entry));
     }
     Ok(object([
-        ("basis", Value::String(crate::pricing::BASIS.into())),
+        ("basis", Value::String(basis.label())),
         ("reset_drift_secs", Value::from(RESET_DRIFT_SECS)),
         ("windows", Value::Array(out)),
     ]))

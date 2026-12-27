@@ -461,14 +461,14 @@
         {"path": "src/pricing.rs", "line": "const RATE_SCALE: i128 = 1_000_000_000_000;"},
         {"path": "src/pricing.rs", "range": {"start": "fn decimal(v: &Value) -> Option<i128> {", "end": "Some(v) => decimal(v),"}},
         {"path": "src/pricing.rs", "line": "cost += i128::from(n) * get_rate(&rates, k)?;"},
-        {"path": "src/tasks.rs", "range": {"start": "if let Some(price) = report_price(row) {", "end": "item.microfuel += price;"}},
+        {"path": "src/tasks.rs", "range": {"start": "if let Some(price) = basis.report_price(row) {", "end": "item.microfuel += price;"}},
         {"path": "src/tasks.rs", "line": "let total: i128 = entries.iter().map(|e| e.microfuel).sum();"},
         {"path": "src/tasks.rs", "line": "(\"fuel\", py::float_value(report_fuel(e.microfuel))),"},
         {"path": "src/tasks.rs", "line": "result.insert(\"priced_fuel\".into(), py::float_value(report_fuel(total)));"},
-        {"path": "src/tasks.rs", "range": {"start": "match report_price(&row) {", "end": "let spans: Vec<(String, Option<f64>, Option<f64>, Option<String>)> = db"}},
+        {"path": "src/tasks.rs", "range": {"start": "match task.basis.report_price(&row) {", "end": "let spans: Vec<(String, Option<f64>, Option<f64>, Option<String>)> = db"}},
         {"path": "src/tasks.rs", "line": "let mut result = totals(&rows);"},
         {"path": "src/status.rs", "line": "let mut result = totals(&usage);"},
-        {"path": "src/pricing.rs", "line": "let amount = nonzero.then(|| price_call(row.as_object().unwrap())).flatten();"}
+        {"path": "src/pricing.rs", "line": "let amount = nonzero.then(|| basis.price_call(row.as_object().unwrap())).flatten();"}
       ],
       "targets": [
         {"path": "README.md", "quote": "It prices them in **fuel**"},
@@ -514,16 +514,17 @@
       "statement": "The bundled text price basis uses the December 13, 2026 rates snapshot.",
       "sources": [
         {"path": "data/rates.json", "pointer": "/date", "equals": "2026-12-13"},
-        {"path": "src/pricing.rs", "line": "Some(microfuel) => serde_json::json!({\"microfuel\":microfuel,\"basis\":BASIS}),"},
+        {"path": "src/pricing.rs", "line": "Some(microfuel) => serde_json::json!({\"microfuel\":microfuel,\"basis\":basis.label()}),"},
         {"path": "src/pricing.rs", "line": "pub const BASIS: &str = \"models.dev/2026-12-13/standard-text-v1\";"},
+        {"path": "src/pricing.rs", "range": {"start": "impl PriceBasis {", "end": "pub(crate) fn price_call(&mut self, row: &Map<String, Value>) -> Option<i64> {"}},
         {"path": "data/rates.json", "pointer": "/providers/anthropic/claude-sonnet-4-6"},
         {"path": "src/pricing.rs", "line": "pub const RATES_JSON: &str = include_str!(\"../data/rates.json\");"},
         {"path": "src/pricing.rs", "line": "let document: Value = serde_json::from_str(RATES_JSON).expect(\"bundled rates.json\");"},
-        {"path": "src/mission.rs", "line": "Ok(object([(amount, Value::from(total as i64)), (\"basis\", Value::from(BASIS))]))"},
+        {"path": "src/mission.rs", "line": "Ok(object([(amount, Value::from(total as i64)), (\"basis\", Value::from(basis.label()))]))"},
         {"path": "src/cli.rs", "line": "\"mission-receipt\" if m.get_flag(\"live\") => mission::live_command(db, out),"},
         {"path": "src/mission.rs", "range": {"start": "let amount = match reading {", "end": "Reading::Live => \"observed_microfuel\","}},
         {"path": "src/mission.rs", "range": {"start": "let open = |status: &Value| matches!(status.as_str(), Some(\"open\" | \"working\"));", "end": "return Ok(unsettled(Unsettled::UnmeteredExchange));"}},
-        {"path": "src/turn_fuel.rs", "line": "\"granularity\":\"turn\", \"basis\":BASIS, \"microfuel\":turn.microfuel, \"percentile\":null,"}
+        {"path": "src/turn_fuel.rs", "line": "\"granularity\":\"turn\", \"basis\":turn.basis.label(), \"microfuel\":turn.microfuel, \"percentile\":null,"}
       ],
       "targets": [
         {"path": "README.md", "quote": "The bundled price snapshot is"},
@@ -570,9 +571,9 @@
       "maxAgeDays": 365,
       "statement": "Missing rates and ambiguous cumulative tiers leave calls unpriced. Codex can supply a missing model from a matching turn.",
       "sources": [
-        {"path": "src/pricing.rs", "range": {"start": "let base = reference_rates(provider, model)?;", "end": "let mut cost: i128 = 0;"}},
+        {"path": "src/pricing.rs", "range": {"start": "let base = reference_rates(Some(provider), Some(model))?;", "end": "let mut cost: i128 = 0;"}},
         {"path": "src/pricing.rs", "range": {"start": "let long_writes = whole(\"cache_write_1h\");", "end": "cost += i128::from(writes_12h) * decimal(rates.get(\"cache_write\")?)?;"}},
-        {"path": "src/pricing.rs", "range": {"start": "row[\"method\"] = Value::from(\"total_delta\");", "end": "let amount = nonzero.then(|| price_call(row.as_object().unwrap())).flatten();"}},
+        {"path": "src/pricing.rs", "range": {"start": "row[\"method\"] = Value::from(\"total_delta\");", "end": "let amount = nonzero.then(|| basis.price_call(row.as_object().unwrap())).flatten();"}},
         {"path": "src/pricing.rs", "line": "None => serde_json::json!({\"microfuel\":null,\"reason\":if nonzero {\"unpriced_call\"}else{\"no_usage\"}}),"},
         {"path": "src/parser.rs", "range": {"start": "fn receipt_model(&self, p: &Map<String, Value>, turn: Option<&str>) -> String {", "end": "_ => own,"}},
         {"path": "src/parser.rs", "range": {"start": "let named = Value::String(name(p.get(\"model\")));", "end": "self.s.insert(\"turn_model\".into(), agreed);"}},

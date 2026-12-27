@@ -639,14 +639,61 @@ fn get_rate(rates: &Map<String, Value>, k: &str) -> Option<i128> {
     }
 }
 
+/// One receipt uses the bundled book plus just the model entries that
+/// overrode it or supplied missing rates. Repeated calls and their order do
+/// not affect the identifier. Keep amounts and rate selection in one pass.
+/// spec[impl fuel.price.basis]
+#[derive(Default)]
+pub(crate) struct PriceBasis {
+    overrides: BTreeMap<(String, String), &'static Map<String, Value>>,
+}
+
+impl PriceBasis {
+    pub(crate) fn label(&self) -> String {
+        if self.overrides.is_empty() {
+            return BASIS.into();
+        }
+        let mut entries = serde_json::to_value(self.overrides.iter().collect::<Vec<_>>()).expect("rate entries");
+        entries.sort_all_objects();
+        let encoded = serde_json::to_vec(&entries).expect("rate entries");
+        format!("{BASIS}+sha256:{:x}", Sha256::digest(encoded))
+    }
+
+    pub(crate) fn include(&mut self, other: &Self) {
+        self.overrides.extend(other.overrides.clone());
+    }
+
+    fn price<T: TryFrom<i128>>(&mut self, row: &Map<String, Value>) -> Option<T> {
+        let provider = row.get("provider")?.as_str()?;
+        let model = row.get("model")?.as_str()?;
+        let base = reference_rates(Some(provider), Some(model))?;
+        let cost = T::try_from(at_rates(row, base)?).ok()?;
+        if lookup_in_providers(catalog(), provider, model) != Some(base) {
+            self.overrides.insert((provider.into(), model.into()), base);
+        }
+        Some(cost)
+    }
+
+    pub(crate) fn report_price(&mut self, row: &Map<String, Value>) -> Option<i128> {
+        self.price(row)
+    }
+
+    pub(crate) fn price_call(&mut self, row: &Map<String, Value>) -> Option<i64> {
+        self.price(row)
+    }
+}
+
 /// Integer microfuel for one request, or `None` for incomplete evidence.
 ///
 /// Count mutually exclusive tokens only. A reference price uses standard service,
 /// independently of the account's private plan, priority mode, or actual invoice.
 pub(crate) fn report_price(row: &Map<String, Value>) -> Option<i128> {
+    let base = reference_rates(row.get("provider")?.as_str(), row.get("model")?.as_str())?;
+    at_rates(row, base)
+}
+
+fn at_rates(row: &Map<String, Value>, base: &Map<String, Value>) -> Option<i128> {
     let provider = row.get("provider").and_then(Value::as_str);
-    let model = row.get("model").and_then(Value::as_str);
-    let base = reference_rates(provider, model)?;
     if base.is_empty() {
         return None;
     }
@@ -781,9 +828,10 @@ pub fn helper_receipt(input: impl std::io::Read, mut out: impl std::io::Write) -
     // A provider envelope can aggregate more than one request in a turn.
     // The ordinary meter also withholds a price if totals cross a tier.
     row["method"] = Value::from("total_delta");
-    let amount = nonzero.then(|| price_call(row.as_object().unwrap())).flatten();
+    let mut basis = PriceBasis::default();
+    let amount = nonzero.then(|| basis.price_call(row.as_object().unwrap())).flatten();
     let receipt = match amount {
-        Some(microfuel) => serde_json::json!({"microfuel":microfuel,"basis":BASIS}),
+        Some(microfuel) => serde_json::json!({"microfuel":microfuel,"basis":basis.label()}),
         None => serde_json::json!({"microfuel":null,"reason":if nonzero {"unpriced_call"}else{"no_usage"}}),
     };
     serde_json::to_writer(&mut out, &receipt)?;

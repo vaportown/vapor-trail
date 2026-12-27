@@ -7,7 +7,7 @@ use crate::db;
 use crate::error::{value, Error, Result};
 use crate::index;
 use crate::parser::{key, session_key};
-use crate::pricing::{price_call, BASIS};
+use crate::pricing::PriceBasis;
 use crate::py::{self, object};
 use regex::Regex;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -500,10 +500,11 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
            (SELECT id FROM exchanges WHERE src IN (SELECT value FROM json_each(?)))",
         [&ledger],
     )?;
+    let mut basis = PriceBasis::default();
     let mut total: i128 = 0;
     let mut metered: HashSet<String> = HashSet::new();
     for row in &rows {
-        let Some(price) = price_call(row) else {
+        let Some(price) = basis.price_call(row) else {
             return Ok(unsettled(Unsettled::UnpricedCall));
         };
         total += i128::from(price);
@@ -521,7 +522,7 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
         return Ok(unsettled(Unsettled::FuelOutOfRange));
     }
     // spec[impl fuel.price.basis]
-    Ok(object([(amount, Value::from(total as i64)), ("basis", Value::from(BASIS))]))
+    Ok(object([(amount, Value::from(total as i64)), ("basis", Value::from(basis.label()))]))
 }
 
 pub fn command(db: &Connection, out: &mut dyn Write) -> Result<()> {

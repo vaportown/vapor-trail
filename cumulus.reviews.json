@@ -25,9 +25,9 @@
   },
   "fuel.basis": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "Rebuilt data/rates.json from the 2026-12-13 archive at e8c989b and reproduced every byte. The helper example gave 450000 microfuel. Fresh input costs ten times the cached rate. Turn and Mission tests confirm the same basis. Live readings include priced open calls, withhold incomplete families and cannot settle the pass.",
-    "fingerprint": "4c86583437ac3e76478a57a677b084cb3efba7cf8be6ccae60b9e95e75b962a0"
+    "date": "2026-12-27",
+    "evidence": "Trail source tree 23d681a4d3. Rebuilt data/rates.json from the December 13 archive and compared bytes. Helper, mixed Mission, and turn tests passed. Bundled input yielded 200000 microfuel. Cached inputs yielded 240000 and 300000 with distinct identifiers. Cached-only rates, fallback, and ordering passed.",
+    "fingerprint": "81e6a47efac7f103084c8dfbb22bfbf190c8d29dbe58e45b1ea708e1fe652332"
   },
   "fuel.buckets": {
     "assessment": "supported",
@@ -43,9 +43,9 @@
   },
   "fuel.coverage": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "The helper returned unpriced_call for an unknown model. For claude-haiku-5-5 it priced 100000 input and 100 output tokens at 1005000 microfuel, then withheld the price at 100001 input. Three Codex model tests passed at 822d403. status.rs displays priced calls over all metered calls. Tier and lifetime tests covered a context sum above the signed 64-bit limit and a sum of write lifetimes too large for the count. The report results matched the reference across 89 models in 220 seeded rounds.",
-    "fingerprint": "71e45b9003945296943a0201dfd88aed6ebb92022c2f906c15d2ca7f0f688fec"
+    "date": "2026-12-27",
+    "evidence": "Trail source tree 23d681a4d3. Inspected tier, missing rate, total_delta, and model fallback paths. The helper, quarantine, receipt model, open exchange, and tier tests passed. An unknown model has no amount.",
+    "fingerprint": "8340685acdbf91f27323236fae113b97d973a90d2ea6d26352f5834304896030"
   },
   "fuel.receipt-source": {
     "assessment": "supported",
@@ -56,8 +56,8 @@
   "fuel.scale": {
     "assessment": "supported",
     "date": "2026-12-27",
-    "evidence": "Trail 0.6.19. The shared receipt reader preserves report_price as Option<i128>. Wide interval, largest accepted call, receipt, and six CLI attribution comparisons passed. Three synthetic gpt-4.1 calls priced at 600 fuel.",
-    "fingerprint": "752b0b64756774a0b570231947418a4154940027192e9c6f2804ea0ae6344712"
+    "evidence": "Trail source tree 23d681a4d3. The CLI helper fixture returns 450000 microfuel and the wide totals tests preserve i128 amounts beyond receipt range. The integer scale remains one million per cent.",
+    "fingerprint": "7e471a5ac855c2d7044a3b11c65525b17e3e9952bf3a02421d241bc2fff162dc"
   },
   "group.exchange": {
     "assessment": "supported",
@@ -110,8 +110,8 @@
   "release.citation": {
     "assessment": "supported",
     "date": "2026-12-27",
-    "evidence": "Cargo.toml, CITATION.cff, and target/debug/trail --version agree on 0.6.19. Planned release 2026-12-27 UTC.",
-    "fingerprint": "718cb4b488b256e3c0c01a7c240d5fd796a306a50ab4bece450e02ee8ef2104d"
+    "evidence": "Trail source tree 23d681a4d3. Cargo, CITATION.cff, the citation test, and trail --version agree on 0.6.20. The planned UTC release date is 2026-12-27.",
+    "fingerprint": "5ef28052410c8025085ee2856063a37c71f2a2144477851f45d8063d51a72a94"
   },
   "replay.source": {
     "assessment": "supported",
@@ -187,8 +187,8 @@
   },
   "turn.comparison": {
     "assessment": "supported",
-    "date": "2026-12-13",
-    "evidence": "At 822d403 turn_fuel.rs limits the search to 256 earlier parent exchanges. The comparison tests returned 60 for five measured turns after exclusions, withheld a percentile for insufficient history, grouped Codex segments, and withheld unattributed worker costs.",
-    "fingerprint": "2b43444048bb69edbf5981cec17789ca3de903b71e32516b4d1b6d374166b383"
+    "date": "2026-12-27",
+    "evidence": "Trail source tree 23d681a4d3. Inspected the 256 exchange lookback, minimum of five, and tie ranking. Both turn_fuel tests passed for overlapping spans, segment grouping, pricing coverage, and unattributed workers.",
+    "fingerprint": "2a2d7cf6353e255c05e3b7f17ea8b610de26c1e72ca14d0abdaeb46617155506"
   }
 }

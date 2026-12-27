@@ -19,6 +19,7 @@ pub(super) struct Usage {
 
 // spec[impl fuel.price.basis]
 pub(super) fn usage(db: &Connection, attempt: &Attempt) -> Result<(Usage, Vec<String>)> {
+    let mut basis = pricing::PriceBasis::default();
     let mut result = Usage {
         basis: pricing::BASIS.to_owned(),
         known_microfuel: 0,
@@ -69,7 +70,7 @@ pub(super) fn usage(db: &Connection, attempt: &Attempt) -> Result<(Usage, Vec<St
         {
             continue;
         }
-        if let Some(price) = pricing::price_call(call) {
+        if let Some(price) = basis.price_call(call) {
             result.known_microfuel = result
                 .known_microfuel
                 .checked_add(price)
@@ -77,6 +78,7 @@ pub(super) fn usage(db: &Connection, attempt: &Attempt) -> Result<(Usage, Vec<St
             result.priced_calls += 1;
         }
     }
+    result.basis = basis.label();
     result.unknown_reason = if too_many {
         Some("call_limit")
     } else if !complete_source {
