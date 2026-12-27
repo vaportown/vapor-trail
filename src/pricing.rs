@@ -287,6 +287,30 @@ fn resolve_rates<'a>(
     lookup_in_providers(bundled, provider, model)
 }
 
+/// Model IDs available to the receipt reader. Callers must ask for a receipt
+/// before relying on a price, since the selected usage can cross a tier.
+/// spec[impl fuel.price.catalog]
+pub(crate) fn price_references(provider: &str) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    for table in std::iter::once(catalog()).chain(cached_rates().map(|cache| &cache.providers)) {
+        if let Some(models) = table.get(provider).and_then(Value::as_object) {
+            names.extend(models.keys().map(String::as_str).filter(|name| valid_receipt_model(name)));
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    names.retain(|id| reference_rates(Some(provider), Some(id)).is_some());
+    names
+}
+
+fn valid_receipt_model(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b':'))
+}
+
 /// Look up the native model ID under the same pricing basis used for receipts.
 pub fn reference_rates(provider: Option<&str>, model: Option<&str>) -> Option<&'static Map<String, Value>> {
     let provider = provider?;
@@ -747,12 +771,7 @@ pub fn helper_receipt(input: impl std::io::Read, mut out: impl std::io::Write) -
     }
     let counts: Counts = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid helper usage report".into()))?;
     if !matches!(counts.provider.as_str(), "anthropic" | "openai" | "google")
-        || counts.model.is_empty()
-        || counts.model.len() > 128
-        || !counts
-            .model
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b':'))
+        || !valid_receipt_model(&counts.model)
         || counts.cache_write_1h.unwrap_or(0) > counts.cache_write
     {
         return value("Invalid helper usage report");

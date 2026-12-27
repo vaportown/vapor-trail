@@ -5,6 +5,7 @@
   },
   "verified": [
     "fuel.price.basis",
+    "fuel.price.catalog",
     "fuel.price.quarantine",
     "fuel.turn.recorded",
     "summary.chapter.same-call",
