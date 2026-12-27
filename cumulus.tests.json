@@ -1266,9 +1266,16 @@
       "expect": ["fuel.scale"],
       "expectBroken": ["fuel.scale"]
     },
+    "amount.receipt": {
+      "path": "src/attribution.rs",
+      "before": "price: report_price(&fields)",
+      "after": "price: price_call(&fields)",
+      "expect": ["fuel.scale"],
+      "expectBroken": ["fuel.scale"]
+    },
     "amount.forecast": {
       "path": "src/quota.rs",
-      "before": "price: report_price(&row)",
+      "before": "price: call.price",
       "after": "price: price_call(&row)",
       "expect": ["fuel.scale"],
       "expectBroken": ["fuel.scale"]

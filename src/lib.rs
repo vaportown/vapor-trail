@@ -10,6 +10,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 pub mod approvals;
+mod attribution;
 pub mod badge;
 pub mod buildlog;
 pub mod calibration;

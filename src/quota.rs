@@ -3,11 +3,12 @@
 
 //! Read-only advice from timestamped provider quota meters.
 
+use crate::attribution::{self, Evidence, Scope};
 use crate::calibration as mix_model;
 use crate::db;
 use crate::error::{value, Result};
 use crate::plans;
-use crate::pricing::{catalog, reference_rates, report_fuel, report_price};
+use crate::pricing::{catalog, reference_rates, report_fuel};
 use crate::py::{self, median, object, round_to, sum_floats, Num};
 use indexmap::{IndexMap, IndexSet};
 use rusqlite::types::Value as Sql;
@@ -493,42 +494,28 @@ pub fn forecast(
     let mut calls: HashMap<String, Vec<Call>> = HashMap::new();
     let mut active: HashMap<String, Vec<[f64; 2]>> = HashMap::new();
     if !groups.is_empty() {
-        let target = "WITH owned_sources AS (
-              SELECT src FROM sources WHERE account=?
-              UNION SELECT s.src FROM billing_windows w JOIN sources s ON s.sid=w.session
-                   WHERE w.account=? AND w.end>=? AND w.start<=?
-            ) SELECT u.* FROM trail_usage u WHERE u.exchange_id IN
-              (SELECT id FROM exchanges WHERE src IN (SELECT src FROM owned_sources))
-              AND u.account=? AND u.timestamp BETWEEN ? AND ? ORDER BY u.timestamp";
-        let start = Sql::Integer(now - HISTORY);
-        let end = Sql::Integer(now);
-        let usage = db::maps(
-            db,
-            target,
-            params_from_iter([
-                db::text(account),
-                db::text(account),
-                start.clone(),
-                end.clone(),
-                db::text(account),
-                start,
-                end,
-            ]),
-        )?;
         let mut bounds: IndexMap<(String, String), [f64; 2]> = IndexMap::new();
-        for row in usage {
-            let provider = py::str_of(&row["provider"]);
-            let at = row["timestamp"].as_f64().unwrap_or(0.0);
+        let scope = Scope::Forecast {
+            account,
+            since: now - HISTORY,
+            through: now,
+        };
+        attribution::read(db, scope, |call| {
+            // An inherited payer can explain a window but cannot calibrate the forecast.
+            if !matches!(call.evidence, Evidence::Direct(_)) {
+                return;
+            }
+            let (at, provider, row) = (call.at, call.provider, call.fields);
             let k = (provider.clone(), py::str_of(&row["exchange_id"]));
             bounds.entry(k).and_modify(|b| b[1] = at).or_insert([at, at]);
             let tokens = mix_model::TOKEN_FIELDS.map(|f| row.get(f).cloned().unwrap_or(Value::Null));
             calls.entry(provider).or_default().push(Call {
                 at,
-                price: report_price(&row),
+                price: call.price,
                 model: row["model"].clone(),
                 tokens,
             });
-        }
+        })?;
         // Clamp to the first and last verified receipt on this payer. A resumed thread can change payer.
         for ((provider, _), b) in bounds {
             active.entry(provider).or_default().push(b);
