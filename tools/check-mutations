@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 XTE Industries LLC
+# SPDX-License-Identifier: MIT
+
+"""Check quota window grouping and time bounds in a disposable source copy.
+
+Run tools/check-mutations --list to preview the mutations. Inspect a missed
+change in target/quota/mutants.out and add a focused regression if the change
+breaks a quota rule. Treat a timeout as an incomplete run.
+"""
+
+import argparse
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--list", action="store_true", help="List mutations without building.")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    deadline = time.monotonic() + 300
+    cargo = ["cargo", "mutants"]
+    version = subprocess.run(cargo + ["--version"], cwd=root, capture_output=True, text=True, timeout=15)
+    if version.stdout.strip() != "cargo-mutants 27.1.0":
+        sys.exit("Install with cargo install cargo-mutants --version 27.1.0 --locked")
+
+    options = [
+        "--no-config", "--file", "src/quota_windows.rs",
+        "--re", r"replace (==|<=|&&) .* in group$|replace < with <= in between$",
+        "--jobs", "1", "--jobserver=false", "--cargo-arg=--jobs=1", "--caught",
+        "--build-timeout", "240", "--timeout", "30",
+        "--cargo-arg=--locked", "--cargo-arg=--lib", "--", "quota_windows::tests::",
+    ]
+    listing = subprocess.check_output(cargo + ["--list"] + options, cwd=root, text=True, timeout=45)
+    if " in group" not in listing or " in between" not in listing:
+        sys.exit("Expected mutations in group and between. Check the filters.")
+    if args.list:
+        print(listing, end="")
+        return 0
+
+    output = root / "target" / "quota"
+    output.mkdir(parents=True, exist_ok=True)
+    with subprocess.Popen(cargo + ["--output", str(output)] + options, cwd=root) as child:
+        try:
+            return child.wait(timeout=deadline - time.monotonic())
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+            # Let cargo-mutants stop its active Cargo process and remove the copy.
+            child.send_signal(signal.SIGINT)
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+            if isinstance(exc, KeyboardInterrupt):
+                return 130
+            sys.exit("Mutation check exceeded five minutes.")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

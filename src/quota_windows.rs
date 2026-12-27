@@ -229,6 +229,47 @@ mod tests {
     }
 
     #[test]
+    fn reset_drift_includes_one_hour_in_either_direction_from_the_previous_reading() {
+        for direction in [-1, 1] {
+            let rows = [0, 3_599, 7_199, 10_800]
+                .into_iter()
+                .enumerate()
+                .map(|(i, drift)| reading("a", "weekly", 100 + i as i64, 50_000 + direction * drift, i as f64))
+                .collect();
+            let windows = group(rows);
+            assert_eq!(windows.len(), 2);
+            assert_eq!(windows[0].readings.len(), 3);
+            assert_eq!(windows[1].readings[0].at, 103);
+        }
+    }
+
+    // spec[ref harness.identity.not-fungible]
+    #[test]
+    fn matching_resets_keep_each_payer_provider_and_bucket_separate() {
+        // Change one key between adjacent readings in meter query order.
+        let keys = [
+            ("a", "anthropic", "monthly"),
+            ("a", "anthropic", "weekly"),
+            ("a", "openai", "weekly"),
+            ("b", "openai", "weekly"),
+        ];
+        let rows = keys
+            .iter()
+            .map(|&(payer, provider, bucket)| {
+                let mut row = reading(payer, bucket, 100, 50_000, 1.0);
+                row.insert("provider".into(), Value::from(provider));
+                row
+            })
+            .collect();
+        let windows = group(rows);
+        let actual: Vec<_> = windows
+            .iter()
+            .map(|w| (w.account.as_str(), w.provider.as_str(), w.bucket.as_str()))
+            .collect();
+        assert_eq!(actual, keys);
+    }
+
+    #[test]
     fn between_takes_the_half_open_run_of_a_sorted_list() {
         let times = [1.0, 2.0, 2.0, 3.0, 5.0];
         assert_eq!(between(&times, |t| *t, 2.0, 5.0), &[2.0, 2.0, 3.0]);
