@@ -86,6 +86,11 @@ fn load_groups(db: &Connection, session: &str, count_activity: bool) -> Result<V
             "completed" => Some("Completed"),
             "failed" => Some("Failed"),
             "interrupted" => Some("Interrupted"),
+            // A planner can finish without an explicit final marker. Expose
+            // the position for summary replay only. Completion and fuel
+            // readers continue to require their own native evidence.
+            "inferred" if harness == "antigravity" => Some("Inferred"),
+            "superseded" if harness == "antigravity" => Some("Interrupted"),
             "superseded" => None,
             _ => {
                 group.unfinished = true;

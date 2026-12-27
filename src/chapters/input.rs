@@ -93,7 +93,7 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
     // Preserve failed and interrupted positions in the verified prefix. No
     // result from either position can supply text or attachment bytes.
     let status_only = request.metadata_only && request.terminal_status && request.attachment_id.is_none();
-    if group.outcome != Some("Completed") && !(status_only && matches!(group.outcome, Some("Failed" | "Interrupted"))) {
+    if !status_only && !matches!(group.outcome, Some("Completed" | "Inferred")) {
         return Ok(unavailable("turn_not_completed"));
     }
     let limit = if status_only { MAX_STATUS_SEGMENTS } else { MAX_SEGMENTS };
@@ -116,7 +116,7 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
     if live.blocked {
         return Ok(json!({"action":"suppress","reason":"privacy_filter"}));
     }
-    if !same_source || live.members != group.members || live.outcome != group.outcome || live.unfinished {
+    if !same_source || !groups[..=ordinal].iter().zip(&reread).all(|(old, new)| matches_replay(old, new)) {
         return Ok(unavailable("index_changed"));
     }
 
@@ -124,7 +124,7 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
         &mut TurnReader::new(&replay)?,
         &source,
         sid,
-        &groups,
+        &reread,
         ordinal,
         request.expected_revision.as_deref(),
         if status_only {
@@ -143,6 +143,15 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
     Ok(report)
 }
 
+// Tool activity or a partial step can invalidate a planner reply during
+// replay. A later request then proves only that this turn was interrupted.
+fn matches_replay(indexed: &indexed::Group, live: &indexed::Group) -> bool {
+    live.id == indexed.id
+        && live.members == indexed.members
+        && !live.unfinished
+        && (live.outcome == indexed.outcome || (indexed.outcome == Some("Inferred") && live.outcome == Some("Interrupted")))
+}
+
 #[derive(PartialEq, Eq)]
 enum Projection {
     Content,
@@ -157,18 +166,18 @@ fn oversized_digest(replay: &Connection, source: &history::Source, group: &index
     let mut text = replay.prepare("SELECT prompt,final FROM exchanges WHERE src=? AND id=?")?;
     let mut media = replay.prepare("SELECT id FROM reply_media WHERE exchange=? ORDER BY rowid")?;
     let mut content = Sha256::new();
-    let mut present = [false; 2];
+    let mut has_reply = false;
     for member in &group.members {
         let mut rows = text.query(params![source.key, member])?;
         let Some(row) = rows.next()? else {
             return Ok(None);
         };
-        for (column, found) in present.iter_mut().enumerate() {
+        for column in 0..2 {
             let Ok(value) = row.get_ref(column)?.as_str_or_null() else {
                 return Ok(None);
             };
             if let Some(s) = value {
-                *found |= !s.trim().is_empty();
+                has_reply |= column == 1 && !s.trim().is_empty();
                 content.update((s.len() as u64).to_be_bytes());
                 content.update(s.as_bytes());
             } else {
@@ -181,13 +190,13 @@ fn oversized_digest(replay: &Connection, source: &history::Source, group: &index
             if !digest(&id) {
                 return Ok(None);
             }
-            present[1] = true;
+            has_reply = true;
             content.update([1]);
             content.update(id.as_bytes());
         }
         content.update([0]);
     }
-    if group.outcome == Some("Completed") && present != [true, true] {
+    if matches!(group.outcome, Some("Completed" | "Inferred")) && !has_reply {
         return Ok(None);
     }
     Ok(Some(content.finalize().into()))
@@ -204,7 +213,7 @@ impl<'db> TurnReader<'db> {
     fn new(replay: &'db Connection) -> Result<Self> {
         let segments = replay.prepare(
             "SELECT started,coalesce(length(cast(prompt AS BLOB)),0)+coalesce(length(cast(final AS BLOB)),0),
-             prompt,final FROM exchanges WHERE src=? AND id=?",
+             prompt,final,n.digest FROM exchanges e LEFT JOIN summary_notices n ON n.exchange=e.id WHERE e.src=? AND e.id=?",
         )?;
         Ok(Self {
             replay,
@@ -227,6 +236,8 @@ fn render_turn(
     let group = &groups[ordinal];
     let id = &group.id;
     let mut segments = Vec::new();
+    let mut notices = Vec::new();
+    let mut has_prompt = false;
     let mut total = 0;
     let mut attachment_count = 0;
     let mut first = None;
@@ -241,6 +252,13 @@ fn render_turn(
             return Ok(unavailable("invalid_timestamp"));
         }
         first.get_or_insert(started as u64);
+        let Ok(prompt) = row.get_ref(2)?.as_str_or_null() else {
+            return Ok(unavailable("incomplete_text"));
+        };
+        has_prompt |= prompt.is_some_and(|s| !s.trim().is_empty());
+        if let Some(notice) = row.get::<_, Option<Vec<u8>>>(4)? {
+            notices.push(notice);
+        }
         if oversized {
             // The separate digest below streams all members, including this one.
             continue;
@@ -261,14 +279,19 @@ fn render_turn(
             attachments,
         });
     }
-    let has = |s: &Option<String>| s.as_ref().is_some_and(|v| !v.trim().is_empty());
     let terminal = matches!(group.outcome, Some("Failed" | "Interrupted"));
-    if terminal && !metadata_only {
+    let notice = !terminal && !has_prompt && notices.len() == group.members.len();
+    if (terminal || notice) && read != Projection::Status {
         return Ok(unavailable("turn_not_completed"));
+    }
+    if !terminal && !notice && !has_prompt {
+        return Ok(unavailable("incomplete_text"));
     }
     if !oversized
         && !terminal
-        && (!segments.iter().any(|s| has(&s.prompt)) || !segments.iter().any(|s| has(&s.final_reply) || !s.attachments.is_empty()))
+        && !segments
+            .iter()
+            .any(|s| s.final_reply.as_ref().is_some_and(|v| !v.trim().is_empty()) || !s.attachments.is_empty())
     {
         return Ok(unavailable("incomplete_text"));
     }
@@ -301,7 +324,15 @@ fn render_turn(
             &segments,
         ))?
     };
-    let revision = format!("{:x}", Sha256::digest(bytes));
+    let mut hash = Sha256::new();
+    if notice {
+        hash.update(b"notice-v1");
+        for digest in notices {
+            hash.update(digest);
+        }
+    }
+    hash.update(bytes);
+    let revision = format!("{:x}", hash.finalize());
     if let Some(expected) = expected {
         return Ok(if expected == revision {
             json!({"action":"verified","revision":revision})
@@ -311,7 +342,13 @@ fn render_turn(
     }
     let mut report = json!({"action":"ready","session_id":sid,"exchange_id":id,"source_revision":revision,
         "turn":ordinal+1,"member_exchange_ids":group.members,"previous_exchange_id":previous,"started_at_secs":first,"status":group.outcome});
-    if terminal {
+    if group.outcome == Some("Inferred") {
+        report["status"] = json!("Completed");
+    }
+    if notice {
+        report["action"] = json!("terminal");
+        report["status"] = json!("Notice");
+    } else if terminal {
         report["action"] = json!("terminal");
     } else if oversized {
         report["action"] = json!("oversized");
@@ -411,7 +448,7 @@ fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {
         if group.id != expected.exchange_id
             || group.blocked
             || group.unfinished
-            || !matches!(group.outcome, Some("Completed" | "Failed" | "Interrupted"))
+            || !matches!(group.outcome, Some("Completed" | "Inferred" | "Failed" | "Interrupted"))
             || group.members.len() > MAX_STATUS_SEGMENTS
         {
             return Ok(unavailable("source_changed_or_withheld"));
@@ -429,14 +466,14 @@ fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {
         let Some(now) = live.get(n) else {
             return Ok(unavailable("index_changed"));
         };
-        if now.id != group.id || now.members != group.members || now.outcome != group.outcome || now.blocked || now.unfinished {
+        if now.blocked || !matches_replay(group, now) {
             return Ok(unavailable("source_changed_or_withheld"));
         }
         let row = render_turn(
             &mut reader,
             &source,
             sid,
-            &groups,
+            &live,
             n,
             Some(&expected.expected_revision),
             Projection::Status,

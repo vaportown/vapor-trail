@@ -23,7 +23,8 @@ pub(super) struct Reference {
 
 pub(crate) fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch(
-        "CREATE TABLE reply_media(
+        "CREATE TABLE summary_notices(exchange TEXT PRIMARY KEY, digest BLOB NOT NULL);
+         CREATE TABLE reply_media(
             exchange TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL,
             media_type TEXT NOT NULL, payload TEXT, generated INTEGER NOT NULL,
             PRIMARY KEY(exchange,id)

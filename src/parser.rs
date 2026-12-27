@@ -675,6 +675,8 @@ pub struct Decoder<'a> {
     pub(crate) record_completions: bool,
     pub(crate) reply_media: Option<crate::chapters::media::Read<'a>>,
     codex_final_candidate: Option<String>,
+    agy_request_complete: bool,
+    agy_pending_reply: bool,
     retained_text: Retained,
     retained_source: Option<String>,
     keep_text: bool,
@@ -695,6 +697,8 @@ impl<'a> Decoder<'a> {
             record_completions: false,
             reply_media: None,
             codex_final_candidate: None,
+            agy_request_complete: false,
+            agy_pending_reply: false,
             retained_text,
             retained_source: None,
             keep_text: keep,
@@ -784,6 +788,18 @@ impl<'a> Decoder<'a> {
         self.s.insert("exchange".into(), Value::String(eid.clone()));
         self.s.insert("mail".into(), Value::Bool(blocked));
         // The mail check above reads the whole prompt; counts and text keep only the person's words.
+        // spec[impl trail.event.vapor-text]
+        // Only the in-memory summary replay needs to distinguish a Vapor
+        // notice from missing text. Bind its identity without retaining it.
+        if self.reply_media.is_some() && keep_prompt && !blocked {
+            if let Some(notice) = words.filter(|s| is_vapor_notice(s)) {
+                let digest = Sha256::digest(notice);
+                self.db.execute(
+                    "INSERT INTO summary_notices(exchange,digest) VALUES(?,?)",
+                    rusqlite::params![eid, &digest[..]],
+                )?;
+            }
+        }
         let words = words.map(own_words);
         let words_present = words.filter(|w| !w.is_empty());
         let settings = self.settings();
@@ -1698,9 +1714,35 @@ impl<'a> Decoder<'a> {
         Ok(())
     }
 
+    // spec[ref summary.turn.automatic]
+    // The protected summary replay can see a later step that the activity
+    // index ignores. Only a successful checkpoint can trail a planner reply.
+    fn reopen_agy_reply(&mut self, row: &Map<String, Value>) -> Result<()> {
+        if self.agy_pending_reply
+            && !(get_str(row, "type") == Some("CHECKPOINT")
+                && get_str(row, "source") == Some("SYSTEM")
+                && get_str(row, "status") == Some("DONE")
+                && agy_no_calls_or_error(row))
+        {
+            self.exec(
+                "UPDATE exchanges SET final=NULL,status='open' WHERE src=? AND id=? AND status='inferred'",
+                vec![text(&self.source), bind_opt(self.s.get("exchange"))],
+            )?;
+            self.agy_pending_reply = false;
+        }
+        Ok(())
+    }
+
     pub fn antigravity(&mut self, row: &Map<String, Value>, _offset: u64) -> Result<()> {
         let typ = row.get("type").and_then(Value::as_str);
-        let Some(t) = timestamp(row.get("created_at")) else { return Ok(()) };
+        // A reply to an unreadable prompt must never attach to the last
+        // readable request during summary replay.
+        if typ == Some("USER_INPUT") {
+            self.agy_request_complete = false;
+        }
+        let Some(t) = timestamp(row.get("created_at")) else {
+            return self.reopen_agy_reply(row);
+        };
         if py::str_or(row.get("source"), "").to_lowercase() == "subagent" {
             self.s.insert("kind".into(), Value::String("worker".into()));
         }
@@ -1708,7 +1750,7 @@ impl<'a> Decoder<'a> {
         if typ == Some("USER_INPUT") {
             let content = text_content(row.get("content"));
             if !content.contains("<USER_REQUEST>") || !content.contains("</USER_REQUEST>") {
-                return Ok(());
+                return self.reopen_agy_reply(row);
             }
             let inner = content.split_once("<USER_REQUEST>").unwrap().1;
             let inner = inner.split("</USER_REQUEST>").next().unwrap_or("");
@@ -1719,9 +1761,18 @@ impl<'a> Decoder<'a> {
                     &py::str_or(row.get("created_at"), "None"),
                 ]);
                 self.exchange(Some(t), &identity, Some(&msg), false)?;
+                if self.reply_media.is_some() {
+                    self.agy_pending_reply = false;
+                    self.agy_request_complete = matches!(source, Some("USER" | "USER_EXPLICIT"))
+                        && row.get("status").is_none_or(|s| s == "DONE")
+                        && agy_no_calls_or_error(row)
+                        && agy_whole_text(row);
+                }
+                return Ok(());
             }
-            return Ok(());
+            return self.reopen_agy_reply(row);
         }
+        self.reopen_agy_reply(row)?;
         if source != Some("MODEL") || typ != Some("PLANNER_RESPONSE") {
             if truthy_opt(self.s.get("exchange")) && source == Some("MODEL") {
                 self.activity(Some(t), None, None)?;
@@ -1782,12 +1833,25 @@ impl<'a> Decoder<'a> {
             )?;
         }
         let native_status = row.get("status").and_then(Value::as_str);
-        let status = if self.record_completions
+        let content = self.reply_body(row.get("content"), &[row]);
+        let status = if self.reply_media.is_some()
+            && (candidate || is_final)
+            && (!self.agy_request_complete
+                || !agy_no_calls_or_error(row)
+                || !agy_whole_text(row)
+                || (!is_final && content.and_then(Value::as_str).is_none_or(|s| s.trim().is_empty()))
+                || row.get("is_final").is_some_and(|v| !v.is_null() && v != true)
+                || row.get("phase").is_some_and(|v| !v.is_null() && v != "final_answer")
+                || native_status.is_some_and(|s| s != "DONE"))
+        {
+            Some("open")
+        } else if self.record_completions
             && (truthy_opt(row.get("error"))
                 || matches!(
                     native_status,
                     Some("ERROR" | "FAILED" | "ABORTED" | "INTERRUPTED" | "CANCELLED" | "CANCELED")
-                )) {
+                ))
+        {
             Some("failed")
         } else if self.record_completions && native_status.is_some_and(|s| s != "DONE") {
             Some("open")
@@ -1798,13 +1862,31 @@ impl<'a> Decoder<'a> {
         } else {
             None
         };
-        let content = self.reply_body(row.get("content"), &[row]);
         let final_text = (is_final || candidate).then(|| self.selected_reply(content));
-        if let Some(capture) = self.media().filter(|_| is_final) {
+        self.agy_pending_reply = self.reply_media.is_some() && status == Some("inferred");
+        if let Some(capture) = self.media().filter(|_| is_final || self.agy_pending_reply) {
             capture.reply(content)?;
         }
         self.activity(Some(t), status, final_text)
     }
+}
+
+fn agy_no_calls_or_error(row: &Map<String, Value>) -> bool {
+    row.get("error").is_none_or(Value::is_null)
+        && ["tool_calls", "function_calls"]
+            .iter()
+            .all(|key| row.get(*key).is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty)))
+}
+
+fn agy_whole_text(row: &Map<String, Value>) -> bool {
+    row.get("truncated_fields").is_none_or(|v| {
+        v.is_null()
+            || v.as_array().is_some_and(|fields| {
+                fields
+                    .iter()
+                    .all(|field| !matches!(field.as_str(), None | Some("content" | "text")))
+            })
+    })
 }
 
 #[cfg(test)]
