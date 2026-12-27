@@ -8,7 +8,7 @@
 
 use crate::db;
 use crate::error::{value, Result};
-use crate::pricing::{price_call, BASIS};
+use crate::pricing::PriceBasis;
 use crate::py::{self, object};
 use indexmap::IndexMap;
 use regex::Regex;
@@ -554,6 +554,7 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
     if available.contains("cache_write_12h") {
         columns.push("cache_write_12h");
     }
+    let mut basis = PriceBasis::default();
     let mut ids: Vec<String> = Vec::new();
     let mut seen_ids = HashSet::new();
     for id in parent_exchanges.keys().chain(worker_parent.keys()).chain(direct_workers.keys()) {
@@ -631,7 +632,7 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
                 bump(hb, "outputTokens", output);
             }
         }
-        if let Some(fuel) = price_call(&row) {
+        if let Some(fuel) = basis.price_call(&row) {
             if !(0..=MAX_SAFE).contains(&fuel) {
                 return value("Invalid fuel price.");
             }
@@ -688,7 +689,7 @@ fn export_snapshot(db: &Connection, scope: &Value, boundaries: &IndexMap<Boundar
     Ok(object([
         ("schema", Value::String(if v2 { FORMAT_V2 } else { FORMAT }.into())),
         ("eventsSha256", scope["eventsSha256"].clone()),
-        ("basis", Value::String(BASIS.into())),
+        ("basis", Value::from(basis.label())),
         ("receipts", Value::Array(ordered)),
     ]))
 }

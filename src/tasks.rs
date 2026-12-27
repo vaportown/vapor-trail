@@ -5,7 +5,7 @@
 
 use crate::db;
 use crate::error::{value, Error, Result};
-use crate::pricing::{report_fuel, report_price, BASIS};
+use crate::pricing::{report_fuel, PriceBasis};
 use crate::py::{self, object, round_to, sum_floats};
 use crate::quota::quantile;
 use indexmap::IndexMap;
@@ -44,6 +44,13 @@ fn token_value(total: i128) -> Value {
 /// A per-model count outside the JSON library's integer range is an exact
 /// decimal string in this map. The CLI writes it as a JSON integer.
 pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
+    let mut basis = PriceBasis::default();
+    let mut result = totals_with_basis(rows, &mut basis);
+    result.shift_insert(0, "basis".into(), Value::String(basis.label()));
+    result
+}
+
+pub(crate) fn totals_with_basis(rows: &[Map<String, Value>], basis: &mut PriceBasis) -> Map<String, Value> {
     struct Entry {
         provider: Value,
         model: Value,
@@ -69,7 +76,7 @@ pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
         for (i, k) in TOKEN_CLASSES.iter().enumerate() {
             item.tokens[i] += i128::from(db::i(row, k).unwrap_or(0));
         }
-        if let Some(price) = report_price(row) {
+        if let Some(price) = basis.report_price(row) {
             item.priced += 1;
             item.microfuel += price;
         }
@@ -97,7 +104,6 @@ pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
         })
         .collect();
     let mut result = Map::new();
-    result.insert("basis".into(), Value::String(BASIS.into()));
     result.insert("priced_fuel".into(), py::float_value(report_fuel(total)));
     result.insert("calls".into(), Value::from(calls));
     result.insert("priced_calls".into(), Value::from(priced));
@@ -257,6 +263,7 @@ pub fn assign(db: &Connection, a: &AssignArgs) -> Result<Value> {
 }
 
 struct TaskSample {
+    basis: PriceBasis,
     outcome: String,
     exchanges: HashSet<String>,
     models: BTreeSet<String>,
@@ -301,6 +308,7 @@ pub fn task_estimate(db: &Connection, kind: &str, limit: Option<f64>) -> Result<
 pub(crate) fn estimate_with_validation(db: &Connection, kind: &str, limit: Option<f64>, validate: bool) -> Result<Value> {
     // Joining the full ledger views through a LEFT JOIN makes SQLite materialize the
     // entire private corpus, even for a kind with no tasks. Scope both reads by ID.
+    let mut basis = PriceBasis::default();
     let mut tasks: IndexMap<String, TaskSample> = IndexMap::new();
     let mut owners: IndexMap<String, String> = IndexMap::new();
     let rows: Vec<(String, String, Option<String>)> = db
@@ -313,6 +321,7 @@ pub(crate) fn estimate_with_validation(db: &Connection, kind: &str, limit: Optio
         .collect::<rusqlite::Result<_>>()?;
     for (task_id, outcome, exchange_id) in rows {
         let task = tasks.entry(task_id.clone()).or_insert_with(|| TaskSample {
+            basis: PriceBasis::default(),
             outcome,
             exchanges: HashSet::new(),
             models: BTreeSet::new(),
@@ -348,7 +357,7 @@ pub(crate) fn estimate_with_validation(db: &Connection, kind: &str, limit: Optio
             for (i, k) in TOKEN_CLASSES.iter().enumerate() {
                 task.tokens[i] += i128::from(db::i(&row, k).unwrap_or(0));
             }
-            match report_price(&row) {
+            match task.basis.report_price(&row) {
                 None => task.unpriced = true,
                 Some(cost) => task.microfuel += cost,
             }
@@ -380,6 +389,9 @@ pub(crate) fn estimate_with_validation(db: &Connection, kind: &str, limit: Optio
         if task.exchanges.is_empty() || !task.exchanges.is_subset(&measured) {
             missing_usage += 1;
             continue;
+        }
+        if !task.unpriced {
+            basis.include(&task.basis);
         }
         groups.entry(task.models.iter().cloned().collect()).or_default().push(task);
     }
@@ -431,7 +443,7 @@ pub(crate) fn estimate_with_validation(db: &Connection, kind: &str, limit: Optio
     let accepted_outcomes = tasks.values().filter(|t| t.outcome == "accepted").count();
     let mut result = object([
         ("kind", Value::String(kind.into())),
-        ("basis", Value::String(BASIS.into())),
+        ("basis", Value::String(basis.label())),
         ("cohorts", Value::Array(cohorts)),
         ("outcomes_recorded", Value::from(tasks.len())),
         ("accepted_outcomes", Value::from(accepted_outcomes)),
