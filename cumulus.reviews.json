@@ -110,8 +110,8 @@
   "release.citation": {
     "assessment": "supported",
     "date": "2026-12-27",
-    "evidence": "Trail source tree 23d681a4d3. Cargo, CITATION.cff, the citation test, and trail --version agree on 0.6.20. The planned UTC release date is 2026-12-27.",
-    "fingerprint": "5ef28052410c8025085ee2856063a37c71f2a2144477851f45d8063d51a72a94"
+    "evidence": "Trail source tree 42a476a570. Cargo.toml, CITATION.cff, and the locked release binary from cargo build --release --locked report 0.6.21. The planned UTC release date is 2026-12-27.",
+    "fingerprint": "608a9222cc6c5aaa1fd05ecf97ed08329bb51d7aa345d0959fb3a76dc4d37a1c"
   },
   "replay.source": {
     "assessment": "supported",
@@ -151,21 +151,21 @@
   },
   "summary.revision": {
     "assessment": "supported",
-    "date": "2026-12-22",
-    "evidence": "Compared the grouping, segment and media queries with v0.6.17. The pinned SQLite tests grouped two segments of one native turn, rebound both prepared statements for successive exchanges, changed a final reply and withdrew media without changing the exchange ID. The changed turn no longer matched. Order, outcome, limits, revision fields and duplicate and blocked-source checks stay in force. Only activity output needs usage and tool counts.",
-    "fingerprint": "9723fd17708480787df1b765f793af8d2250c2714398412344ef72355549ffc6"
+    "date": "2026-12-27",
+    "evidence": "Trail source tree 42a476a570. Repeated notices with the same ID agreed. Conflicting requests, including hidden text followed by a visible replacement, provided no summary. Changing a notice, reply, attachment, or the last byte of oversized text invalidated the earlier revision. Metadata-only sync retained no text.",
+    "fingerprint": "f4f19d4c64c687dc7fc4cefa8de36effaa11b387ec0c9a5b157bb351242d4700"
   },
   "summary.turn": {
     "assessment": "supported",
-    "date": "2026-12-22",
-    "evidence": "The 0.6.18 test run covered multi-segment input, failed and interrupted turns, oversized status, missing sources and media selection. Compared the 16 KiB request, 128 MiB source, 32 segments, 64 KiB text, 32 attachments and 2,048 status members with the turn reader. Playback retained only the requested payload. Removing references changed the next read and the old result could no longer authorize a payload.",
-    "fingerprint": "0435bf62e212a4847b7b99b9864c94dc5601b6d7a2afa9a1e98787d29250e473"
+    "date": "2026-12-27",
+    "evidence": "Trail source tree 42a476a570. The two flags identified Vapor notices in all three clients, including an empty Codex acknowledgment. Other missing text produced no Notice. The planner reply supplied summary text. Both completion commands withheld success, and turn-fuel reported unfinished_turn. Failed, interrupted, hidden, and clipped inputs supplied no text.",
+    "fingerprint": "705056840f26a0d1222b4d1f6f8e55f57b591689acc63d511ceca946e2174682"
   },
   "summary.verify": {
     "assessment": "supported",
-    "date": "2026-12-22",
-    "evidence": "Verified the starting prefix against one protected replay with the locked 0.37.0 SQLite wrapper. Each exchange rebinds the segment and media queries. A valid sequence returns a verdict and count. A swapped or changed turn fails verification and the result omits transcript text. The request checks still cap input at 2 MiB and the prefix at 8,192 revisions. An isolated 8,192-turn fixture also matched independently computed revisions.",
-    "fingerprint": "a7dd32ddaba758d2b338cf4f20cddb9985151f71f6ef6a736bf2f69a2260f431"
+    "date": "2026-12-27",
+    "evidence": "Trail source tree 42a476a570. Verified an inferred planner reply, two notices, and an explicit final answer in one sequence. A failed final step preserved the next successful reply. Changed, skipped, and reordered entries failed verification. The reader enforces 8,192 revisions and 2 MiB per request.",
+    "fingerprint": "b8b725f38a65217fe45238ce16165ee574a504fa41f5635742817a5b122ca1b4"
   },
   "sync.database": {
     "assessment": "supported",

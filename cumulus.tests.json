@@ -2245,6 +2245,39 @@
       "after": "It includes the prompt, reply, and attachments.",
       "expect": ["summary.turn"]
     },
+    "summary.notice-provenance": {
+      "path": "src/parser.rs",
+      "before": "words.is_some_and(is_vapor_notice)",
+      "after": "words.is_some()",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.complete-request": {
+      "path": "src/parser.rs",
+      "before": "&& agy_whole_step(row);",
+      "after": "&& true;",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "docs.summary.settlement": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "A later tool call invalidates that reply.",
+      "after": "A later tool call confirms that reply.",
+      "expect": ["summary.turn"]
+    },
+    "docs.summary.notice": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "An empty prompt alone cannot produce this status.",
+      "after": "An empty prompt alone produces this status.",
+      "expect": ["summary.turn"]
+    },
+    "docs.summary.other-heading": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "## Supply one finished turn to a summary worker",
+      "after": "## Send one finished turn to a summary worker",
+      "expect": []
+    },
     "summary.privacy": {
       "path": "src/chapters/input.rs",
       "before": "if live.blocked {",

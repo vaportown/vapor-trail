@@ -261,9 +261,13 @@ trail summary-input < turn-selection.json
 
 A `ready` result identifies the ordinal, previous canonical exchange, member exchange IDs, start time, source revision, and completed outcome. It includes human prompt and final reply segments from that turn in order. The worker must have separate permission to read these fields, scrub them before sending them to a permitted provider, and avoid logging the pipe. An import of prompts for search does not grant that permission.
 
+An Antigravity turn marked `Inferred` in the activity timeline can supply a summary. Trail rereads the request and a finished planner reply without tool calls. A later tool call invalidates that reply. A new request can leave the earlier turn `Interrupted`. The completion readers skip inferred replies, and `trail turn-fuel` reports `unfinished_turn`.
+
 Set `metadata_only` to `true` to obtain the source revision without printing either text field. A request with `expected_revision` rechecks the current source without returning its text. Publish a derived result only on `verified`. On `suppress`, withdraw derived text that used this turn. On `unavailable`, defer the job and keep the input out of the model. Trail withholds text from open, ambiguous, partial, or oversized turns. Keep the request within 16 KiB. Trail accepts sources up to 128 MiB. A text selection can include up to 32 segments and 64 KiB of combined text.
 
 After a failure or interruption, set both `metadata_only` and `terminal_status` to `true` to obtain a revision for that position in the timeline. The reply has `action` set to `terminal` and `status` set to `Failed` or `Interrupted`. It omits the prompt, reply, and attachments. Show the status locally and keep that revision in the sequence when verifying later results. Ordinary requests for the interrupted or failed turn still return `unavailable`.
+
+When every prompt in a finished turn is a Vapor notice, the two flags return `terminal` with status `Notice`. Keep its revision and skip the model call. Trail withholds the notice, reply, and attachments. An empty prompt alone cannot produce this status.
 
 When combined text exceeds 64 KiB or a turn has more than 32 attachments or 32 segments, the same two flags return `action` set to `oversized` for a completed turn. Show the size limit locally and skip the model call. Keep the revision to verify later turns. It covers all the text and attachments even though the response includes neither. A status can cover up to 2,048 segments. It lists every exchange ID so the host can withdraw the summary if access changes for any member. Larger groups remain unavailable.
 

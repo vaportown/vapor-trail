@@ -667,7 +667,7 @@
     },
     "summary.revision": {
       "maxAgeDays": 365,
-      "statement": "Summary revisions bind the ordered segments, outcome, text, and captured media of one finished parent turn.",
+      "statement": "Summary revisions bind the ordered segments, outcome, text, and captured media of one finished parent turn. A notice revision also covers each recognized notice.",
       "sources": [
         {"path": "src/chapters/indexed.rs", "line": "const MAX_SEGMENTS: usize = 8192;"},
         {"path": "src/chapters/indexed.rs", "range": {"start": "pub(super) fn groups(db: &Connection, session: &str) -> Result<Vec<Group>> {", "end": "Ok(groups.into_values().collect())"}},
@@ -678,19 +678,25 @@
         {"path": "src/parser.rs", "range": {"start": "if (self.record_completions || self.reply_media.is_some())", "end": "let final_text = (phase == Some(\"final_answer\")).then(|| self.selected_reply(content));"}},
         {"path": "src/parser.rs", "range": {"start": "let last = self.reply_body(p.get(\"last_agent_message\"), &[row, p]);", "end": "self.activity(t, Some(status), final_text)?;"}},
         {"path": "src/parser.rs", "range": {"start": "let parts = self.reply_body(parts, &[row, msg]);", "end": "capture.reply(parts)?;"}},
-        {"path": "src/parser.rs", "range": {"start": "let content = self.reply_body(row.get(\"content\"), &[row]);", "end": "self.activity(Some(t), status, final_text)"}},
+        {"path": "src/parser.rs", "line": "const VAPOR_NOTICE_PREFIXES: [&str; 2] = [\"Vapor: \", \"/btw Vapor: \"];"},
+        {"path": "src/parser.rs", "range": {"start": "fn is_vapor_notice(prompt: &str) -> bool {", "end": "fn is_approval_judge(prompt: &str) -> bool {"}},
+        {"path": "src/parser.rs", "range": {"start": "let words = words.filter(|_| self.agy_request_complete != Some(false));", "end": "let words = words.map(own_words);"}},
+        {"path": "src/parser.rs", "range": {"start": "fn reopen_agy_reply(&mut self, row: &Map<String, Value>) -> Result<()> {", "end": "if source != Some(\"MODEL\") || typ != Some(\"PLANNER_RESPONSE\") {"}},
+        {"path": "src/parser.rs", "range": {"start": "let is_final = row.get(\"is_final\") == Some(&Value::Bool(true)) || row.get(\"phase\").and_then(Value::as_str) == Some(\"final_answer\");", "end": "None | Some(\"content\" | \"text\" | \"tool_calls\" | \"function_calls\" | \"error\" | \"status\" | \"is_final\" | \"phase\")"}},
         {"path": "src/index.rs", "range": {"start": "dec.reply_media = match mode {", "end": "TextRead::Turn(selection) => Some(selection),"}},
         {"path": "src/history.rs", "line": "crate::chapters::media::initialize(&tmp).ok()?;"},
         {"path": "src/chapters/input.rs", "line": "const MAX_SEGMENTS: usize = 32;"},
-        {"path": "src/chapters/input.rs", "range": {"start": "fn oversized_digest(replay: &Connection, source: &history::Source, group: &indexed::Group) -> Result<Option<[u8; 32]>> {", "end": "unavailable(\"revision_changed\")"}}
+        {"path": "src/chapters/input.rs", "range": {"start": "fn matches_replay(harness: &str, indexed: &indexed::Group, live: &indexed::Group) -> bool {", "end": "unavailable(\"revision_changed\")"}}
       ],
       "review": "Replay several segments of one turn. Check exact segment, media, and text limits. Change the reply text or an attachment without changing its exchange ID.",
       "dependsOn": ["replay.source"]
     },
     "summary.turn": {
       "maxAgeDays": 365,
-      "statement": "A completed parent turn can supply segments, metadata, a revision verdict, or one verified attachment. An explicit status read can verify a failed, interrupted or oversized turn without returning content.",
+      "statement": "A completed parent turn can supply segments, metadata, a revision verdict, or one verified attachment. Trail rereads inferred Antigravity replies before supplying text. A status read can verify a failure, interruption, notice, or oversized turn without returning content.",
       "sources": [
+        {"path": "src/chapters/completion.rs", "line": "for group in groups.into_iter().filter(|g| !g.unfinished && g.outcome == Some(\"Completed\")) {"},
+        {"path": "src/turn_fuel.rs", "range": {"start": "rows.last().and_then(|r| db::s(r, \"status\")),", "end": "Some(\"unfinished_turn\")"}},
         {"path": "src/cli.rs", "line": "\"summary-input\" => crate::chapters::input::read(db, std::io::stdin().lock(), out),"},
         {"path": "src/cli.rs", "line": "\"summary-attachment\" => crate::chapters::input::attachment(db, std::io::stdin().lock(), out),"},
         {"path": "src/chapters/input.rs", "range": {"start": "fn project(db: &Connection, request: Request) -> Result<Value> {", "end": "return media::resolve(&replay, &group.members, attachment_id, revision);"}},
@@ -703,8 +709,10 @@
         {"path": "README.md", "quote": "trail summary-input < turn-selection.json"},
         {"path": "README.md", "quote": "\"exchange_id\":\"e_0123456789abcdef01234567\"}"},
         {"path": "README.md", "quote": "A `ready` result identifies"},
+        {"path": "README.md", "quote": "An Antigravity turn marked"},
         {"path": "README.md", "quote": "Set `metadata_only`"},
         {"path": "README.md", "quote": "After a failure or interruption"},
+        {"path": "README.md", "quote": "When every prompt in a finished turn"},
         {"path": "README.md", "quote": "A segment can include an ordered"},
         {"path": "README.md", "quote": "When combined text exceeds 64 KiB"},
         {"path": "README.md", "quote": "Trail returns references to up to 32 distinct attachments"},

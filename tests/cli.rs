@@ -1768,3 +1768,6 @@ fn only_selected_rate_changes_affect_helper_and_mixed_mission_receipts() {
     fs::write(&cache, b"{").unwrap();
     assert_eq!(helper(model), bundled);
 }
+
+#[path = "cli/settled.rs"]
+mod settled;
