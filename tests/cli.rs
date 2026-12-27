@@ -1133,6 +1133,26 @@ fn summary_source_orders_a_native_turn_and_rechecks_its_revision() {
     }
 }
 
+// spec[verify fuel.price.catalog]
+#[test]
+fn price_references_are_sorted_provider_names_without_a_database() {
+    let home = Scratch::new();
+    let ask = |provider| {
+        trail(
+            &home.0,
+            &["--db", "/unavailable-path/no-index", "price-references", "--provider", provider],
+            b"",
+        )
+    };
+    let out = ask("anthropic");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let names: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(names.iter().any(|id| id == "claude-sonnet-4-6"));
+    assert!(names.iter().all(|id| !id.starts_with("gemini-")));
+    assert_eq!(ask("other").status.code(), Some(2));
+}
+
 #[test]
 fn helper_usage_uses_the_same_price_basis_without_opening_an_index() {
     use serde_json::{json, Value};
@@ -1206,6 +1226,16 @@ fn rates_cache_overlay_and_refresh_prices_command() {
     let summary: Value = serde_json::from_slice(&refreshed.stdout).unwrap();
     assert_eq!(summary["models"], 2);
     assert!(cache.exists());
+
+    let names = Command::new(bin)
+        .env("HOME", &home.0)
+        .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+        .args(["price-references", "--provider", "google"])
+        .output()
+        .unwrap();
+    let ids: Vec<String> = serde_json::from_slice(&names.stdout).unwrap();
+    assert!(ids.iter().any(|name| name == "gemini-5-krypton"));
+    assert!(ids.iter().any(|name| name == "gemini-4-hydrogen"));
 
     // helper-receipt prices a model from the cache overlay (including Google effort-suffix stripping).
     let report = json!({"provider":"google","model":"gemini-5-krypton-high","input":1000,"cache_read":0,"cache_write":0,"output":100});

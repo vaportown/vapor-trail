@@ -259,6 +259,10 @@ pub fn command() -> Command {
         )
         .subcommand(sub("turn-fuel", "compare a turn with earlier measured turns").arg(Arg::new("exchange").required(true)))
         .subcommand(sub("baseline", "show dated public plan/model measurements"))
+        .subcommand(
+            sub("price-references", "list model IDs for a provider from local rate tables")
+                .arg(opt("provider").required(true).value_parser(PROVIDERS)),
+        )
         .subcommand(sub(
             "helper-receipt",
             "Price one model worker result from standard input without saving it",
@@ -705,6 +709,9 @@ where
             *sub.get_one::<u64>("after").unwrap(),
         )
         .and_then(|report| print(&mut out, &report))
+    } else if name == "price-references" {
+        let provider = sub.get_one::<String>("provider").expect("required provider");
+        print(&mut out, &serde_json::json!(crate::pricing::price_references(provider)))
     } else if name == "helper-receipt" {
         crate::pricing::helper_receipt(std::io::stdin().lock(), &mut out)
     } else if name == "chapters" && sub.get_one::<String>("from-session").is_none() {
