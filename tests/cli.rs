@@ -1592,3 +1592,84 @@ fn quota_windows_bind_a_subagent_to_its_parents_static_payer() {
     assert_eq!(report["windows"][0]["calls"], 1);
     assert_eq!(report["windows"][0]["unbound_calls"], 0);
 }
+
+#[test]
+fn quota_reports_distinguish_payer_evidence_and_interval_edges() {
+    use serde_json::{json, Value};
+    let acct = "a".repeat(64);
+    // Window totals include inherited calls and [start, end). Forecasts use direct
+    // evidence only, (start, end], and an exact reset when validating a span.
+    for (kind, offset, direct, drift, expected) in [
+        ("worker", 500, true, 0, [3, 600, 0, 0, 3]),
+        ("worker", 500, false, 0, [3, 600, 0, 30, 0]),
+        ("fork", 500, false, 0, [0, 0, 3, 30, 0]),
+        ("worker", 500, true, 1, [3, 600, 0, 0, 0]),
+        ("worker", 0, true, 0, [3, 600, 0, 10, 2]),
+        ("worker", 1000, true, 0, [2, 400, 0, 0, 3]),
+    ] {
+        let s = Scratch::new();
+        let readings: Vec<_> = (1..=4)
+            .map(|i| {
+                json!({
+                    "account":acct, "provider":"openai", "bucket":"weekly", "at":1000*i,
+                    "reset":9000+i*drift, "plan":"pro", "used":10*i-10
+                })
+            })
+            .collect();
+        let out = trail(&s.0, &["--db", &s.db(), "meter-batch"], &serde_json::to_vec(&readings).unwrap());
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let db = s.indexed();
+        db.execute(
+            "INSERT INTO sources(src,harness,sid,session_key,parent,kind,active) VALUES
+          ('p','codex','codex:parent','codex:parent',NULL,'parent',1),
+          ('x','codex','codex:child','codex:child','codex:parent',?,1)",
+            [kind],
+        )
+        .unwrap();
+        db.execute("INSERT INTO billing_windows VALUES('codex:parent',?,900,4100)", [&acct])
+            .unwrap();
+        if direct {
+            db.execute("INSERT INTO billing_windows VALUES('codex:child',?,900,4100)", [&acct])
+                .unwrap();
+        }
+        db.execute(
+            "INSERT INTO exchanges(src,id,started,ended,status) VALUES('x','e_x',1000,4050,'ok')",
+            [],
+        )
+        .unwrap();
+        for i in 1..=3 {
+            db.execute(
+                "INSERT INTO calls(src,exchange_id,call_id,model,timestamp,input,cache_read,cache_write,output,method)
+              VALUES('x','e_x',?,'gpt-4.1',?,1000000,0,0,0,'receipt')",
+                rusqlite::params![format!("c{i}"), 1000 * i + offset],
+            )
+            .unwrap();
+        }
+        let read = |args: &[&str]| -> Value {
+            let out = trail(&s.0, args, b"");
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            serde_json::from_slice(&out.stdout).unwrap()
+        };
+        let window = &read(&["--db", &s.db(), "quota-windows"])["windows"][0];
+        let forecast = &read(&[
+            "--db",
+            &s.db(),
+            "forecast",
+            "--account",
+            &acct,
+            "--as-of",
+            "4001",
+            "--model",
+            "gpt-4.1",
+        ])["buckets"][0];
+        let actual = [
+            &window["calls"],
+            &window["priced_fuel"],
+            &window["unbound_calls"],
+            &forecast["unattributed_movement_pp"],
+            &forecast["validation"]["spans"],
+        ]
+        .map(|n| n.as_f64().unwrap());
+        assert_eq!(actual, expected.map(f64::from), "{kind} {offset} {direct} {drift}");
+    }
+}

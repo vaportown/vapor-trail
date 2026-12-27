@@ -13,6 +13,7 @@
 //! Only verified readings (the `meters` table) count; unattributed native readings stay
 //! out, as they do in `trail forecast`.
 
+use crate::attribution::{self, Evidence, Scope};
 use crate::db;
 use crate::error::Result;
 use crate::py::object;
@@ -75,21 +76,7 @@ fn group(rows: Vec<Map<String, Value>>) -> Vec<Window> {
     windows
 }
 
-/// The payer of each priced call: its own session's account, or for a subagent session
-/// the payer of its parent at the call's time (the parent's billing window, else the
-/// parent's own account). A subagent runs in its parent's process, so it shares the
-/// parent's sign-in. A fork is a separate process and stays unbound. Only one level is
-/// followed. `trail_usage` binds only the call's own session, which leaves subagent
-/// calls unbound.
-const USAGE: &str = "SELECT u.*, coalesce(u.account, (SELECT coalesce(
-     (SELECT w.account FROM billing_windows w
-       WHERE w.session=s.parent AND w.start<=u.timestamp AND w.end>u.timestamp LIMIT 1),
-     (SELECT p.account FROM sources p WHERE p.sid=s.parent AND p.active=1 AND p.account IS NOT NULL LIMIT 1))
-   FROM calls c JOIN sources s ON s.src=c.src AND s.active=1
-   WHERE c.exchange_id=u.exchange_id AND c.call_id=u.call_id AND s.kind='worker' LIMIT 1)) AS payer
- FROM trail_usage u WHERE u.timestamp>=? ORDER BY u.timestamp";
-
-type Bound = Vec<(f64, Map<String, Value>)>;
+type Bound = Vec<(f64, Map<String, Value>, Option<i128>)>;
 
 struct Calls {
     /// Calls with a payer, keyed by (payer, provider), in time order.
@@ -99,22 +86,19 @@ struct Calls {
 }
 
 fn calls(db: &Connection, since: i64) -> Result<Calls> {
-    let mut statement = db.prepare(USAGE)?;
-    let names: Vec<String> = statement.column_names().into_iter().map(str::to_owned).collect();
-    let mut rows = statement.query([since])?;
     let mut out = Calls {
         bound: HashMap::new(),
         unbound: HashMap::new(),
     };
-    while let Some(row) = rows.next()? {
-        let mut map = db::row_map(row, &names)?;
-        let ts = map.get("timestamp").and_then(Value::as_f64).unwrap_or(f64::NAN);
-        let provider = map.get("provider").and_then(Value::as_str).unwrap_or_default().to_owned();
-        match map.remove("payer") {
-            Some(Value::String(payer)) => out.bound.entry((payer, provider)).or_default().push((ts, map)),
-            _ => out.unbound.entry(provider).or_default().push(ts),
+    attribution::read(db, Scope::Windows { since }, |call| match call.evidence {
+        Evidence::Direct(payer) | Evidence::Inherited(payer) => {
+            out.bound
+                .entry((payer, call.provider))
+                .or_default()
+                .push((call.at, call.fields, call.price))
         }
-    }
+        Evidence::Unbound => out.unbound.entry(call.provider).or_default().push(call.at),
+    })?;
     Ok(out)
 }
 
@@ -172,10 +156,7 @@ pub fn windows(db: &Connection, since: Option<i64>) -> Result<Value> {
             complete_spans += 1;
             complete_pp += pair[1].used - pair[0].used;
             if let Some(rows) = calls.bound.get(&key) {
-                complete_microfuel += between(rows, |r| r.0, a, b)
-                    .iter()
-                    .filter_map(|r| crate::pricing::report_price(&r.1))
-                    .sum::<i128>();
+                complete_microfuel += between(rows, |r| r.0, a, b).iter().filter_map(|r| r.2).sum::<i128>();
             }
         }
         let mut usage = totals(&inside);

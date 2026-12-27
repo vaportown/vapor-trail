@@ -55,9 +55,9 @@
   },
   "fuel.scale": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "The release command priced 1,000 fresh Claude Sonnet 4.6 input tokens at 300,000 microfuel and 1,000 cache reads at 30,000. Decimal arithmetic and wide sum tests passed. Windows uses the same built-in prices.",
-    "fingerprint": "54a7f82052ddcceb55ba2bb08e2e5d588cac5ab6c39b1be29edddfcb010a9814"
+    "date": "2026-12-27",
+    "evidence": "Trail 0.6.19. The shared receipt reader preserves report_price as Option<i128>. Wide interval, largest accepted call, receipt, and six CLI attribution comparisons passed. Three synthetic gpt-4.1 calls priced at 600 fuel.",
+    "fingerprint": "752b0b64756774a0b570231947418a4154940027192e9c6f2804ea0ae6344712"
   },
   "group.exchange": {
     "assessment": "supported",
@@ -109,9 +109,9 @@
   },
   "release.citation": {
     "assessment": "supported",
-    "date": "2026-12-22",
-    "evidence": "Compared the package and lock entry with the citation. The tested binary from the staged release reports vapor-trail 0.6.18. The citation names December 22, 2026, the planned UTC publication date. Check it once more against the tag date before publishing.",
-    "fingerprint": "e77974393287951638f33085eba24d5423f9b19d499606bb238ef7661312266c"
+    "date": "2026-12-27",
+    "evidence": "Cargo.toml, CITATION.cff, and target/debug/trail --version agree on 0.6.19. Planned release 2026-12-27 UTC.",
+    "fingerprint": "718cb4b488b256e3c0c01a7c240d5fd796a306a50ab4bece450e02ee8ef2104d"
   },
   "replay.source": {
     "assessment": "supported",
