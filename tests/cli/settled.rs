@@ -48,8 +48,9 @@ impl Session {
     fn write(&self, records: &[Value]) {
         let mut raw = String::new();
         for (i, mut row) in records.iter().cloned().enumerate() {
-            row["step_index"] = json!(i);
-            row["created_at"] = json!(format!("2026-12-14T01:00:{i:02}Z"));
+            let step = row["step_index"].as_u64().unwrap_or(i as u64);
+            row["step_index"] = json!(step);
+            row["created_at"] = json!(format!("2026-12-14T01:00:{step:02}Z"));
             raw.push_str(&row.to_string());
             raw.push('\n');
         }
@@ -276,6 +277,91 @@ fn a_tool_after_prose_reopens_the_turn_until_the_last_answer() {
 }
 
 #[test]
+fn repeated_notice_records_must_agree() {
+    let mut s = Session::new();
+    let mut notice = request("Vapor: Build finished.");
+    notice["step_index"] = 0.into();
+    let mut rows = [notice.clone(), notice, answer("Confirmed.")];
+    let first = s.index(&rows)["exchanges"][0]["id"].clone();
+    assert_eq!(s.input(&first, true)["status"], "Notice");
+    for replacement in ["Vapor: Build started.", "Review the build."] {
+        rows[1] = request(replacement);
+        rows[1]["step_index"] = 0.into();
+        s.index(&rows);
+        assert_eq!(s.input(&first, true)["action"], "unavailable");
+    }
+}
+
+#[test]
+fn a_repeated_identifier_cannot_publish_an_earlier_hidden_request() {
+    let mut s = Session::new();
+    for earlier in [
+        json!({"hidden":true}),
+        json!({"truncated_fields":["content"]}),
+        json!({"content":[{"type":"input_text","hidden":true,"text":"<USER_REQUEST>Private.</USER_REQUEST>"}]}),
+        json!({}),
+    ] {
+        let mut initial = request("Private.");
+        initial.as_object_mut().unwrap().extend(earlier.as_object().unwrap().clone());
+        let mut replacement = request("Public.");
+        replacement["step_index"] = 0.into();
+        let first = s.index(&[initial, replacement, answer("Reply.")])["exchanges"][0]["id"].clone();
+        for status in [false, true] {
+            let result = s.input(&first, status);
+            assert_eq!(result["action"], "unavailable", "{result}");
+            assert!(result.get("segments").is_none());
+        }
+    }
+}
+
+#[test]
+fn a_native_completion_without_a_reply_only_advances_a_proven_notice() {
+    let mut s = Session::new();
+    s.path = s.home.0.join("rollout-empty.jsonl");
+    for (prompt, action) in [("Vapor: Build finished.", "terminal"), ("Check the build.", "unavailable")] {
+        let rows = [
+            json!({"type":"session_meta","payload":{"id":"fixture"},"timestamp":"2024-01-01T00:00:00Z"}),
+            json!({"type":"turn_context","payload":{"turn_id":"one"},"timestamp":"2024-01-01T00:00:01Z"}),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":prompt},"timestamp":"2024-01-01T00:00:02Z"}),
+            json!({"type":"event_msg","payload":{"type":"task_complete"},"timestamp":"2024-01-01T00:00:03Z"}),
+        ];
+        let id = &s.index_source("--codex", &rows)["exchanges"][0]["id"];
+        let receipt = s.input(id, true);
+        assert_eq!(receipt["action"], action, "{receipt}");
+        if action == "terminal" {
+            assert_eq!(receipt["status"], "Notice");
+            assert_eq!(s.verify(&[receipt])["count"], 1);
+        }
+    }
+}
+
+#[test]
+fn an_explicit_failure_supersedes_the_answer_and_keeps_later_turns_verifiable() {
+    let mut s = Session::new();
+    let mut initial = answer("Checking.");
+    initial["is_final"] = true.into();
+    let mut failed = answer("Request failed.");
+    failed["is_final"] = true.into();
+    failed["status"] = "FAILED".into();
+    failed["error"] = "Synthetic failure".into();
+    let mut rows = vec![request("Verify."), initial, failed];
+    let first = s.index(&rows)["exchanges"][0]["id"].clone();
+    assert_eq!(s.input(&first, false)["action"], "unavailable");
+    let receipt = s.input(&first, true);
+    assert_eq!(receipt["action"], "terminal", "{receipt}");
+    assert_eq!(receipt["status"], "Failed");
+    assert!(receipt.get("segments").is_none());
+    assert_eq!(s.verify(std::slice::from_ref(&receipt))["count"], 1);
+    let mut next = answer("The retry passed.");
+    next["is_final"] = true.into();
+    rows.extend([request("Retry."), next]);
+    let last = s.index(&rows)["exchanges"][0]["id"].clone();
+    let retried = s.input(&last, false);
+    assert_eq!(retried["segments"][0]["final_reply"], "The retry passed.");
+    assert_eq!(s.verify(&[receipt, retried]), json!({"action":"verified","count":2}));
+}
+
+#[test]
 fn partial_or_private_steps_cannot_supply_a_summary() {
     let mut s = Session::new();
     for field in [
@@ -286,6 +372,7 @@ fn partial_or_private_steps_cannot_supply_a_summary() {
         json!({"is_final":false}),
         json!({"phase":"analysis"}),
         json!({"truncated_fields":["content"]}),
+        json!({"truncated_fields":["tool_calls"]}),
         json!({"thought":true}),
         json!({"status":"INTERRUPTED"}),
         json!({"status":"RUNNING"}),
@@ -299,6 +386,25 @@ fn partial_or_private_steps_cannot_supply_a_summary() {
     clipped["truncated_fields"] = json!(["content"]);
     let first = s.index(&[clipped, answer("Response.")])["exchanges"][0]["id"].clone();
     assert_eq!(s.input(&first, true)["action"], "unavailable");
+    let mut hidden = request("Vapor: private");
+    hidden["hidden"] = true.into();
+    s.index(&[hidden, answer("Response.")]);
+    assert_eq!(s.input(&first, true)["action"], "unavailable");
+    let mut hidden = answer("Private response.");
+    hidden["hidden"] = true.into();
+    hidden["is_final"] = true.into();
+    let next = s.index(&[request("Check."), hidden, request("Retry."), answer("Done.")])["exchanges"][0]["id"].clone();
+    assert_eq!(s.input(&first, true)["status"], "Interrupted");
+    assert_eq!(s.input(&next, false)["action"], "ready");
+    for content in [
+        json!([{"type":"input_text","hidden":true,"text":"<USER_REQUEST>Private.</USER_REQUEST>"}]),
+        json!("<USER_REQUEST>Vapor: test</USER_REQUEST><USER_REQUEST>My question.</USER_REQUEST>"),
+    ] {
+        let mut ambiguous = request("Check.");
+        ambiguous["content"] = content;
+        s.index(&[ambiguous, answer("Response.")]);
+        assert_eq!(s.input(&first, true)["action"], "unavailable");
+    }
     let mut malformed = request("Vapor: clipped");
     malformed["content"] = json!("<USER_REQUEST>Vapor: partial");
     s.index(&[request("Check."), answer("Working."), malformed, answer("Unrelated.")]);

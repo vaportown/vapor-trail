@@ -23,7 +23,7 @@ pub(super) struct Reference {
 
 pub(crate) fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch(
-        "CREATE TABLE summary_notices(exchange TEXT PRIMARY KEY, digest BLOB NOT NULL);
+        "CREATE TABLE summary_prompts(exchange TEXT PRIMARY KEY, digest BLOB NOT NULL, notice INTEGER NOT NULL);
          CREATE TABLE reply_media(
             exchange TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL,
             media_type TEXT NOT NULL, payload TEXT, generated INTEGER NOT NULL,
@@ -241,13 +241,20 @@ fn visible(part: &Value) -> bool {
 }
 
 pub(crate) fn visible_fields(fields: &serde_json::Map<String, Value>) -> bool {
-    fields.get("role").is_none_or(|role| role == "assistant" || role == "model")
-        && !fields.iter().any(|(key, value)| match key.as_str() {
-            "thought" | "hidden" | "is_thought" | "isThought" => value != false,
-            "thoughtSignature" | "thought_signature" | "reasoning" | "thinking" | "tool_result" | "tool_use" | "functionCall"
-            | "functionResponse" | "function_call" | "function_response" => true,
-            _ => false,
-        })
+    fields.get("role").is_none_or(|role| role == "assistant" || role == "model") && public_fields(fields)
+}
+
+pub(crate) fn visible_request(fields: &serde_json::Map<String, Value>) -> bool {
+    fields.get("role").is_none_or(|role| role == "user") && public_fields(fields)
+}
+
+fn public_fields(fields: &serde_json::Map<String, Value>) -> bool {
+    !fields.iter().any(|(key, value)| match key.as_str() {
+        "thought" | "hidden" | "is_thought" | "isThought" => value != false,
+        "thoughtSignature" | "thought_signature" | "reasoning" | "thinking" | "tool_result" | "tool_use" | "functionCall"
+        | "functionResponse" | "function_call" | "function_response" => true,
+        _ => false,
+    })
 }
 
 enum PublicPart<'a> {

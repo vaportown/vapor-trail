@@ -110,7 +110,7 @@
   "release.citation": {
     "assessment": "supported",
     "date": "2026-12-27",
-    "evidence": "Trail source tree 2497129b04. Cargo.toml, CITATION.cff, and the locked release binary from cargo build --release --locked report 0.6.21. The planned UTC release date is 2026-12-27.",
+    "evidence": "Trail source tree 42a476a570. Cargo.toml, CITATION.cff, and the locked release binary from cargo build --release --locked report 0.6.21. The planned UTC release date is 2026-12-27.",
     "fingerprint": "608a9222cc6c5aaa1fd05ecf97ed08329bb51d7aa345d0959fb3a76dc4d37a1c"
   },
   "replay.source": {
@@ -152,20 +152,20 @@
   "summary.revision": {
     "assessment": "supported",
     "date": "2026-12-27",
-    "evidence": "Trail source tree 2497129b04. The CLI tests bound segmented Codex text, ordered attachments, and Antigravity planner replies to the selected turn. Changing one notice, reply, attachment, or the last byte of oversized text invalidated the prior revision. The index retained no text after the metadata-only sync.",
-    "fingerprint": "6cd67a8516f535709fb57db056ca427e44124e5f1e145c998e1a4a0660de82fe"
+    "evidence": "Trail source tree 42a476a570. Repeated notices with the same ID agreed. Conflicting requests, including hidden text followed by a visible replacement, provided no summary. Changing a notice, reply, attachment, or the last byte of oversized text invalidated the earlier revision. Metadata-only sync retained no text.",
+    "fingerprint": "f4f19d4c64c687dc7fc4cefa8de36effaa11b387ec0c9a5b157bb351242d4700"
   },
   "summary.turn": {
     "assessment": "supported",
     "date": "2026-12-27",
-    "evidence": "Trail source tree 2497129b04. All three clients returned only status and identity for Vapor notices with the two flags. Other missing text produced no Notice. Trail supplied summary text for a planner reply without tool calls. Both completion commands withheld success, and turn-fuel reported unfinished_turn. Tests covered tool continuation, clipping, interruptions, and stale media.",
-    "fingerprint": "315d950386348ac48be1728e5536819fae08e107fa0d317847730c7d30e6ffab"
+    "evidence": "Trail source tree 42a476a570. The two flags identified Vapor notices in all three clients, including an empty Codex acknowledgment. Other missing text produced no Notice. The planner reply supplied summary text. Both completion commands withheld success, and turn-fuel reported unfinished_turn. Failed, interrupted, hidden, and clipped inputs supplied no text.",
+    "fingerprint": "705056840f26a0d1222b4d1f6f8e55f57b591689acc63d511ceca946e2174682"
   },
   "summary.verify": {
     "assessment": "supported",
     "date": "2026-12-27",
-    "evidence": "Trail source tree 2497129b04. The CLI verified a four-turn sequence with an inferred planner reply, two notices, and an explicit final answer. Its response held a verdict and count. Changed, skipped, and reordered entries failed verification. The reader enforces 8,192 revisions and 2 MiB per request.",
-    "fingerprint": "994cc59d35e936c26422ffa5944f1b8960e94c5897b122797a620ccb13a5c222"
+    "evidence": "Trail source tree 42a476a570. Verified an inferred planner reply, two notices, and an explicit final answer in one sequence. A failed final step preserved the next successful reply. Changed, skipped, and reordered entries failed verification. The reader enforces 8,192 revisions and 2 MiB per request.",
+    "fingerprint": "b8b725f38a65217fe45238ce16165ee574a504fa41f5635742817a5b122ca1b4"
   },
   "sync.database": {
     "assessment": "supported",

@@ -680,13 +680,13 @@
         {"path": "src/parser.rs", "range": {"start": "let parts = self.reply_body(parts, &[row, msg]);", "end": "capture.reply(parts)?;"}},
         {"path": "src/parser.rs", "line": "const VAPOR_NOTICE_PREFIXES: [&str; 2] = [\"Vapor: \", \"/btw Vapor: \"];"},
         {"path": "src/parser.rs", "range": {"start": "fn is_vapor_notice(prompt: &str) -> bool {", "end": "fn is_approval_judge(prompt: &str) -> bool {"}},
-        {"path": "src/parser.rs", "range": {"start": "if self.reply_media.is_some() && keep_prompt && !blocked {", "end": "let words = words.map(own_words);"}},
+        {"path": "src/parser.rs", "range": {"start": "let words = words.filter(|_| self.agy_request_complete != Some(false));", "end": "let words = words.map(own_words);"}},
         {"path": "src/parser.rs", "range": {"start": "fn reopen_agy_reply(&mut self, row: &Map<String, Value>) -> Result<()> {", "end": "if source != Some(\"MODEL\") || typ != Some(\"PLANNER_RESPONSE\") {"}},
-        {"path": "src/parser.rs", "range": {"start": "let is_final = row.get(\"is_final\") == Some(&Value::Bool(true)) || row.get(\"phase\").and_then(Value::as_str) == Some(\"final_answer\");", "end": ".all(|field| !matches!(field.as_str(), None | Some(\"content\" | \"text\")))"}},
+        {"path": "src/parser.rs", "range": {"start": "let is_final = row.get(\"is_final\") == Some(&Value::Bool(true)) || row.get(\"phase\").and_then(Value::as_str) == Some(\"final_answer\");", "end": "None | Some(\"content\" | \"text\" | \"tool_calls\" | \"function_calls\" | \"error\" | \"status\" | \"is_final\" | \"phase\")"}},
         {"path": "src/index.rs", "range": {"start": "dec.reply_media = match mode {", "end": "TextRead::Turn(selection) => Some(selection),"}},
         {"path": "src/history.rs", "line": "crate::chapters::media::initialize(&tmp).ok()?;"},
         {"path": "src/chapters/input.rs", "line": "const MAX_SEGMENTS: usize = 32;"},
-        {"path": "src/chapters/input.rs", "range": {"start": "fn matches_replay(indexed: &indexed::Group, live: &indexed::Group) -> bool {", "end": "unavailable(\"revision_changed\")"}}
+        {"path": "src/chapters/input.rs", "range": {"start": "fn matches_replay(harness: &str, indexed: &indexed::Group, live: &indexed::Group) -> bool {", "end": "unavailable(\"revision_changed\")"}}
       ],
       "review": "Replay several segments of one turn. Check exact segment, media, and text limits. Change the reply text or an attachment without changing its exchange ID.",
       "dependsOn": ["replay.source"]

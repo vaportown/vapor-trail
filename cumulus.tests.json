@@ -2247,13 +2247,13 @@
     },
     "summary.notice-provenance": {
       "path": "src/parser.rs",
-      "before": "words.filter(|s| is_vapor_notice(s))",
-      "after": "words",
+      "before": "words.is_some_and(is_vapor_notice)",
+      "after": "words.is_some()",
       "expect": ["summary.revision", "summary.turn", "summary.verify"]
     },
     "summary.complete-request": {
       "path": "src/parser.rs",
-      "before": "&& agy_whole_text(row);",
+      "before": "&& agy_whole_step(row);",
       "after": "&& true;",
       "expect": ["summary.revision", "summary.turn", "summary.verify"]
     },

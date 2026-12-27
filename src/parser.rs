@@ -675,7 +675,7 @@ pub struct Decoder<'a> {
     pub(crate) record_completions: bool,
     pub(crate) reply_media: Option<crate::chapters::media::Read<'a>>,
     codex_final_candidate: Option<String>,
-    agy_request_complete: bool,
+    agy_request_complete: Option<bool>,
     agy_pending_reply: bool,
     retained_text: Retained,
     retained_source: Option<String>,
@@ -697,7 +697,7 @@ impl<'a> Decoder<'a> {
             record_completions: false,
             reply_media: None,
             codex_final_candidate: None,
-            agy_request_complete: false,
+            agy_request_complete: None,
             agy_pending_reply: false,
             retained_text,
             retained_source: None,
@@ -789,15 +789,21 @@ impl<'a> Decoder<'a> {
         self.s.insert("mail".into(), Value::Bool(blocked));
         // The mail check above reads the whole prompt; counts and text keep only the person's words.
         // spec[impl trail.event.vapor-text]
-        // Only the in-memory summary replay needs to distinguish a Vapor
-        // notice from missing text. Bind its identity without retaining it.
+        // Never let a later record reuse a hidden or partial request. The
+        // mail check above still sees it before this in-memory selection.
+        let words = words.filter(|_| self.agy_request_complete != Some(false));
         if self.reply_media.is_some() && keep_prompt && !blocked {
-            if let Some(notice) = words.filter(|s| is_vapor_notice(s)) {
-                let digest = Sha256::digest(notice);
-                self.db.execute(
-                    "INSERT INTO summary_notices(exchange,digest) VALUES(?,?)",
-                    rusqlite::params![eid, &digest[..]],
-                )?;
+            // The index keeps the first prompt per ID. During replay,
+            // repeated records must agree before we can use that prompt.
+            let digest = Sha256::digest(words.unwrap_or_default());
+            let notice = words.is_some_and(is_vapor_notice);
+            let agreed = self.db.execute(
+                "INSERT INTO summary_prompts(exchange,digest,notice) VALUES(?,?,?)
+                 ON CONFLICT(exchange) DO UPDATE SET notice=excluded.notice WHERE digest=excluded.digest",
+                rusqlite::params![eid, &digest[..], notice],
+            )?;
+            if agreed == 0 {
+                return Err(Error::Value("Conflicting prompts for one exchange".into()));
             }
         }
         let words = words.map(own_words);
@@ -1737,8 +1743,8 @@ impl<'a> Decoder<'a> {
         let typ = row.get("type").and_then(Value::as_str);
         // A reply to an unreadable prompt must never attach to the last
         // readable request during summary replay.
-        if typ == Some("USER_INPUT") {
-            self.agy_request_complete = false;
+        if typ == Some("USER_INPUT") && self.reply_media.is_some() {
+            self.agy_request_complete = Some(false);
         }
         let Some(t) = timestamp(row.get("created_at")) else {
             return self.reopen_agy_reply(row);
@@ -1760,14 +1766,21 @@ impl<'a> Decoder<'a> {
                     &py::str_or(row.get("step_index"), "None"),
                     &py::str_or(row.get("created_at"), "None"),
                 ]);
-                self.exchange(Some(t), &identity, Some(&msg), false)?;
                 if self.reply_media.is_some() {
                     self.agy_pending_reply = false;
-                    self.agy_request_complete = matches!(source, Some("USER" | "USER_EXPLICIT"))
+                    let complete = matches!(source, Some("USER" | "USER_EXPLICIT"))
                         && row.get("status").is_none_or(|s| s == "DONE")
+                        && crate::chapters::media::visible_request(row)
+                        && row.get("content").is_some_and(Value::is_string)
+                        && content.matches("<USER_REQUEST>").count() == 1
+                        && content.matches("</USER_REQUEST>").count() == 1
+                        && content.find("<USER_REQUEST>") < content.find("</USER_REQUEST>")
+                        && (!is_vapor_notice(&msg) || py::strip(inner) == msg)
                         && agy_no_calls_or_error(row)
-                        && agy_whole_text(row);
+                        && agy_whole_step(row);
+                    self.agy_request_complete = Some(complete);
                 }
+                self.exchange(Some(t), &identity, Some(&msg), false)?;
                 return Ok(());
             }
             return self.reopen_agy_reply(row);
@@ -1834,26 +1847,24 @@ impl<'a> Decoder<'a> {
         }
         let native_status = row.get("status").and_then(Value::as_str);
         let content = self.reply_body(row.get("content"), &[row]);
-        let status = if self.reply_media.is_some()
+        let incomplete = self.reply_media.is_some()
             && (candidate || is_final)
-            && (!self.agy_request_complete
+            && (self.agy_request_complete != Some(true)
                 || !agy_no_calls_or_error(row)
-                || !agy_whole_text(row)
+                || !agy_whole_step(row)
+                || (row.contains_key("content") && content.is_none())
                 || (!is_final && content.and_then(Value::as_str).is_none_or(|s| s.trim().is_empty()))
                 || row.get("is_final").is_some_and(|v| !v.is_null() && v != true)
                 || row.get("phase").is_some_and(|v| !v.is_null() && v != "final_answer")
-                || native_status.is_some_and(|s| s != "DONE"))
-        {
-            Some("open")
-        } else if self.record_completions
+                || native_status.is_some_and(|s| s != "DONE"));
+        let status = if (self.record_completions || self.reply_media.is_some())
             && (truthy_opt(row.get("error"))
                 || matches!(
                     native_status,
                     Some("ERROR" | "FAILED" | "ABORTED" | "INTERRUPTED" | "CANCELLED" | "CANCELED")
-                ))
-        {
+                )) {
             Some("failed")
-        } else if self.record_completions && native_status.is_some_and(|s| s != "DONE") {
+        } else if incomplete || (self.record_completions && native_status.is_some_and(|s| s != "DONE")) {
             Some("open")
         } else if is_final {
             Some("completed")
@@ -1878,13 +1889,16 @@ fn agy_no_calls_or_error(row: &Map<String, Value>) -> bool {
             .all(|key| row.get(*key).is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty)))
 }
 
-fn agy_whole_text(row: &Map<String, Value>) -> bool {
+fn agy_whole_step(row: &Map<String, Value>) -> bool {
     row.get("truncated_fields").is_none_or(|v| {
         v.is_null()
             || v.as_array().is_some_and(|fields| {
-                fields
-                    .iter()
-                    .all(|field| !matches!(field.as_str(), None | Some("content" | "text")))
+                fields.iter().all(|field| {
+                    !matches!(
+                        field.as_str(),
+                        None | Some("content" | "text" | "tool_calls" | "function_calls" | "error" | "status" | "is_final" | "phase")
+                    )
+                })
             })
     })
 }

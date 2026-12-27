@@ -116,7 +116,12 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
     if live.blocked {
         return Ok(json!({"action":"suppress","reason":"privacy_filter"}));
     }
-    if !same_source || !groups[..=ordinal].iter().zip(&reread).all(|(old, new)| matches_replay(old, new)) {
+    if !same_source
+        || !groups[..=ordinal]
+            .iter()
+            .zip(&reread)
+            .all(|(old, new)| matches_replay(harness, old, new))
+    {
         return Ok(unavailable("index_changed"));
     }
 
@@ -143,13 +148,13 @@ fn project(db: &Connection, request: Request) -> Result<Value> {
     Ok(report)
 }
 
-// Tool activity or a partial step can invalidate a planner reply during
-// replay. A later request then proves only that this turn was interrupted.
-fn matches_replay(indexed: &indexed::Group, live: &indexed::Group) -> bool {
+// Antigravity can mark even a failed planner response as final. The
+// replay may downgrade an indexed result to a text-free terminal status.
+fn matches_replay(harness: &str, indexed: &indexed::Group, live: &indexed::Group) -> bool {
     live.id == indexed.id
         && live.members == indexed.members
         && !live.unfinished
-        && (live.outcome == indexed.outcome || (indexed.outcome == Some("Inferred") && live.outcome == Some("Interrupted")))
+        && (live.outcome == indexed.outcome || (harness == "antigravity" && matches!(live.outcome, Some("Failed" | "Interrupted"))))
 }
 
 #[derive(PartialEq, Eq)]
@@ -162,7 +167,12 @@ enum Projection {
 // Bind a status-only revision to every byte of an oversized turn. Borrow the
 // text from the protected replay, without copying it into segments or JSON.
 // Each media ID already covers its exchange, type, label and captured bytes.
-fn oversized_digest(replay: &Connection, source: &history::Source, group: &indexed::Group) -> Result<Option<[u8; 32]>> {
+fn oversized_digest(
+    replay: &Connection,
+    source: &history::Source,
+    group: &indexed::Group,
+    require_reply: bool,
+) -> Result<Option<[u8; 32]>> {
     let mut text = replay.prepare("SELECT prompt,final FROM exchanges WHERE src=? AND id=?")?;
     let mut media = replay.prepare("SELECT id FROM reply_media WHERE exchange=? ORDER BY rowid")?;
     let mut content = Sha256::new();
@@ -196,7 +206,7 @@ fn oversized_digest(replay: &Connection, source: &history::Source, group: &index
         }
         content.update([0]);
     }
-    if matches!(group.outcome, Some("Completed" | "Inferred")) && !has_reply {
+    if require_reply && !has_reply {
         return Ok(None);
     }
     Ok(Some(content.finalize().into()))
@@ -213,7 +223,7 @@ impl<'db> TurnReader<'db> {
     fn new(replay: &'db Connection) -> Result<Self> {
         let segments = replay.prepare(
             "SELECT started,coalesce(length(cast(prompt AS BLOB)),0)+coalesce(length(cast(final AS BLOB)),0),
-             prompt,final,n.digest FROM exchanges e LEFT JOIN summary_notices n ON n.exchange=e.id WHERE e.src=? AND e.id=?",
+             prompt,final,n.digest FROM exchanges e LEFT JOIN summary_prompts n ON n.exchange=e.id AND n.notice WHERE e.src=? AND e.id=?",
         )?;
         Ok(Self {
             replay,
@@ -284,11 +294,12 @@ fn render_turn(
     if (terminal || notice) && read != Projection::Status {
         return Ok(unavailable("turn_not_completed"));
     }
-    if !terminal && !notice && !has_prompt {
+    let require_reply = !terminal && !notice;
+    if require_reply && !has_prompt {
         return Ok(unavailable("incomplete_text"));
     }
     if !oversized
-        && !terminal
+        && require_reply
         && !segments
             .iter()
             .any(|s| s.final_reply.as_ref().is_some_and(|v| !v.trim().is_empty()) || !s.attachments.is_empty())
@@ -297,7 +308,7 @@ fn render_turn(
     }
     let previous = ordinal.checked_sub(1).map(|n| groups[n].id.as_str());
     let bytes = if oversized {
-        let Some(proof) = oversized_digest(reader.replay, source, group)? else {
+        let Some(proof) = oversized_digest(reader.replay, source, group, require_reply)? else {
             return Ok(unavailable("incomplete_text"));
         };
         serde_json::to_vec(&(
@@ -466,7 +477,7 @@ fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {
         let Some(now) = live.get(n) else {
             return Ok(unavailable("index_changed"));
         };
-        if now.blocked || !matches_replay(group, now) {
+        if now.blocked || !matches_replay(harness, group, now) {
             return Ok(unavailable("source_changed_or_withheld"));
         }
         let row = render_turn(
