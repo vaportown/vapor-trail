@@ -48,6 +48,8 @@ windows-sys = { version = "0.61.2", features = [
 
 [dev-dependencies]
 flate2 = "1"
+# A test commits a concurrent change from inside a status query.
+rusqlite = { version = "0.37", features = ["functions"] }
 
 [profile.release]
 codegen-units = 1

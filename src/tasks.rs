@@ -31,8 +31,7 @@ pub fn schema(db: &Connection) -> Result<()> {
 
 pub(crate) const TOKEN_CLASSES: [&str; 4] = ["input", "cache_read", "cache_write", "output"];
 
-// SQLite stores one i64 per class and call. Even the maximum number of
-// rows in a Rust slice of maps fits in i128 when summed at that bound.
+// A signed 64-bit call count times a signed 64-bit token count fits in i128.
 fn token_value(total: i128) -> Value {
     serde_json::Number::from_i128(total)
         .map(Value::Number)
@@ -45,28 +44,56 @@ fn token_value(total: i128) -> Value {
 /// decimal string in this map. The CLI writes it as a JSON integer.
 pub fn totals(rows: &[Map<String, Value>]) -> Map<String, Value> {
     let mut basis = PriceBasis::default();
-    let mut result = totals_with_basis(rows, &mut basis);
-    result.shift_insert(0, "basis".into(), Value::String(basis.label()));
-    result
+    UsageTotals::from_rows(rows, &mut basis).finish()
 }
 
 pub(crate) fn totals_with_basis(rows: &[Map<String, Value>], basis: &mut PriceBasis) -> Map<String, Value> {
-    struct Entry {
-        provider: Value,
-        model: Value,
-        calls: i64,
-        priced: i64,
-        microfuel: i128,
-        tokens: [i128; 4],
+    model_totals(UsageTotals::from_rows(rows, basis).grouped)
+}
+
+struct Entry {
+    provider: Value,
+    model: Value,
+    calls: i64,
+    priced: i64,
+    microfuel: i128,
+    tokens: [i128; 4],
+}
+
+pub(crate) struct UsageTotals<'a> {
+    grouped: IndexMap<String, Entry>,
+    basis: &'a mut PriceBasis,
+}
+
+impl<'a> UsageTotals<'a> {
+    pub(crate) fn new(basis: &'a mut PriceBasis) -> Self {
+        Self {
+            grouped: IndexMap::new(),
+            basis,
+        }
     }
-    let mut grouped: IndexMap<String, Entry> = IndexMap::new();
-    for row in rows {
-        let provider = row.get("provider").cloned().unwrap_or(Value::Null);
-        let model = row.get("model").cloned().unwrap_or(Value::Null);
-        let k = format!("{}\u{0}{}", py::repr(&provider), py::repr(&model));
-        let item = grouped.entry(k).or_insert_with(|| Entry {
-            provider,
-            model,
+
+    fn from_rows(rows: &[Map<String, Value>], basis: &'a mut PriceBasis) -> Self {
+        let mut totals = Self::new(basis);
+        for row in rows {
+            totals.add(row);
+        }
+        totals
+    }
+
+    pub(crate) fn finish(self) -> Map<String, Value> {
+        let mut result = model_totals(self.grouped);
+        result.shift_insert(0, "basis".into(), Value::String(self.basis.label()));
+        result
+    }
+
+    pub(crate) fn add(&mut self, row: &Map<String, Value>) {
+        let provider = row.get("provider").unwrap_or(&Value::Null);
+        let model = row.get("model").unwrap_or(&Value::Null);
+        let k = format!("{}\u{0}{}", py::repr(provider), py::repr(model));
+        let item = self.grouped.entry(k).or_insert_with(|| Entry {
+            provider: provider.clone(),
+            model: model.clone(),
             calls: 0,
             priced: 0,
             microfuel: 0,
@@ -76,11 +103,14 @@ pub(crate) fn totals_with_basis(rows: &[Map<String, Value>], basis: &mut PriceBa
         for (i, k) in TOKEN_CLASSES.iter().enumerate() {
             item.tokens[i] += i128::from(db::i(row, k).unwrap_or(0));
         }
-        if let Some(price) = basis.report_price(row) {
+        if let Some(price) = self.basis.report_price(row) {
             item.priced += 1;
             item.microfuel += price;
         }
     }
+}
+
+fn model_totals(grouped: IndexMap<String, Entry>) -> Map<String, Value> {
     let mut entries: Vec<Entry> = grouped.into_values().collect();
     // sorted(key=lambda g: -g["microfuel"]) is stable.
     entries.sort_by_key(|e| std::cmp::Reverse(e.microfuel));
