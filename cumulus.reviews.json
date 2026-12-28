@@ -109,9 +109,9 @@
   },
   "release.citation": {
     "assessment": "supported",
-    "date": "2026-12-27",
-    "evidence": "Trail source tree 42a476a570. Cargo.toml, CITATION.cff, and the locked release binary from cargo build --release --locked report 0.6.21. The planned UTC release date is 2026-12-27.",
-    "fingerprint": "608a9222cc6c5aaa1fd05ecf97ed08329bb51d7aa345d0959fb3a76dc4d37a1c"
+    "date": "2026-12-28",
+    "evidence": "From d1864776 with the release metadata, Cargo.toml, Cargo.lock, CITATION.cff, and the binary from cargo build --release --locked agree on 0.6.22. The planned UTC publication date is 2026-12-28.",
+    "fingerprint": "6f4313114a640a76c8e4cd000ae9c1155cd33776f5958d2b0ee7beb89c1a86be"
   },
   "replay.source": {
     "assessment": "supported",
