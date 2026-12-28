@@ -43,9 +43,9 @@
   },
   "fuel.coverage": {
     "assessment": "supported",
-    "date": "2026-12-27",
-    "evidence": "Trail source tree 23d681a4d3. Inspected tier, missing rate, total_delta, and model fallback paths. The helper, quarantine, receipt model, open exchange, and tier tests passed. An unknown model has no amount.",
-    "fingerprint": "8340685acdbf91f27323236fae113b97d973a90d2ea6d26352f5834304896030"
+    "date": "2026-12-28",
+    "evidence": "At 340a4ed with src/status.rs blob 44d324e7271eb9143984e9d99b295df61624edf0, gpt-5.4 helper receipts priced 272000 input tokens at 68000000 microfuel. A 272001-token aggregate and a model without a rate both returned null. All three Codex turn-model tests passed. Status matched full-row totals with long cache writes, an ambiguous tier, and an invalid write count.",
+    "fingerprint": "c2bab21316bf4fc91f96266656ea51803a8a1c3dcdd79fa9a6697cf53515143b"
   },
   "fuel.receipt-source": {
     "assessment": "supported",
@@ -55,9 +55,9 @@
   },
   "fuel.scale": {
     "assessment": "supported",
-    "date": "2026-12-27",
-    "evidence": "Trail source tree 23d681a4d3. The CLI helper fixture returns 450000 microfuel and the wide totals tests preserve i128 amounts beyond receipt range. The integer scale remains one million per cent.",
-    "fingerprint": "7e471a5ac855c2d7044a3b11c65525b17e3e9952bf3a02421d241bc2fff162dc"
+    "date": "2026-12-28",
+    "evidence": "At 340a4ed with src/status.rs blob 44d324e7271eb9143984e9d99b295df61624edf0, helper-receipt returned 450000 microfuel for 1000 input and 100 output tokens on claude-sonnet-4-6. At 100 fuel per dollar, the 3 and 15 dollar rates per million tokens give 0.45 fuel. The maximum output and wide model total tests passed through integer microfuel aggregation and report formatting.",
+    "fingerprint": "8d98d99cbcb79fb364fea3a3bcbda759ccc6b52b21435da601c9f6181dc8e821"
   },
   "group.exchange": {
     "assessment": "supported",
@@ -133,9 +133,9 @@
   },
   "report.status": {
     "assessment": "supported",
-    "date": "2026-12-14",
-    "evidence": "At 389ff6dd, synthetic exchanges two minutes before and after the rolling cutoff yielded one exchange, one tool call, and one priced call. Text and JSON agreed. The JSON start was 168 hours before the run. An explicit December 1 date started at midnight UTC.",
-    "fingerprint": "d063a27d689c42dacba6a5afb08accdeb1bf63c424b5dbd49702dc9c48a757f2"
+    "date": "2026-12-28",
+    "evidence": "Built Trail from 340a4ed with src/status.rs blob 44d324e7271eb9143984e9d99b295df61624edf0. In a temporary database, two priced gpt-5.1 calls straddled the seven-day cutoff by 120 seconds. Text and JSON each reported one exchange, one tool call, 125 fuel, and one call bound to a payer. Adding 168 hours to since_utc placed the timestamp within the invocation window. An explicit earlier date included both calls.",
+    "fingerprint": "9bd24a157b84120a6447af9aa81044ec9fbef615e7805f3f2d452744bf22fe4b"
   },
   "review.passages": {
     "assessment": "supported",

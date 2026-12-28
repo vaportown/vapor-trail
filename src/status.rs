@@ -7,7 +7,8 @@ use crate::db;
 use crate::error::Result;
 use crate::parser::civil_from_days;
 use crate::py::{self, object, round_to};
-use crate::tasks::totals;
+use crate::tasks::{totals, TOKEN_CLASSES};
+use rusqlite::types::ValueRef;
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 use std::io::Write;
@@ -30,6 +31,36 @@ pub fn utc_isoformat(t: f64) -> String {
     } else {
         format!("{y:04}-{m:02}-{d:02}T{clock}.{micros:06}+00:00")
     }
+}
+
+fn usage_totals(db: &Connection, since: f64) -> Result<(Map<String, Value>, i64)> {
+    // Keep the view's row order for tied model totals. Materialize only the
+    // pricing fields, including optional cache durations when present.
+    let mut statement = db.prepare_cached("SELECT * FROM trail_usage WHERE timestamp>=?")?;
+    let account = statement.column_index("account")?;
+    let fields: Vec<_> = statement
+        .column_names()
+        .into_iter()
+        .enumerate()
+        .filter(|(_, name)| {
+            TOKEN_CLASSES.contains(name) || matches!(*name, "provider" | "model" | "method" | "cache_write_1h" | "cache_write_12h")
+        })
+        .map(|(i, name)| (i, name.to_owned()))
+        .collect();
+    let mut rows = statement.query([since])?;
+    let mut usage = Vec::new();
+    let mut bound = 0;
+    while let Some(row) = rows.next()? {
+        if !matches!(row.get_ref(account)?, ValueRef::Null) {
+            bound += 1;
+        }
+        let mut call = Map::with_capacity(fields.len());
+        for (i, name) in &fields {
+            call.insert(name.clone(), db::cell(row.get_ref(*i)?));
+        }
+        usage.push(call);
+    }
+    Ok((totals(&usage), bound))
 }
 
 pub fn summary(db: &Connection, since: f64) -> Result<Map<String, Value>> {
@@ -68,8 +99,7 @@ pub fn summary(db: &Connection, since: f64) -> Result<Map<String, Value>> {
     if let Some(st) = start {
         active += end - st;
     }
-    let usage = db::maps(db, "SELECT * FROM trail_usage WHERE timestamp>=?", [since])?;
-    let mut result = totals(&usage);
+    let (mut result, bound) = usage_totals(db, since)?;
     result.insert("exchanges".into(), Value::from(counts.0));
     result.insert("sessions".into(), Value::from(counts.1));
     result.insert("parent_exchanges".into(), Value::from(counts.2.unwrap_or(0)));
@@ -93,11 +123,6 @@ pub fn summary(db: &Connection, since: f64) -> Result<Map<String, Value>> {
             ("worker_hours", py::float_value(round_to(tools.3.unwrap_or(0.0) / 3600.0, 3))),
         ]),
     );
-    let bound: i64 = db.query_row(
-        "SELECT count(*) FROM trail_usage WHERE timestamp>=? AND account IS NOT NULL",
-        [since],
-        |r| r.get(0),
-    )?;
     result.insert("account_bound_calls".into(), Value::from(bound));
     Ok(result)
 }
@@ -196,6 +221,64 @@ pub fn display(db: &Connection, since: Option<&str>, json: bool, out: &mut dyn W
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_payer_column_returns_an_error_even_with_no_calls() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::index::SCHEMA).unwrap();
+        db.execute_batch("DROP VIEW trail_usage; CREATE VIEW trail_usage AS SELECT 10 AS timestamp;")
+            .unwrap();
+        assert!(summary(&db, 10.0).is_err());
+        assert!(summary(&db, 11.0).is_err());
+    }
+
+    #[test]
+    fn status_matches_full_usage_pricing_including_optional_cache_durations() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::index::SCHEMA).unwrap();
+        db.execute_batch(
+            "DROP VIEW trail_usage;
+             CREATE VIEW trail_usage AS
+             SELECT 10 AS timestamp, 'a' AS account, 'anthropic' AS provider, 'claude-fable-5-2' AS model,
+                    1000 AS input, 5000 AS cache_read, 300 AS cache_write, 200 AS output, 100 AS cache_write_1h,
+                    NULL AS cache_write_12h, 'message' AS method
+             UNION ALL SELECT 11, NULL, 'openai', 'gpt-5.4', 300000, 0, 0, 1, NULL, NULL, 'total_delta'
+             UNION ALL SELECT 12, '', 'openai', 'gpt-5.1', 100, 0, 0, 1, NULL, 1, 'receipt';",
+        )
+        .unwrap();
+        let all = db::maps(&db, "SELECT * FROM trail_usage", []).unwrap();
+        let report = summary(&db, 10.0).unwrap();
+        assert_eq!(report["account_bound_calls"], 2);
+        for (key, value) in totals(&all) {
+            assert_eq!(report[&key], value, "{key}");
+        }
+    }
+
+    #[test]
+    fn payer_count_follows_visible_calls_and_half_open_billing_windows() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::index::SCHEMA).unwrap();
+        assert_eq!(summary(&db, 10.0).unwrap()["account_bound_calls"], 0);
+        db.execute_batch(
+            "INSERT INTO sources(src,harness,sid,active,account) VALUES
+                 ('a','codex','window',1,NULL), ('b','claude','static',1,'payer');
+             INSERT INTO billing_windows VALUES ('window','payer',10,20);
+             INSERT INTO exchanges(src,id,started,ended,status,blocked) VALUES
+                 ('a','e',9,21,'completed',0), ('b','f',10,11,'completed',0), ('b','g',10,11,'completed',1);
+             INSERT INTO calls(src,exchange_id,call_id,model,timestamp,input,cache_read,cache_write,output,method) VALUES
+                 ('a','e','before','unknown',9,1,0,0,0,'receipt'),
+                 ('a','e','start','unknown',10,1,0,0,0,'receipt'),
+                 ('a','e','shadowed','unknown',11,1,0,0,0,'total_delta'),
+                 ('a','e','end','unknown',20,1,0,0,0,'receipt'),
+                 ('b','f','static','unknown',11,1,0,0,0,'message'),
+                 ('b','g','blocked','unknown',11,1,0,0,0,'message');",
+        )
+        .unwrap();
+        let result = summary(&db, 10.0).unwrap();
+        assert_eq!(result["calls"], 3);
+        assert_eq!(result["account_bound_calls"], 2);
+        assert_eq!(summary(&db, 20.0).unwrap()["account_bound_calls"], 0);
+    }
 
     #[test]
     fn grouping_preserves_large_fuel_totals() {
