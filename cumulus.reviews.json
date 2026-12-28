@@ -110,8 +110,8 @@
   "release.citation": {
     "assessment": "supported",
     "date": "2026-12-28",
-    "evidence": "From d1864776 with the release metadata, Cargo.toml, Cargo.lock, CITATION.cff, and the binary from cargo build --release --locked agree on 0.6.22. The planned UTC publication date is 2026-12-28.",
-    "fingerprint": "6f4313114a640a76c8e4cd000ae9c1155cd33776f5958d2b0ee7beb89c1a86be"
+    "evidence": "From 37bd1557 with the release metadata, Cargo.toml, Cargo.lock, locked Cargo metadata, and CITATION.cff agree on 0.6.23. The planned UTC release date is 2026-12-28. src/cli.rs prints CARGO_PKG_VERSION for trail --version.",
+    "fingerprint": "9e97f2152d3784f850f6296d120e6c078f16f5814e90defdb6817c3aad070482"
   },
   "replay.source": {
     "assessment": "supported",
