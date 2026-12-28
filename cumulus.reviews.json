@@ -37,15 +37,15 @@
   },
   "fuel.counts": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "Removing the Unix gates in src/py.rs exposes the same integer serialization to Windows. All nine wide-count tests passed, including equal cache shares and decimal model totals. Windows target Clippy compiled those tests.",
-    "fingerprint": "d314cb2956b4eebddbdeff433dfed3a09a3bb3914dc0e92766af92eb06f4203b"
+    "date": "2026-12-28",
+    "evidence": "With aggregation code dfaf1cda9c78, the CLI preserved all four integer token counts at the limit across 257, 342, 1025, and 2049 calls. The wide library value, percentile, and equal input class tests passed. The badge reported 33.3 percent cached.",
+    "fingerprint": "a7e7ef526e2eb998b2132b9e73427f9df7eaddda4c0abb4581921b2da665b1f6"
   },
   "fuel.coverage": {
     "assessment": "supported",
     "date": "2026-12-28",
-    "evidence": "At 340a4ed with src/status.rs blob 44d324e7271eb9143984e9d99b295df61624edf0, gpt-5.4 helper receipts priced 272000 input tokens at 68000000 microfuel. A 272001-token aggregate and a model without a rate both returned null. All three Codex turn-model tests passed. Status matched full-row totals with long cache writes, an ambiguous tier, and an invalid write count.",
-    "fingerprint": "c2bab21316bf4fc91f96266656ea51803a8a1c3dcdd79fa9a6697cf53515143b"
+    "evidence": "With src/status.rs 6a4a6f37560c, gpt-5.4 helper receipts returned 68000000 microfuel at 272000 input tokens and null at 272001. Missing rates also returned null. Status priced two of four rows with mixed cache durations, an invalid write count, and a tier crossing. Codex turn model tests passed.",
+    "fingerprint": "e1aca5b8e700f1ab76923192b61cb10d88133d1889da550acc76b6560ebf51d2"
   },
   "fuel.receipt-source": {
     "assessment": "supported",
@@ -56,8 +56,8 @@
   "fuel.scale": {
     "assessment": "supported",
     "date": "2026-12-28",
-    "evidence": "At 340a4ed with src/status.rs blob 44d324e7271eb9143984e9d99b295df61624edf0, helper-receipt returned 450000 microfuel for 1000 input and 100 output tokens on claude-sonnet-4-6. At 100 fuel per dollar, the 3 and 15 dollar rates per million tokens give 0.45 fuel. The maximum output and wide model total tests passed through integer microfuel aggregation and report formatting.",
-    "fingerprint": "8d98d99cbcb79fb364fea3a3bcbda759ccc6b52b21435da601c9f6181dc8e821"
+    "evidence": "With aggregation code dfaf1cda9c78, 1000 fresh input and 100 output tokens on claude-sonnet-4-6 cost 450000 microfuel. The bundled rates of 3 and 15 dollars per million give 0.45 fuel. Tests covered maximum output, sums above the receipt limit, and report rounding.",
+    "fingerprint": "c9bf9c48dd3b53ccdae0ab9aaa2140e1c4534c751b90ce1fceb06337134b0493"
   },
   "group.exchange": {
     "assessment": "supported",
@@ -134,8 +134,8 @@
   "report.status": {
     "assessment": "supported",
     "date": "2026-12-28",
-    "evidence": "Built Trail from 340a4ed with src/status.rs blob 44d324e7271eb9143984e9d99b295df61624edf0. In a temporary database, two priced gpt-5.1 calls straddled the seven-day cutoff by 120 seconds. Text and JSON each reported one exchange, one tool call, 125 fuel, and one call bound to a payer. Adding 168 hours to since_utc placed the timestamp within the invocation window. An explicit earlier date included both calls.",
-    "fingerprint": "9bd24a157b84120a6447af9aa81044ec9fbef615e7805f3f2d452744bf22fe4b"
+    "evidence": "With src/status.rs 6a4a6f37560c, two synthetic calls straddled the 168-hour cutoff by 120 seconds each. Text and JSON showed one exchange, one tool, one bound call, and 125 fuel. The cutoff matched the invocation time. An earlier date included both calls. Another writer changed the index during a query and the report kept the first snapshot.",
+    "fingerprint": "ed37ee4b2689d24d293b475ccfedd39b3a77a21a2fe885b2724ef72e1db4101c"
   },
   "review.passages": {
     "assessment": "supported",

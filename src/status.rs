@@ -6,8 +6,9 @@
 use crate::db;
 use crate::error::Result;
 use crate::parser::civil_from_days;
+use crate::pricing::PriceBasis;
 use crate::py::{self, object, round_to};
-use crate::tasks::{totals, TOKEN_CLASSES};
+use crate::tasks::{UsageTotals, TOKEN_CLASSES};
 use rusqlite::types::ValueRef;
 use rusqlite::Connection;
 use serde_json::{Map, Value};
@@ -48,22 +49,39 @@ fn usage_totals(db: &Connection, since: f64) -> Result<(Map<String, Value>, i64)
         .map(|(i, name)| (i, name.to_owned()))
         .collect();
     let mut rows = statement.query([since])?;
-    let mut usage = Vec::new();
+    let mut basis = PriceBasis::default();
+    let mut usage = UsageTotals::new(&mut basis);
+    // Each row replaces every selected field, including NULL cache durations.
+    let mut call = Map::with_capacity(fields.len());
+    for (_, name) in &fields {
+        call.insert(name.clone(), Value::Null);
+    }
     let mut bound = 0;
     while let Some(row) = rows.next()? {
         if !matches!(row.get_ref(account)?, ValueRef::Null) {
             bound += 1;
         }
-        let mut call = Map::with_capacity(fields.len());
         for (i, name) in &fields {
-            call.insert(name.clone(), db::cell(row.get_ref(*i)?));
+            call[name] = db::cell(row.get_ref(*i)?);
         }
-        usage.push(call);
+        usage.add(&call);
     }
-    Ok((totals(&usage), bound))
+    Ok((usage.finish(), bound))
 }
 
 pub fn summary(db: &Connection, since: f64) -> Result<Map<String, Value>> {
+    // A concurrent sync can publish a new active source between queries.
+    // A caller inside a transaction already owns the snapshot.
+    if !db.is_autocommit() {
+        return read_summary(db, since);
+    }
+    let snapshot = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred)?;
+    let result = read_summary(&snapshot, since)?;
+    snapshot.commit()?;
+    Ok(result)
+}
+
+fn read_summary(db: &Connection, since: f64) -> Result<Map<String, Value>> {
     let counts: (i64, i64, Option<i64>, Option<i64>, Option<i64>) = db.query_row(
         "SELECT count(*), count(distinct session_id),
                      sum(kind='parent'), sum(kind='worker'), sum(status='completed')
@@ -223,15 +241,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_status_read_sees_one_committed_index() {
+        use rusqlite::functions::FunctionFlags;
+
+        let scratch = crate::index::tests::Scratch::new();
+        let path = scratch.0.join("status.db");
+        let db = crate::index::open_db(path.to_str().unwrap()).unwrap();
+        db.execute_batch(
+            "INSERT INTO sources(src,harness,sid,active) VALUES ('s','claude','session',1);
+             INSERT INTO exchanges(src,id,started,ended,status) VALUES ('s','e',10,12,'completed');
+             INSERT INTO calls(src,exchange_id,call_id,model,timestamp,input,cache_read,cache_write,output,method)
+             VALUES ('s','e','c','claude-sonnet-4-6',11,10,0,0,2,'message');
+             INSERT INTO tools(src,exchange_id,tool_id,name,started,status) VALUES ('s','e','t','test',11,'ok');",
+        )
+        .unwrap();
+        let before = summary(&db, 10.0).unwrap();
+        assert_eq!(before["tools"]["calls"], 1);
+
+        // Commit after the exchange query starts, before status counts calls and tools.
+        let writer = Connection::open(&path).unwrap();
+        db.create_scalar_function("retire", 0, FunctionFlags::SQLITE_UTF8, move |_| {
+            writer.execute("UPDATE sources SET active=0 WHERE active=1", [])?;
+            Ok(1)
+        })
+        .unwrap();
+        db.execute_batch("CREATE TEMP VIEW trail_exchanges AS SELECT * FROM main.trail_exchanges WHERE retire()")
+            .unwrap();
+        assert_eq!(summary(&db, 10.0).unwrap(), before);
+        assert!(db.is_autocommit());
+        let after = summary(&db, 10.0).unwrap();
+        assert_eq!(after["exchanges"], 0);
+        assert_eq!(after["calls"], 0);
+        assert_eq!(after["tools"]["calls"], 0);
+    }
+
+    #[test]
+    fn status_leaves_the_callers_transaction_open() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::index::SCHEMA).unwrap();
+        db.execute_batch("BEGIN; INSERT INTO sources(src,harness) VALUES ('s','codex')")
+            .unwrap();
+        assert_eq!(summary(&db, 0.0).unwrap()["calls"], 0);
+        db.execute_batch("DROP VIEW trail_usage").unwrap();
+        assert!(summary(&db, 0.0).is_err());
+        db.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM sources", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(summary(&db, 0.0).unwrap()["calls"], 0);
+    }
+
+    #[test]
     fn a_missing_payer_column_returns_an_error_even_with_no_calls() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::index::SCHEMA).unwrap();
         db.execute_batch("DROP VIEW trail_usage; CREATE VIEW trail_usage AS SELECT 10 AS timestamp;")
             .unwrap();
         assert!(summary(&db, 10.0).is_err());
+        assert!(db.is_autocommit());
         assert!(summary(&db, 11.0).is_err());
     }
 
+    // spec[verify fuel.price.basis]
     #[test]
     fn status_matches_full_usage_pricing_including_optional_cache_durations() {
         let db = Connection::open_in_memory().unwrap();
@@ -243,13 +316,20 @@ mod tests {
                     1000 AS input, 5000 AS cache_read, 300 AS cache_write, 200 AS output, 100 AS cache_write_1h,
                     NULL AS cache_write_12h, 'message' AS method
              UNION ALL SELECT 11, NULL, 'openai', 'gpt-5.4', 300000, 0, 0, 1, NULL, NULL, 'total_delta'
-             UNION ALL SELECT 12, '', 'openai', 'gpt-5.1', 100, 0, 0, 1, NULL, 1, 'receipt';",
+             UNION ALL SELECT 12, '', 'openai', 'gpt-5.1', 100, 0, 0, 1, NULL, 1, 'receipt'
+             UNION ALL SELECT 13, NULL, 'anthropic', 'claude-fable-5-2', 100, 0, 0, 1, NULL, NULL, 'message';",
         )
         .unwrap();
         let all = db::maps(&db, "SELECT * FROM trail_usage", []).unwrap();
         let report = summary(&db, 10.0).unwrap();
         assert_eq!(report["account_bound_calls"], 2);
-        for (key, value) in totals(&all) {
+        assert_eq!(report["basis"], crate::pricing::BASIS);
+        assert_eq!(report["priced_calls"], 2);
+        assert_eq!(report["models"][0]["calls"], 2);
+        // The two unpriced models tie. Keep their first appearance order.
+        assert_eq!(report["models"][1]["model"], "gpt-5.4");
+        assert_eq!(report["models"][2]["model"], "gpt-5.1");
+        for (key, value) in crate::tasks::totals(&all) {
             assert_eq!(report[&key], value, "{key}");
         }
     }

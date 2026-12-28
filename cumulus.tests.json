@@ -183,6 +183,13 @@
       "expect": ["fuel.coverage", "fuel.scale", "report.status"],
       "expectBroken": []
     },
+    "report.status-aggregate": {
+      "path": "src/status.rs",
+      "before": "usage.add(&call);",
+      "after": "usage.add(&Map::new());",
+      "expect": ["fuel.coverage", "fuel.scale", "report.status"],
+      "expectBroken": ["fuel.coverage", "fuel.scale"]
+    },
     "report.status-decimals": {
       "path": "src/status.rs",
       "before": "group_digits(&format!(\"{x:.2}\"))",
@@ -2767,8 +2774,8 @@
     },
     "fuel.report-calls": {
       "path": "src/tasks.rs",
-      "before": "if let Some(price) = basis.report_price(row) {",
-      "after": "if let Some(price) = basis.report_price(row).filter(|p| i64::try_from(*p).is_ok()) {",
+      "before": "if let Some(price) = self.basis.report_price(row) {",
+      "after": "if let Some(price) = self.basis.report_price(row).filter(|p| i64::try_from(*p).is_ok()) {",
       "expect": ["fuel.scale"],
       "expectBroken": ["fuel.scale"]
     },
@@ -2836,8 +2843,8 @@
     },
     "fuel.summary": {
       "path": "src/status.rs",
-      "before": "Ok((totals(&usage), bound))",
-      "after": "Ok((totals(&[]), bound))",
+      "before": "Ok((usage.finish(), bound))",
+      "after": "Ok((crate::tasks::totals(&[]), bound))",
       "expect": ["fuel.coverage", "fuel.scale", "report.status"]
     },
     "fuel.helper-withheld": {
