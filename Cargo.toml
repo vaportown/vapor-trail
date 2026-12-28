@@ -1,6 +1,6 @@
 [package]
 name = "vapor-trail"
-version = "0.6.22"
+version = "0.6.23"
 edition = "2021"
 rust-version = "1.85"
 description = "Check Claude Code, Codex, and Antigravity token usage, estimate API costs, and forecast quotas from local logs"
