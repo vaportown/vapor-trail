@@ -164,9 +164,23 @@
     },
     "report.status-payer": {
       "path": "src/status.rs",
-      "before": "FROM trail_usage WHERE timestamp>=? AND account IS NOT NULL",
-      "after": "FROM trail_usage WHERE timestamp<? AND account IS NOT NULL",
+      "before": "!matches!(row.get_ref(account)?, ValueRef::Null)",
+      "after": "matches!(row.get_ref(account)?, ValueRef::Null)",
       "expect": ["report.status"],
+      "expectBroken": []
+    },
+    "report.status-cache-durations": {
+      "path": "src/status.rs",
+      "before": "\"cache_write_1h\" | \"cache_write_12h\"",
+      "after": "\"cache_write_1h\"",
+      "expect": ["fuel.coverage", "fuel.scale", "report.status"],
+      "expectBroken": []
+    },
+    "report.status-column": {
+      "path": "src/status.rs",
+      "before": "db::cell(row.get_ref(*i)?)",
+      "after": "Value::Null",
+      "expect": ["fuel.coverage", "fuel.scale", "report.status"],
       "expectBroken": []
     },
     "report.status-decimals": {
@@ -2822,9 +2836,9 @@
     },
     "fuel.summary": {
       "path": "src/status.rs",
-      "before": "let mut result = totals(&usage);",
-      "after": "let mut result = totals(&[]);",
-      "expect": ["fuel.coverage", "fuel.scale"]
+      "before": "Ok((totals(&usage), bound))",
+      "after": "Ok((totals(&[]), bound))",
+      "expect": ["fuel.coverage", "fuel.scale", "report.status"]
     },
     "fuel.helper-withheld": {
       "path": "src/pricing.rs",
