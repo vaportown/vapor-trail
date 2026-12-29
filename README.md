@@ -65,7 +65,7 @@ foreach ($asset in @($exe, "SHA256SUMS")) {
 **Before sharing an index with Vapor**, use the Trail binary bundled with your host. Run `vapor trail --version` to identify it. Test a standalone release against a separate database with `trail --db PATH`.
 
 <!-- watch[index.revision] -->
-This source build writes parser revision 7 and reads older sources again on the next sync. Trail records Claude Code API errors as failures and ignores late Codex replies that name another turn. If you indexed a file with revision 7 before the Codex fix, run `trail sync --codex PATH --rebuild` once for that file. Trail 0.6.23 and the reader bundled with Vapor 0.8.18 refuse to sync those sources after the upgrade.
+This source build writes parser revision 8 and reads older sources again on the next sync. Trail records Claude Code API errors as failures and ignores late Codex replies that name another turn. If you indexed a file with revision 7, `trail sync --codex PATH` refreshes its results without `--rebuild`. Trail 0.6.23 and the readers bundled with Vapor 0.8.18 and 0.8.20 refuse to sync those sources after the upgrade.
 
 The [Homebrew formula](https://github.com/vaportown/homebrew-tap/blob/main/Formula/vapor-trail.rb) can lag behind the GitHub release. Check the version before choosing this installation path.
 

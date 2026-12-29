@@ -25,7 +25,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-PARSER_REVISION = 7  # src/index.rs PARSER_REVISION
+PARSER_REVISION = 8  # src/index.rs PARSER_REVISION
 BASIS = "models.dev/2026-12-13/standard-text-v1"  # src/pricing.rs BASIS
 HANDBACK_TOOLS = ("SubagentHandback", "StructuredOutput")  # src/parser.rs HANDBACK_TOOLS
 # Vapor's prompts, as src/parser.rs own_words matches them.
@@ -674,8 +674,8 @@ DONE = [{"type": "text", "text": "Done."}]
 HANDBACK = [{"type": "tool_use", "id": "h1", "name": "SubagentHandback", "input": {}}]
 # id, why, install (None for the receipt), fixture files [(harness, path, rows)]
 DEPARTURES = [
-    ("parser-revision-7",
-     "Sources indexed before parser revision 7 are read again on sync. The schema version is 5.",
+    ("parser-revision-8",
+     "Sources indexed before parser revision 8 are read again on sync. The schema version is 5.",
      _revision, [("codex", "rollout-fixture.jsonl", _model_less_codex()[:3])]),
     ("reply-exclusion",
      "An exchange whose final reply matches the mail filter is excluded even without retained text.",
