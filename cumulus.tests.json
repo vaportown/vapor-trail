@@ -85,6 +85,12 @@
       "expect": ["export.filters"],
       "expectBroken": []
     },
+    "export.codex-late-output": {
+      "path": "src/parser.rs",
+      "before": "AND e.id=tools.exchange_id AND e.native_turn=?",
+      "after": "AND e.id=tools.exchange_id",
+      "expect": ["export.filters"]
+    },
     "export.codex-answer": {
       "path": "src/parser.rs",
       "before": "phase == Some(\"final_answer\")).then(|| self.selected_reply(content))",
@@ -1796,6 +1802,13 @@
       "after": "writes parser revision 7 without reading older sources again on the next sync",
       "expect": ["index.revision"]
     },
+    "cursor.codex-rebuild": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "run `trail sync --codex PATH --rebuild` once for that file",
+      "after": "run `trail sync --codex PATH` once for that file",
+      "expect": ["index.revision"]
+    },
     "cursor.old-reader": {
       "kind": "document",
       "path": "README.md",
@@ -2161,6 +2174,12 @@
       "path": "src/chapters/input.rs",
       "before": "const MAX_TEXT: usize = 64 * 1024;",
       "after": "const MAX_TEXT: usize = 32 * 1024;",
+      "expect": ["summary.revision", "summary.turn", "summary.verify"]
+    },
+    "summary.codex-turn": {
+      "path": "src/parser.rs",
+      "before": "get_str(&self.s, \"turn\") != Some(id.as_str())",
+      "after": "false",
       "expect": ["summary.revision", "summary.turn", "summary.verify"]
     },
     "summary.media-envelope": {

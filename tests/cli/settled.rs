@@ -856,3 +856,301 @@ fn parser_revision_7_refreshes_stale_revision_6_claude_api_error_on_next_sync() 
         json!(vapor_trail::index::PARSER_REVISION)
     );
 }
+
+mod codex {
+    use super::*;
+    use std::io::Write;
+
+    fn row(second: u8, kind: &str, payload: Value) -> String {
+        let record = json!({"timestamp":format!("2026-10-01T12:00:{second:02}Z"), "type":kind, "payload":payload});
+        format!("{record}\n")
+    }
+
+    fn finish(at: u8, turn: &str, message: &str) -> String {
+        row(
+            at,
+            "event_msg",
+            json!({"type":"task_complete","turn_id":turn,"last_agent_message":message}),
+        )
+    }
+
+    fn sync(s: &Session, extra: &[&str]) -> Value {
+        let mut args = vec!["sync", "--codex", s.path.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        s.read(&args, Value::Null)
+    }
+
+    fn append(s: &Session, bytes: &str) {
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&s.path)
+            .unwrap()
+            .write_all(bytes.as_bytes())
+            .unwrap();
+    }
+
+    fn two_turns(first_tools: &[String]) -> (Session, Value, Value) {
+        let home = Scratch::new();
+        let path = home.0.join(".codex/sessions/rollout-two-turns.jsonl");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut s = Session {
+            home,
+            path,
+            sid: String::new(),
+        };
+        let rows = [
+            row(0, "session_meta", json!({"id":"two-turns"})),
+            row(1, "turn_context", json!({"turn_id":"first"})),
+            row(2, "event_msg", json!({"type":"user_message","message":"Check one."})),
+            first_tools.concat(),
+            finish(3, "first", "One done."),
+            row(4, "event_msg", json!({"type":"turn_started","turn_id":"second"})),
+            row(5, "event_msg", json!({"type":"user_message","message":"Check two."})),
+        ];
+        fs::write(&s.path, rows.concat()).unwrap();
+        assert_eq!(sync(&s, &[])["indexed"], 1);
+        let list = s.read(&["list"], Value::Null);
+        let newest = &list["exchanges"][0];
+        s.sid = newest["session_id"].as_str().unwrap().to_owned();
+        (s, list["exchanges"][1]["id"].clone(), newest["id"].clone())
+    }
+
+    // spec[verify session.timeline.not-stored]
+    #[test]
+    fn repeated_finish_after_a_split_record_leaves_the_new_turn_open() {
+        let (s, first, second) = two_turns(&[]);
+        let late = finish(3, "first", "One done.");
+        let (prefix, rest) = late.split_at(late.len() / 2);
+        append(&s, prefix);
+        assert_eq!(sync(&s, &[])["bytes_processed"], 0);
+        append(&s, rest);
+        append(&s, &late);
+        let result = sync(&s, &[]);
+        assert_eq!(result["appended"], 1);
+        assert_eq!(result["bytes_processed"], 2 * late.len());
+        for extra in [&[][..], &["--rebuild"]] {
+            sync(&s, extra);
+            let list = s.read(&["list"], Value::Null);
+            assert_eq!(list["exchanges"][0]["status"], "open");
+            let shown = s.read(&["show", second.as_str().unwrap(), "--include-text"], Value::Null);
+            assert_eq!(shown["prompt"], "Check two.");
+            assert!(shown["final"].is_null());
+            assert_eq!(s.chapters(&[])["pending_from"], 2);
+            assert_eq!(s.chapters(&["--completion-only"])["latest_completed"]["exchange_id"], first);
+            assert!(s.chapters(&["--current-completion"])["current_completed"].is_null());
+            for metadata in [false, true] {
+                assert_eq!(s.input(&second, metadata)["action"], "unavailable");
+            }
+            let saved: i64 = s
+                .home
+                .indexed()
+                .query_row(
+                    "SELECT count(*) FROM exchanges WHERE prompt IS NOT NULL OR final IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(saved, 0);
+        }
+    }
+
+    // spec[ref summary.turn.automatic]
+    #[test]
+    fn late_activity_cannot_replace_a_completed_reply_or_its_time() {
+        let (s, first, second) = two_turns(&[]);
+        append(
+            &s,
+            &row(
+                6,
+                "event_msg",
+                json!({"type":"turn_complete","turn_id":"second","last_agent_message":"Two done."}),
+            ),
+        );
+        sync(&s, &[]);
+        let complete = s.read(&["list"], Value::Null);
+        let inputs = [s.input(&first, false), s.input(&second, false)];
+        assert_eq!(inputs[1]["segments"][0]["final_reply"], "Two done.");
+        for late in [
+            row(7, "event_msg", json!({"type":"turn_aborted","turn_id":"first"})),
+            row(
+                8,
+                "event_msg",
+                json!({"type":"task_complete","turn_id":"unrelated","error":"failed"}),
+            ),
+            row(
+                9,
+                "response_item",
+                json!({"type":"message","role":"assistant","phase":"final_answer","turn_id":"first","content":"One again."}),
+            ),
+            row(
+                10,
+                "response_item",
+                json!({"type":"function_call","name":"check","call_id":"late","turn_id":"first"}),
+            ),
+            row(
+                11,
+                "event_msg",
+                json!({"type":"turn_complete","turn_id":"first","last_agent_message":"Stale."}),
+            ),
+        ] {
+            append(&s, &late);
+            assert_eq!(sync(&s, &[])["bytes_processed"], late.len());
+            let list = s.read(&["list"], Value::Null);
+            assert_eq!(list["exchanges"][0]["status"], "completed", "{late}");
+            assert_eq!(list, complete, "{late}");
+        }
+        for extra in [&[][..], &["--rebuild", "--include-text"]] {
+            sync(&s, extra);
+            let shown = s.read(&["show", second.as_str().unwrap(), "--include-text"], Value::Null);
+            assert_eq!(shown["status"], "completed");
+            assert_eq!(shown["final"], "Two done.");
+            assert_eq!(shown["tools"], json!([]));
+            assert_eq!(s.chapters(&[])["latest_turn"]["exchange_id"], second);
+            assert_eq!(s.chapters(&["--current-completion"])["current_completed"]["exchange_id"], second);
+            assert_eq!(s.chapters(&["--completion-only"])["latest_completed"]["exchange_id"], second);
+            assert_eq!(s.input(&second, false), inputs[1]);
+            assert_eq!(s.input(&second, true)["source_revision"], inputs[1]["source_revision"]);
+            assert_eq!(s.verify(&inputs), json!({"action":"verified","count":2}));
+        }
+    }
+
+    #[test]
+    fn matching_and_legacy_events_still_apply_to_the_current_turn() {
+        for id in [None, Some(Value::Null), Some(json!("")), Some(json!("second"))] {
+            let (s, _, second) = two_turns(&[]);
+            let mut finish = json!({"type":"task_complete","last_agent_message":"Two done."});
+            let mut abort = json!({"type":"turn_aborted"});
+            if let Some(id) = id {
+                finish["turn_id"] = id.clone();
+                abort["turn_id"] = id;
+            }
+            append(&s, &row(6, "event_msg", finish));
+            sync(&s, &[]);
+            assert_eq!(s.input(&second, false)["segments"][0]["final_reply"], "Two done.");
+            assert_eq!(s.chapters(&["--current-completion"])["current_completed"]["exchange_id"], second);
+            append(&s, &row(7, "event_msg", abort));
+            sync(&s, &[]);
+            assert_eq!(s.input(&second, true)["status"], "Interrupted");
+            assert!(s.chapters(&["--current-completion"])["current_completed"].is_null());
+        }
+    }
+
+    #[test]
+    fn malformed_activity_cannot_finish_or_abort_a_turn() {
+        let (s, _, second) = two_turns(&[]);
+        append(&s, "[1, 2]\n");
+        for id in [json!(false), json!(0), json!([]), json!({}), json!(true), json!(["second"])] {
+            append(
+                &s,
+                &row(
+                    6,
+                    "event_msg",
+                    json!({"type":"task_complete","turn_id":id,"last_agent_message":"Bad."}),
+                ),
+            );
+            append(&s, &row(7, "event_msg", json!({"type":"turn_aborted","turn_id":id})));
+        }
+        sync(&s, &[]);
+        assert_eq!(s.read(&["list"], Value::Null)["exchanges"][0]["status"], "open");
+        assert!(s.chapters(&["--current-completion"])["current_completed"].is_null());
+        append(&s, &finish(8, "second", "Recovered."));
+        for extra in [&[][..], &["--rebuild"]] {
+            sync(&s, extra);
+            assert_eq!(s.input(&second, false)["segments"][0]["final_reply"], "Recovered.");
+            assert_eq!(s.chapters(&["--current-completion"])["current_completed"]["exchange_id"], second);
+        }
+        // A corrupt line leaves the indexed outcome alone but prevents a trusted reread.
+        append(&s, "{not json\n");
+        assert_eq!(sync(&s, &[])["skipped_records"], 1);
+        assert_eq!(s.read(&["list"], Value::Null)["exchanges"][0]["status"], "completed");
+        assert_eq!(s.input(&second, false)["action"], "unavailable");
+        assert_eq!(sync(&s, &[])["bytes_processed"], 0);
+    }
+
+    #[test]
+    fn late_outputs_finish_only_the_tool_on_the_named_turn() {
+        let tool = |at, kind: &str, turn: &str, call: &str| row(at, "response_item", json!({"type":kind,"turn_id":turn,"call_id":call}));
+        let (s, first, second) = two_turns(&[tool(2, "function_call", "first", "a"), tool(3, "custom_tool_call", "first", "b")]);
+        append(&s, &tool(6, "function_call", "second", "c"));
+        append(&s, &finish(7, "second", "Two done."));
+        sync(&s, &[]);
+        let show = |id: &Value| s.read(&["show", id.as_str().unwrap()], Value::Null);
+        let original = show(&second);
+        assert_eq!(original["tools"][0]["status"], "open");
+        for output in [
+            tool(1, "function_call_output", "first", "a"),
+            tool(8, "function_call_output", "wrong", "a"),
+            tool(8, "function_call_output", "first", "c"),
+            tool(9, "function_call_output", "first", "a"),
+            tool(10, "custom_tool_call_output", "first", "b"),
+            tool(11, "function_call_output", "first", "a"),
+        ] {
+            append(&s, &output);
+        }
+        for extra in [&[][..], &["--rebuild"]] {
+            sync(&s, extra);
+            let prior = show(&first);
+            assert_eq!(prior["tools"][0]["status"], "returned");
+            assert_eq!(prior["tools"][1]["status"], "returned");
+            assert_eq!(prior["timing"]["summed_tool_ms"], 14_000);
+            assert_eq!(show(&second), original);
+        }
+        append(&s, &tool(12, "function_call_output", "second", "c"));
+        sync(&s, &[]);
+        assert_eq!(show(&second)["tools"][0]["status"], "returned");
+        assert_eq!(sync(&s, &[])["bytes_processed"], 0);
+    }
+
+    #[test]
+    fn a_late_usage_record_still_belongs_to_the_original_turn() {
+        let (s, first, second) = two_turns(&[]);
+        let receipt = row(
+            6,
+            "token_usage_record",
+            json!({
+                "thread_id":"two-turns", "turn_id":"first", "response_id":"r1",
+                "usage":{"input_tokens":20, "cached_input_tokens":5, "output_tokens":3}
+            }),
+        );
+        append(&s, &receipt);
+        sync(&s, &[]);
+        let show = |id: &Value| s.read(&["show", id.as_str().unwrap()], Value::Null);
+        assert_eq!(show(&first)["usage"][0]["output"], 3);
+        assert_eq!(show(&second)["usage"], json!([]));
+        assert_eq!(show(&second)["status"], "open");
+    }
+
+    // spec[ref trail.facts.recompute]
+    #[test]
+    fn revision_six_refreshes_the_wrong_outcome_once() {
+        let (s, _, second) = two_turns(&[]);
+        append(&s, &finish(6, "second", "Two done."));
+        append(&s, &row(7, "event_msg", json!({"type":"turn_aborted","turn_id":"first"})));
+        sync(&s, &["--include-text"]);
+        let db = s.home.indexed();
+        db.execute("UPDATE sources SET state=json_set(state,'$.parser_revision',6)", [])
+            .unwrap();
+        db.execute("UPDATE exchanges SET status='interrupted' WHERE id=?", [second.as_str().unwrap()])
+            .unwrap();
+        drop(db);
+
+        assert_eq!(sync(&s, &[])["indexed"], 1);
+        let db = s.home.indexed();
+        let revision: i64 = db
+            .query_row("SELECT json_extract(state,'$.parser_revision') FROM sources", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(revision, vapor_trail::index::PARSER_REVISION);
+        let fixed: i64 = db
+            .query_row(
+                "SELECT count(*) FROM exchanges WHERE id=? AND status='completed' AND prompt='Check two.' AND final='Two done.'",
+                [second.as_str().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fixed, 1);
+        drop(db);
+        let repeat = sync(&s, &[]);
+        assert_eq!(repeat["unchanged"], 1);
+        assert_eq!(repeat["bytes_processed"], 0);
+    }
+}
