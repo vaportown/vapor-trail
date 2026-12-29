@@ -1684,11 +1684,11 @@ impl<'a> Decoder<'a> {
             capture.reply(parts)?;
         }
         self.activity(t, status, final_text)?;
-        if !failed {
-            if let Some(part) = handback {
-                let tool = part.get("id").cloned().unwrap_or(Value::Null);
-                self.s.insert("handback".into(), Value::Array(vec![message_key, tool]));
-            }
+        if failed {
+            self.s.shift_remove("handback");
+        } else if let Some(part) = handback {
+            let tool = part.get("id").cloned().unwrap_or(Value::Null);
+            self.s.insert("handback".into(), Value::Array(vec![message_key, tool]));
         }
         Ok(())
     }

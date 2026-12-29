@@ -203,6 +203,7 @@ def _claude_api_error(modules):
             return original(self, row, offset)
         applied["claude-api-error"] += 1
         real_activity = self.activity
+        had_instance_activity = "activity" in self.__dict__
 
         def suppress_final(stamp, status=None, final=None):
             return real_activity(stamp, None, None)
@@ -211,7 +212,10 @@ def _claude_api_error(modules):
         try:
             result = original(self, row, offset)
         finally:
-            self.activity = real_activity
+            if had_instance_activity:
+                self.activity = real_activity
+            else:
+                self.__dict__.pop("activity", None)
         if self.s.get("own") == parser.key(sid):
             self.s.pop("handback", None)
             self.activity(t, "failed", None)
@@ -419,46 +423,6 @@ def _claude_forked_rows(modules):
             applied["claude-forked-rows"] += 1
             return None
         return original(self, row, offset)
-
-    parser.Decoder.claude = claude
-    return lambda: setattr(parser.Decoder, "claude", original)
-
-
-def _claude_api_error(modules):
-    """A Claude Code assistant API error records the exchange as failed without saving error text."""
-    parser = modules["parser"]
-    original = parser.Decoder.claude
-
-    def claude(self, row, offset):
-        typ, sid = row.get("type"), row.get("sessionId")
-        t = parser.timestamp(row.get("timestamp"))
-        worker = row.get("isSidechain") is True or bool(row.get("agentId"))
-        msg = parser.obj(row.get("message"))
-        failed = msg.get("model") == "<synthetic>" or bool(row.get("isApiErrorMessage")) or bool(row.get("error"))
-        reached = (
-            typ == "assistant"
-            and isinstance(sid, str)
-            and t is not None
-            and worker == bool(self.s.get("worker_file"))
-            and (not self.s.get("own") or self.s.get("own") == parser.key(sid))
-        )
-        if not (reached and failed):
-            return original(self, row, offset)
-        applied["claude-api-error"] += 1
-        real_activity = self.activity
-
-        def suppress_final(stamp, status=None, final=None):
-            return real_activity(stamp, None, None)
-
-        self.activity = suppress_final
-        try:
-            result = original(self, row, offset)
-        finally:
-            self.activity = real_activity
-        if self.s.get("own") == parser.key(sid):
-            self.s.pop("handback", None)
-            self.activity(t, "failed", None)
-        return result
 
     parser.Decoder.claude = claude
     return lambda: setattr(parser.Decoder, "claude", original)

@@ -65,7 +65,7 @@ foreach ($asset in @($exe, "SHA256SUMS")) {
 **Before sharing an index with Vapor**, use the Trail binary bundled with your host. Run `vapor trail --version` to identify it. Test a standalone release against a separate database with `trail --db PATH`.
 
 <!-- watch[index.revision] -->
-This source build writes parser revision 7 and reads older sources again on the next sync. Claude Code API errors now record as failed instead of completed replies. Trail 0.6.23 and the reader bundled with Vapor 0.8.18 refuse to sync those sources after the upgrade.
+This source build writes parser revision 7 and reads older sources again on the next sync. Claude Code API errors record as failed instead of completed replies. Trail 0.6.23 and the reader bundled with Vapor 0.8.18 refuse to sync those sources after the upgrade.
 
 The [Homebrew formula](https://github.com/vaportown/homebrew-tap/blob/main/Formula/vapor-trail.rb) can lag behind the GitHub release. Check the version before choosing this installation path.
 
@@ -438,7 +438,7 @@ The compatibility suite checks these differences against the original Python imp
 - **Prompts that Vapor writes.** Vapor's continuation prompt after a rotation or a harness switch, its handoff prompt with recent screen output, the sentence it types to retry an interrupted turn, single-line status or peer notices prefixed with `Vapor: ` or `/btw Vapor: `, automatic approval judge prompts, and a Mission pass prompt each open an exchange, as any prompt does. The owner's instructions in a Mission pass prompt count as your words, and the rest of these prompts counts as none. Trail recognizes a prompt only in the whole shape Vapor writes, so your own prompt that begins with the same words counts in full.
 - **Harness-injected envelopes.** Codex daemon-recovery envelopes (`<codex_internal_context>`), Claude Code local shell-escape markers (`<bash-input>`, `<bash-stdout>`, and `<bash-stderr>`) and standalone interrupt markers (`[Request interrupted by user]` or `[Request interrupted by user for tool use]`), and Antigravity's no-tool continuation nudge do not open exchanges. Model calls that follow stay in the active exchange.
 - **Claude Code forked history.** Rows carrying a `forkedFrom` field are copies of an ancestor session and are skipped so neither their prompts nor their usage count twice. Rows written after the fork omit `forkedFrom` and index as usual.
-- **Claude Code API errors.** Assistant rows with `isApiErrorMessage`, a truthy `error`, or model `<synthetic>` record as `failed` and never store error text as a final reply.
+- **Claude Code API errors.** Assistant rows with a truthy `isApiErrorMessage` or `error`, or model `<synthetic>`, record as `failed` and never store error text as a final reply.
 - **Price basis for settled Mission work.** A successful `trail mission-receipt` includes `basis`, the price table used to compute its `microfuel`.
 - **Corrected Mission usage.** In this source build, `trail mission-receipt` reads the indexed bytes of each parent and worker transcript on every call, including with `--live`. Trail compares those bytes with a SHA-256 digest in the cursor. If the digest differs or is missing, Trail decodes that source again.
 - **Final replies.** Metadata and text indexes apply the same mail filter to final replies. Checking a reply leaves text storage off unless you opted in.

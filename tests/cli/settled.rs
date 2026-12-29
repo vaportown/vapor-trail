@@ -516,6 +516,16 @@ fn claude_api_errors_agree_across_index_chapters_completion_and_summary_input() 
             "synthetic-only",
             claude_reply(1, "Synthetic failure", "<synthetic>", Some("end_turn")),
         ),
+        ("stop-sequence-error", {
+            let mut r = claude_reply(
+                1,
+                "Synthetic failure\n```mermaid\ngraph LR\nA-->B\n```",
+                "claude-sonnet-4-5",
+                Some("stop_sequence"),
+            );
+            r["isApiErrorMessage"] = json!(true);
+            r
+        }),
     ];
     for (label, err_row) in error_variants {
         for include_text in [false, true] {
@@ -701,6 +711,91 @@ fn claude_api_errors_agree_across_index_chapters_completion_and_summary_input() 
         let id = list["exchanges"][0]["id"].as_str().unwrap();
         let shown: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "show", id, "--include-text"], &[]).stdout).unwrap();
         assert_eq!(shown["final"], Value::Null);
+    }
+
+    // 5. Same-turn recovery ([u, err, a]) completes cleanly without capturing error text or error media.
+    {
+        let home = Scratch::new();
+        let path = home.0.join(".claude/projects/sample/recover-same.jsonl");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let db = home.db();
+        let u = claude_user(0, "Retry in place");
+        let mut err = claude_reply(
+            1,
+            "Synthetic failure\n```mermaid\ngraph LR\nA-->B\n```",
+            "claude-sonnet-4-5",
+            Some("end_turn"),
+        );
+        err["isApiErrorMessage"] = json!(true);
+        let a = claude_reply(2, "Recovered in place", "claude-sonnet-4-5", Some("end_turn"));
+        fs::write(&path, format!("{u}\n{err}\n{a}\n")).unwrap();
+        assert!(trail(&home.0, &["--db", &db, "sync", "--claude", path.to_str().unwrap()], &[])
+            .status
+            .success());
+        let list: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "list"], &[]).stdout).unwrap();
+        let id = list["exchanges"][0]["id"].as_str().unwrap().to_owned();
+        let sid = list["exchanges"][0]["session_id"].as_str().unwrap().to_owned();
+        assert_eq!(list["exchanges"][0]["status"], "completed");
+        let input: Value = serde_json::from_slice(
+            &trail(
+                &home.0,
+                &["--db", &db, "summary-input"],
+                &summary_stdin(&json!({"session_id": sid, "exchange_id": id, "source": path})),
+            )
+            .stdout,
+        )
+        .unwrap();
+        assert_eq!(input["action"], "ready");
+        assert_eq!(input["segments"][0]["final_reply"], "Recovered in place");
+        assert!(input["segments"][0].get("attachments").is_none(), "{input}");
+    }
+
+    // 6. Worker API error sharing the prior handback's message ID marks the worker failed and clears handback state.
+    {
+        let home = Scratch::new();
+        let path = home.0.join(".claude/projects/sample/s-fixture/subagents/agent-w2.jsonl");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let db = home.db();
+        let mut u = claude_user(0, "Worker step");
+        u["isSidechain"] = json!(true);
+        u["agentId"] = json!("w2");
+        let mut ok_hb = claude_row(
+            "assistant",
+            1,
+            json!({
+                "id": "msg-same",
+                "role": "assistant",
+                "model": "claude-sonnet-4-5",
+                "stop_reason": "tool_use",
+                "content": [{"type": "tool_use", "id": "hb2", "name": "SubagentHandback", "input": {}}]
+            }),
+        );
+        ok_hb["isSidechain"] = json!(true);
+        ok_hb["agentId"] = json!("w2");
+        let mut trailing_err = claude_row(
+            "assistant",
+            2,
+            json!({
+                "id": "msg-same",
+                "role": "assistant",
+                "model": "claude-sonnet-4-5",
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "Synthetic failure"}]
+            }),
+        );
+        trailing_err["isSidechain"] = json!(true);
+        trailing_err["agentId"] = json!("w2");
+        trailing_err["error"] = json!("rate_limit");
+        fs::write(&path, format!("{u}\n{ok_hb}\n{trailing_err}\n")).unwrap();
+        assert!(trail(&home.0, &["--db", &db, "sync", "--claude", path.to_str().unwrap()], &[])
+            .status
+            .success());
+        let list: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "list"], &[]).stdout).unwrap();
+        assert_eq!(list["exchanges"][0]["status"], "failed");
+        let conn = vapor_trail::index::open_db(&db).unwrap();
+        let state_raw: String = conn.query_row("SELECT state FROM sources LIMIT 1", [], |r| r.get(0)).unwrap();
+        let state: Value = serde_json::from_str(&state_raw).unwrap();
+        assert!(state.get("handback").is_none(), "stale handback remained in state: {state}");
     }
 }
 

@@ -75,7 +75,7 @@
     "assessment": "supported",
     "date": "2026-12-29",
     "evidence": "On df6e08e0 with src/index.rs 88cf4a52c, verified revision 6 to 7 upgrade from a 0.6.23 release binary on disposable indexes with and without text: first sync reindexed to revision 7, cleared stale Claude error replies while keeping opted-in prompts, and repeat sync processed zero bytes. Trail 0.6.23 refused both sync and rebuild on the revision-7 database without altering rows. parser-revision-guard.py passed 8 self-test cases and stopped release against v0.6.23 until parser-revision.ack is updated for a paired Vapor release.",
-    "fingerprint": "7da574dfac0a4f88c1c69030eb2663420fdae196d22686344ca0337ae7d2eeab"
+    "fingerprint": "30ab9932f7e48d57a3f7512f99b8709a8e3055c87ef07490836ec0264f1506e0"
   },
   "index.schema": {
     "assessment": "supported",
@@ -152,19 +152,19 @@
   "summary.revision": {
     "assessment": "supported",
     "date": "2026-12-29",
-    "evidence": "On df6e08e0 with src/parser.rs 40d985eb1, verified all 56 CLI tests including summary_media, settled, and claude_api_errors_agree_across_index_chapters_completion_and_summary_input. Claude API errors (synthetic model, isApiErrorMessage, and truthy error) record as failed without storing error text or capturing error media, while segment, attachment, and text-limit revision checks passed.",
+    "evidence": "On df6e08e0 with src/parser.rs 95bd7f9ef, verified all 56 CLI tests including summary_media, settled, and claude_api_errors_agree_across_index_chapters_completion_and_summary_input. Claude API errors (synthetic model, truthy isApiErrorMessage, or truthy error across end_turn, stop_sequence, or missing stop_reason) record as failed, clear stale worker handback state, and skip error-text and error-media capture while passing all segment, attachment, and text-limit revision checks.",
     "fingerprint": "7380cd7596e5cc9b755636bb4d7a11fbf69d13bdfd74459d6f426d8222f03b6a"
   },
   "summary.turn": {
     "assessment": "supported",
     "date": "2026-12-29",
-    "evidence": "On df6e08e0 with src/parser.rs 40d985eb1, verified summary-input across metadata_only plus terminal_status and ordinary modes for Claude API errors alone, after a completed reply, after partial-line resume, and before a later successful turn. Failed Claude turns return terminal Failed without text in status mode and unavailable turn_not_completed in ordinary mode; successful turns and falsy error fields stay ready.",
+    "evidence": "On df6e08e0 with src/parser.rs 95bd7f9ef, verified summary-input across metadata_only plus terminal_status and ordinary modes for Claude API errors alone, after a completed reply, after partial-line resume, on same-turn recovery, and before a later successful turn. Failed Claude turns return terminal Failed without text in status mode and unavailable turn_not_completed in ordinary mode; successful turns and falsy error fields stay ready.",
     "fingerprint": "d0a9cf519365a259f6dcca29d6c0795baeeaf8de4698ab8b136b07d75cb49b3e"
   },
   "summary.verify": {
     "assessment": "supported",
     "date": "2026-12-29",
-    "evidence": "On df6e08e0 with src/parser.rs 40d985eb1, verified summary-verify prefix checks on ordered failed-then-completed Claude turns (count 2) plus all existing prefix, swap, source-change, and limit CLI tests with zero leaked transcript text.",
+    "evidence": "On df6e08e0 with src/parser.rs 95bd7f9ef, verified summary-verify prefix checks on ordered failed-then-completed Claude turns (count 2) plus all existing prefix, swap, source-change, and limit CLI tests with zero leaked transcript text.",
     "fingerprint": "4e70cfc6c2fe9ba5d39c2bc149d2a413968bf734827106612c69de5b161deffe"
   },
   "sync.database": {
