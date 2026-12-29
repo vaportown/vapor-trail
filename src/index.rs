@@ -33,9 +33,9 @@ pub(crate) use std::fs::{metadata as path_metadata, symlink_metadata as entry_me
 
 pub const VERSION: i64 = 5;
 /// Raised whenever decoding changes what Trail stores for a source, so existing
-/// databases re-read their sources on the next sync. Revision 6 excludes mail
-/// in final replies even when the source has no retained text.
-pub const PARSER_REVISION: i64 = 6;
+/// databases re-read their sources on the next sync. Revision 7 records Claude
+/// Code API error messages as failed instead of completed replies.
+pub const PARSER_REVISION: i64 = 7;
 const LINE_LIMIT: u64 = 16 * 1024 * 1024;
 
 #[cfg(test)]

@@ -73,9 +73,9 @@
   },
   "index.revision": {
     "assessment": "supported",
-    "date": "2026-12-19",
-    "evidence": "I paired the Trail 0.6.16 binary from 01f401cf with a Vapor 0.7.77 build from tree 09849e90. I upgraded six disposable indexes from Trail 0.6.14, Trail 0.6.15, and the Vapor 0.7.76 download with and without text. First sync rewrote the cursor at revision 6. Repeat sync skipped it. The excluded reply reduced the metadata-only count from two to one. Each previous reader refused sync and rebuild without changing the rows. The release guard against v0.6.15 rejected the earlier acknowledgment and accepted the one naming Vapor 0.7.77.",
-    "fingerprint": "e0730de217fbaea8a78bc4e58a636590047b109f2e77672c3a43ec461b3a0f24"
+    "date": "2026-12-29",
+    "evidence": "On df6e08e0 with src/index.rs 88cf4a52c, verified revision 6 to 7 upgrade from a 0.6.23 release binary on disposable indexes with and without text: first sync reindexed to revision 7, cleared stale Claude error replies while keeping opted-in prompts, and repeat sync processed zero bytes. Trail 0.6.23 refused both sync and rebuild on the revision-7 database without altering rows. parser-revision-guard.py passed 8 self-test cases and stopped release against v0.6.23 until parser-revision.ack is updated for a paired Vapor release.",
+    "fingerprint": "30ab9932f7e48d57a3f7512f99b8709a8e3055c87ef07490836ec0264f1506e0"
   },
   "index.schema": {
     "assessment": "supported",
@@ -151,21 +151,21 @@
   },
   "summary.revision": {
     "assessment": "supported",
-    "date": "2026-12-27",
-    "evidence": "Trail source tree 42a476a570. Repeated notices with the same ID agreed. Conflicting requests, including hidden text followed by a visible replacement, provided no summary. Changing a notice, reply, attachment, or the last byte of oversized text invalidated the earlier revision. Metadata-only sync retained no text.",
-    "fingerprint": "f4f19d4c64c687dc7fc4cefa8de36effaa11b387ec0c9a5b157bb351242d4700"
+    "date": "2026-12-29",
+    "evidence": "On df6e08e0 with src/parser.rs 95bd7f9ef, verified all 56 CLI tests including summary_media, settled, and claude_api_errors_agree_across_index_chapters_completion_and_summary_input. Claude API errors (synthetic model, truthy isApiErrorMessage, or truthy error across end_turn, stop_sequence, or missing stop_reason) record as failed, clear stale worker handback state, and skip error-text and error-media capture while passing all segment, attachment, and text-limit revision checks.",
+    "fingerprint": "7380cd7596e5cc9b755636bb4d7a11fbf69d13bdfd74459d6f426d8222f03b6a"
   },
   "summary.turn": {
     "assessment": "supported",
-    "date": "2026-12-27",
-    "evidence": "Trail source tree 42a476a570. The two flags identified Vapor notices in all three clients, including an empty Codex acknowledgment. Other missing text produced no Notice. The planner reply supplied summary text. Both completion commands withheld success, and turn-fuel reported unfinished_turn. Failed, interrupted, hidden, and clipped inputs supplied no text.",
-    "fingerprint": "705056840f26a0d1222b4d1f6f8e55f57b591689acc63d511ceca946e2174682"
+    "date": "2026-12-29",
+    "evidence": "On df6e08e0 with src/parser.rs 95bd7f9ef, verified summary-input across metadata_only plus terminal_status and ordinary modes for Claude API errors alone, after a completed reply, after partial-line resume, on same-turn recovery, and before a later successful turn. Failed Claude turns return terminal Failed without text in status mode and unavailable turn_not_completed in ordinary mode; successful turns and falsy error fields stay ready.",
+    "fingerprint": "d0a9cf519365a259f6dcca29d6c0795baeeaf8de4698ab8b136b07d75cb49b3e"
   },
   "summary.verify": {
     "assessment": "supported",
-    "date": "2026-12-27",
-    "evidence": "Trail source tree 42a476a570. Verified an inferred planner reply, two notices, and an explicit final answer in one sequence. A failed final step preserved the next successful reply. Changed, skipped, and reordered entries failed verification. The reader enforces 8,192 revisions and 2 MiB per request.",
-    "fingerprint": "b8b725f38a65217fe45238ce16165ee574a504fa41f5635742817a5b122ca1b4"
+    "date": "2026-12-29",
+    "evidence": "On df6e08e0 with src/parser.rs 95bd7f9ef, verified summary-verify prefix checks on ordered failed-then-completed Claude turns (count 2) plus all existing prefix, swap, source-change, and limit CLI tests with zero leaked transcript text.",
+    "fingerprint": "4e70cfc6c2fe9ba5d39c2bc149d2a413968bf734827106612c69de5b161deffe"
   },
   "sync.database": {
     "assessment": "supported",
