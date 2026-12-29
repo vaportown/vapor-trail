@@ -74,8 +74,8 @@
   "index.revision": {
     "assessment": "supported",
     "date": "2026-12-29",
-    "evidence": "On df6e08e0 with src/index.rs 88cf4a52c, verified revision 6 to 7 upgrade from a 0.6.23 release binary on disposable indexes with and without text: first sync reindexed to revision 7, cleared stale Claude error replies while keeping opted-in prompts, and repeat sync processed zero bytes. Trail 0.6.23 refused both sync and rebuild on the revision-7 database without altering rows. parser-revision-guard.py passed 8 self-test cases and stopped release against v0.6.23 until parser-revision.ack is updated for a paired Vapor release.",
-    "fingerprint": "30ab9932f7e48d57a3f7512f99b8709a8e3055c87ef07490836ec0264f1506e0"
+    "evidence": "On 5034f48c with src/index.rs b4c93708e and src/parser.rs f83587d45, ordinary sync refreshed v0.6.23 cursors to 7, repaired 200 stale Codex outcomes, and preserved opted-in text. Repeats read zero bytes. Earlier revision 7 source builds needed a rebuild. Trail 0.6.23 refused both sync and rebuild on upgraded rows. Vapor 0.8.18 pins Trail 0.6.22, also revision 6. All eight guard tests passed and the release check against v0.6.23 correctly stopped pending a compatible Vapor release.",
+    "fingerprint": "d843f36c97146fb8f5eb3205ef5d408974ea34ab96ec4d599e4c5ce43870b4e8"
   },
   "index.schema": {
     "assessment": "supported",
@@ -152,20 +152,20 @@
   "summary.revision": {
     "assessment": "supported",
     "date": "2026-12-29",
-    "evidence": "On df6e08e0 with src/parser.rs 95bd7f9ef, verified all 56 CLI tests including summary_media, settled, and claude_api_errors_agree_across_index_chapters_completion_and_summary_input. Claude API errors (synthetic model, truthy isApiErrorMessage, or truthy error across end_turn, stop_sequence, or missing stop_reason) record as failed, clear stale worker handback state, and skip error-text and error-media capture while passing all segment, attachment, and text-limit revision checks.",
-    "fingerprint": "7380cd7596e5cc9b755636bb4d7a11fbf69d13bdfd74459d6f426d8222f03b6a"
+    "evidence": "On 5034f48c with src/parser.rs f83587d45, all 61 CLI tests passed. Ordered segments, attachment and text limits, notice handling, and changes to reply bytes or media still control the revision. A delayed Codex abort, reply, tool, or finish for another turn left both summary inputs and their revisions intact after append and rebuild.",
+    "fingerprint": "d424439bf7c482144f6159760d3c8657a4df298f100b5b6276a7a3ba8787c52f"
   },
   "summary.turn": {
     "assessment": "supported",
     "date": "2026-12-29",
-    "evidence": "On df6e08e0 with src/parser.rs 95bd7f9ef, verified summary-input across metadata_only plus terminal_status and ordinary modes for Claude API errors alone, after a completed reply, after partial-line resume, on same-turn recovery, and before a later successful turn. Failed Claude turns return terminal Failed without text in status mode and unavailable turn_not_completed in ordinary mode; successful turns and falsy error fields stay ready.",
-    "fingerprint": "d0a9cf519365a259f6dcca29d6c0795baeeaf8de4698ab8b136b07d75cb49b3e"
+    "evidence": "On 5034f48c with src/parser.rs f83587d45, the settled and summary_media CLI tests preserved the second Codex reply and matching metadata after a late abort. An open turn stayed unavailable after a split duplicate finish. Matching and unlabeled aborts still reported Interrupted. Status-only reads withheld oversized text, and changed sources withheld stale attachments.",
+    "fingerprint": "50eab91d4792cb4c734e409c06a24991792b3a08f9d8e3681d45ad2230a24b5f"
   },
   "summary.verify": {
     "assessment": "supported",
     "date": "2026-12-29",
-    "evidence": "On df6e08e0 with src/parser.rs 95bd7f9ef, verified summary-verify prefix checks on ordered failed-then-completed Claude turns (count 2) plus all existing prefix, swap, source-change, and limit CLI tests with zero leaked transcript text.",
-    "fingerprint": "4e70cfc6c2fe9ba5d39c2bc149d2a413968bf734827106612c69de5b161deffe"
+    "evidence": "On 5034f48c with src/parser.rs f83587d45, summary-verify returned only the verdict and count for two ordered Codex turns after late events. Swapped turns and a same-length reply edit prevented verification. An 8,192-entry request reached the index check and 8,193 failed validation. A 2 MiB request passed and one extra byte failed.",
+    "fingerprint": "20860b190e08f0d3450bb9609b36a184c0c63e074af862d4c4ca49efc5202844"
   },
   "sync.database": {
     "assessment": "supported",

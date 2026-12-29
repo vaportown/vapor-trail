@@ -1442,10 +1442,11 @@ impl<'a> Decoder<'a> {
             };
             return self.exchange(Some(t), &identity, Some(&msg), false);
         }
-        if (self.record_completions || self.reply_media.is_some())
-            && p.get("turn_id")
-                .is_some_and(|id| get_str(&self.s, "turn") != Some(&key_of(Some(id))))
-        {
+        // A late reply, tool call, or finish must not change the next exchange.
+        // Usage records above can still name an earlier turn. Older logs can omit IDs.
+        // spec[ref summary.turn.automatic]
+        let turn_id = p.get("turn_id");
+        if truthy_opt(turn_id) && get_str(&self.s, "turn") != Some(&key_of(turn_id)) {
             return Ok(());
         }
         let phase = p.get("phase").and_then(Value::as_str);

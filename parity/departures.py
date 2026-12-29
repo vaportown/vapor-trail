@@ -134,6 +134,29 @@ def _codex_receipt_model(modules):
     return lambda: setattr(parser.Decoder, "codex", original)
 
 
+def _codex_late_turn_id(modules):
+    """Only activity for the current turn can change its exchange."""
+    parser = modules["parser"]
+    original = parser.Decoder.codex
+
+    def codex(self, row, offset):
+        p = parser.obj(row.get("payload"))
+        typ, event = row.get("type"), p.get("type")
+        finish = typ == "event_msg" and event in (
+            "task_complete", "turn_complete", "task_aborted", "turn_aborted")
+        activity = typ == "response_item" and (
+            (event == "message" and p.get("role") == "assistant") or event in (
+                "function_call", "custom_tool_call", "web_search_call",
+                "function_call_output", "custom_tool_call_output"))
+        if (finish or activity) and p.get("turn_id") and parser.key(p["turn_id"]) != self.s.get("turn"):
+            applied["codex-late-turn-id"] += 1
+            return
+        return original(self, row, offset)
+
+    parser.Decoder.codex = codex
+    return lambda: setattr(parser.Decoder, "codex", original)
+
+
 def _claude_worker_handback(modules):
     """A worker handback completes the worker; a later message or an error result reopens it."""
     parser = modules["parser"]
@@ -651,6 +674,14 @@ DEPARTURES = [
      "A Codex token_usage_record without a model takes the model the current turn context named, when the "
      "record carries that turn_id; 0.1 stored every model-less receipt as unknown.",
      _codex_receipt_model, [("codex", "rollout-fixture.jsonl", _model_less_codex())]),
+    ("codex-late-turn-id",
+     "A reply, tool event, completion, or abort that names another Codex turn leaves the current turn alone.",
+     _codex_late_turn_id,
+     [("codex", "rollout-fixture.jsonl", _model_less_codex() + [
+         _codex("turn_context", {"turn_id": "t2"}, 5),
+         _codex("event_msg", {"type": "user_message", "message": "Check the loader"}, 6),
+         _codex("event_msg", {"type": "task_complete", "turn_id": "t1"}, 7),
+         _codex("event_msg", {"type": "task_aborted", "turn_id": "t1"}, 8)])]),
     ("claude-worker-handback",
      "A Claude Code worker that calls SubagentHandback or StructuredOutput has given its final answer, so its "
      "exchange completes until the worker goes on or the call fails; 0.1 left it open.",
