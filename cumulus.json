@@ -206,9 +206,9 @@
     },
     "index.revision": {
       "maxAgeDays": 365,
-      "statement": "Trail records parser revision 6, reindexes older sources on sync, and refuses a source cursor from a newer parser.",
+      "statement": "Trail records parser revision 7, reindexes older sources on sync, and refuses a source cursor from a newer parser.",
       "sources": [
-        {"path": "src/index.rs", "line": "pub const PARSER_REVISION: i64 = 6;"},
+        {"path": "src/index.rs", "line": "pub const PARSER_REVISION: i64 = 7;"},
         {"path": "src/index.rs", "line": "if state_number(state, \"parser_revision\").unwrap_or(0.0) > limits().1 as f64 {"},
         {"path": "parser-revision.ack", "line": "6"},
         {"path": "parser-revision.ack", "line": "Vapor 0.7.77 bundles Trail 0.6.16, which reads sources indexed at parser revision 6."},
@@ -221,7 +221,7 @@
         {"path": "tools/parser-revision-guard.py", "line": "VAPOR_RELEASE = re.compile(r\"\\bVapor v?\\d+\\.\\d+(?:\\.\\d+)?\\b\")"},
         {"path": "tools/parser-revision-guard.py", "range": {"start": "if now == before:", "end": "if len(lines) < 2 or lines[0].strip() != str(now) or not VAPOR_RELEASE.search(lines[1]):"}}
       ],
-      "mentions": ["parser revision", "Vapor 0.7.76", "Vapor 0.7.77", "PARSER_REVISION"],
+      "mentions": ["parser revision", "Vapor 0.8.18", "PARSER_REVISION"],
       "review": "Check the previous reader, the host that bundles the new reader, and source cursor tests. Keep the release guard and the guidance on separate databases in sync."
     },
     "index.schema": {

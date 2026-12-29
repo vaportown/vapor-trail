@@ -25,7 +25,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-PARSER_REVISION = 6  # src/index.rs PARSER_REVISION
+PARSER_REVISION = 7  # src/index.rs PARSER_REVISION
 BASIS = "models.dev/2026-12-13/standard-text-v1"  # src/pricing.rs BASIS
 HANDBACK_TOOLS = ("SubagentHandback", "StructuredOutput")  # src/parser.rs HANDBACK_TOOLS
 # Vapor's prompts, as src/parser.rs own_words matches them.
@@ -175,6 +175,46 @@ def _claude_worker_handback(modules):
             if not text:
                 self.activity(parser.timestamp(row.get("timestamp")), "completed", None)
             self.s["handback"] = [message_key, call.get("id")]
+        return result
+
+    parser.Decoder.claude = claude
+    return lambda: setattr(parser.Decoder, "claude", original)
+
+
+def _claude_api_error(modules):
+    """A Claude Code assistant API error records the exchange as failed without saving error text."""
+    parser = modules["parser"]
+    original = parser.Decoder.claude
+
+    def claude(self, row, offset):
+        typ, sid = row.get("type"), row.get("sessionId")
+        t = parser.timestamp(row.get("timestamp"))
+        worker = row.get("isSidechain") is True or bool(row.get("agentId"))
+        msg = parser.obj(row.get("message"))
+        failed = msg.get("model") == "<synthetic>" or bool(row.get("isApiErrorMessage")) or bool(row.get("error"))
+        reached = (
+            typ == "assistant"
+            and isinstance(sid, str)
+            and t is not None
+            and worker == bool(self.s.get("worker_file"))
+            and (not self.s.get("own") or self.s.get("own") == parser.key(sid))
+        )
+        if not (reached and failed):
+            return original(self, row, offset)
+        applied["claude-api-error"] += 1
+        real_activity = self.activity
+
+        def suppress_final(stamp, status=None, final=None):
+            return real_activity(stamp, None, None)
+
+        self.activity = suppress_final
+        try:
+            result = original(self, row, offset)
+        finally:
+            self.activity = real_activity
+        if self.s.get("own") == parser.key(sid):
+            self.s.pop("handback", None)
+            self.activity(t, "failed", None)
         return result
 
     parser.Decoder.claude = claude
@@ -379,6 +419,46 @@ def _claude_forked_rows(modules):
             applied["claude-forked-rows"] += 1
             return None
         return original(self, row, offset)
+
+    parser.Decoder.claude = claude
+    return lambda: setattr(parser.Decoder, "claude", original)
+
+
+def _claude_api_error(modules):
+    """A Claude Code assistant API error records the exchange as failed without saving error text."""
+    parser = modules["parser"]
+    original = parser.Decoder.claude
+
+    def claude(self, row, offset):
+        typ, sid = row.get("type"), row.get("sessionId")
+        t = parser.timestamp(row.get("timestamp"))
+        worker = row.get("isSidechain") is True or bool(row.get("agentId"))
+        msg = parser.obj(row.get("message"))
+        failed = msg.get("model") == "<synthetic>" or bool(row.get("isApiErrorMessage")) or bool(row.get("error"))
+        reached = (
+            typ == "assistant"
+            and isinstance(sid, str)
+            and t is not None
+            and worker == bool(self.s.get("worker_file"))
+            and (not self.s.get("own") or self.s.get("own") == parser.key(sid))
+        )
+        if not (reached and failed):
+            return original(self, row, offset)
+        applied["claude-api-error"] += 1
+        real_activity = self.activity
+
+        def suppress_final(stamp, status=None, final=None):
+            return real_activity(stamp, None, None)
+
+        self.activity = suppress_final
+        try:
+            result = original(self, row, offset)
+        finally:
+            self.activity = real_activity
+        if self.s.get("own") == parser.key(sid):
+            self.s.pop("handback", None)
+            self.activity(t, "failed", None)
+        return result
 
     parser.Decoder.claude = claude
     return lambda: setattr(parser.Decoder, "claude", original)
@@ -594,8 +674,8 @@ DONE = [{"type": "text", "text": "Done."}]
 HANDBACK = [{"type": "tool_use", "id": "h1", "name": "SubagentHandback", "input": {}}]
 # id, why, install (None for the receipt), fixture files [(harness, path, rows)]
 DEPARTURES = [
-    ("parser-revision-6",
-     "Sources indexed before parser revision 6 are read again on sync. The schema version is 5.",
+    ("parser-revision-7",
+     "Sources indexed before parser revision 7 are read again on sync. The schema version is 5.",
      _revision, [("codex", "rollout-fixture.jsonl", _model_less_codex()[:3])]),
     ("reply-exclusion",
      "An exchange whose final reply matches the mail filter is excluded even without retained text.",
@@ -614,6 +694,18 @@ DEPARTURES = [
      [("claude", "s-fixture/subagents/agent-w1.jsonl", [
          _claude("user", 1, {"role": "user", "content": "Draft one section"}, "w1"),
          _claude("assistant", 2, _reply("m1", "tool_use", HANDBACK), "w1")])]),
+    ("claude-api-error",
+     "A Claude Code assistant API error (synthetic model, isApiErrorMessage, or truthy error) marks the exchange "
+     "failed and does not store error text as a final reply; 0.1 recorded stop_reason end_turn as completed.",
+     _claude_api_error,
+     [("claude", "s-error.jsonl", [
+         _claude("user", 1, {"role": "user", "content": "Check the build"}),
+         {**_claude("assistant", 2, {
+             "id": "m-err",
+             "model": "<synthetic>",
+             "stop_reason": "end_turn",
+             "content": [{"type": "text", "text": "Synthetic failure"}],
+         }), "isApiErrorMessage": True}])]),
     ("vapor-prompts",
      "Vapor's continuation, handoff, retry, status-notice, approval-judge, and Mission pass prompts, in the whole "
      "shape Vapor writes, open the same exchanges as before, but only the owner's instructions count as a person's "

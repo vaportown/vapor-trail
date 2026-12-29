@@ -1671,24 +1671,24 @@ impl<'a> Decoder<'a> {
                 })
             })
             .flatten();
-        let is_final = handback.is_some() || matches!(msg.get("stop_reason").and_then(Value::as_str), Some("end_turn" | "stop_sequence"));
+        let failed = synthetic || truthy_opt(row.get("isApiErrorMessage")) || truthy_opt(row.get("error"));
+        let is_final =
+            !failed && (handback.is_some() || matches!(msg.get("stop_reason").and_then(Value::as_str), Some("end_turn" | "stop_sequence")));
         // A handback without text keeps any final text an earlier message gave.
         let parts = self.reply_body(parts, &[row, msg]);
         let final_text = is_final
             .then(|| self.selected_reply(parts))
             .filter(|text| handback.is_none() || !text.is_empty());
-        let status = if self.record_completions && (synthetic || truthy_opt(row.get("isApiErrorMessage")) || truthy_opt(row.get("error"))) {
-            Some("failed")
-        } else {
-            is_final.then_some("completed")
-        };
+        let status = if failed { Some("failed") } else { is_final.then_some("completed") };
         if let Some(capture) = self.media().filter(|_| is_final && !synthetic && !worker) {
             capture.reply(parts)?;
         }
         self.activity(t, status, final_text)?;
-        if let Some(part) = handback {
-            let tool = part.get("id").cloned().unwrap_or(Value::Null);
-            self.s.insert("handback".into(), Value::Array(vec![message_key, tool]));
+        if !failed {
+            if let Some(part) = handback {
+                let tool = part.get("id").cloned().unwrap_or(Value::Null);
+                self.s.insert("handback".into(), Value::Array(vec![message_key, tool]));
+            }
         }
         Ok(())
     }

@@ -418,3 +418,346 @@ fn partial_or_private_steps_cannot_supply_a_summary() {
         assert_eq!(s.input(&first, false)["action"], "unavailable");
     }
 }
+
+fn claude_row(kind: &str, step: usize, message: Value) -> Value {
+    json!({
+        "type": kind,
+        "sessionId": "claude-api-error-fixture",
+        "uuid": format!("row-{step}"),
+        "timestamp": format!("2026-12-28T00:00:{step:02}Z"),
+        "message": message,
+    })
+}
+
+fn claude_user(step: usize, text: &str) -> Value {
+    claude_row("user", step, json!({"role": "user", "content": text}))
+}
+
+fn claude_reply(step: usize, text: &str, model: &str, stop_reason: Option<&str>) -> Value {
+    let mut msg = json!({
+        "id": format!("msg-{step}"),
+        "role": "assistant",
+        "model": model,
+        "content": [{"type": "text", "text": text}],
+    });
+    if let Some(stop) = stop_reason {
+        msg["stop_reason"] = json!(stop);
+    }
+    claude_row("assistant", step, msg)
+}
+
+#[test]
+fn claude_api_errors_agree_across_index_chapters_completion_and_summary_input() {
+    let assert_failed = |home: &Scratch, path: &PathBuf, id: &str, sid: &str, forbidden_final: &str, expect_null_final: bool| {
+        let db = home.db();
+        let read = |args: &[&str], body: Value| -> Value {
+            let mut cmd = vec!["--db", &db];
+            cmd.extend_from_slice(args);
+            let out = trail(&home.0, &cmd, &summary_stdin(&body));
+            assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
+            serde_json::from_slice(&out.stdout).unwrap()
+        };
+        let list = read(&["list"], Value::Null);
+        let entry = list["exchanges"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap();
+        assert_eq!(entry["status"], "failed", "{entry}");
+        let activity = read(&["chapters", "--from-session", sid], Value::Null);
+        if activity["latest_turn"]["exchange_id"] == id {
+            assert!(
+                activity["latest_turn"]["summary"].as_str().unwrap().starts_with("Failed."),
+                "{activity}"
+            );
+        }
+        let current = read(&["chapters", "--from-session", sid, "--current-completion"], Value::Null);
+        assert_ne!(current["current_completed"]["exchange_id"], id, "{current}");
+        let comp_only = read(&["chapters", "--from-session", sid, "--completion-only"], Value::Null);
+        assert_ne!(comp_only["latest_completed"]["exchange_id"], id, "{comp_only}");
+        let meta = read(
+            &["summary-input"],
+            json!({"session_id": sid, "exchange_id": id, "source": path, "metadata_only": true, "terminal_status": true}),
+        );
+        assert_eq!(meta["action"], "terminal", "{meta}");
+        assert_eq!(meta["status"], "Failed", "{meta}");
+        assert!(meta.get("segments").is_none(), "{meta}");
+        let ordinary = read(&["summary-input"], json!({"session_id": sid, "exchange_id": id, "source": path}));
+        assert_eq!(ordinary["action"], "unavailable", "{ordinary}");
+        assert_eq!(ordinary["reason"], "turn_not_completed", "{ordinary}");
+        let shown = read(&["show", id, "--include-text"], Value::Null);
+        assert_eq!(shown["status"], "failed", "{shown}");
+        assert_ne!(shown["final"], forbidden_final, "{shown}");
+        if expect_null_final {
+            assert_eq!(shown["final"], Value::Null, "{shown}");
+        }
+    };
+
+    // 1. All three Claude API failure signals (synthetic model, isApiErrorMessage, truthy error)
+    //    across metadata-only sync, --include-text, and --rebuild.
+    let error_variants = [
+        ("synthetic+flag", {
+            let mut r = claude_reply(1, "Synthetic failure", "<synthetic>", Some("end_turn"));
+            r["isApiErrorMessage"] = json!(true);
+            r
+        }),
+        ("flag-real-model", {
+            let mut r = claude_reply(1, "Synthetic failure", "claude-sonnet-4-5", Some("end_turn"));
+            r["isApiErrorMessage"] = json!(true);
+            r
+        }),
+        ("error-field-end-turn", {
+            let mut r = claude_reply(1, "Synthetic failure", "claude-sonnet-4-5", Some("end_turn"));
+            r["error"] = json!("overloaded_error");
+            r
+        }),
+        ("error-field-no-stop", {
+            let mut r = claude_reply(1, "Synthetic failure", "claude-sonnet-4-5", None);
+            r["error"] = json!({"code": 500});
+            r
+        }),
+        (
+            "synthetic-only",
+            claude_reply(1, "Synthetic failure", "<synthetic>", Some("end_turn")),
+        ),
+    ];
+    for (label, err_row) in error_variants {
+        for include_text in [false, true] {
+            let home = Scratch::new();
+            let path = home.0.join(".claude/projects/sample/err.jsonl");
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let rows = [claude_user(0, "Check fixture"), err_row.clone()];
+            fs::write(&path, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+            let db = home.db();
+            let mut sync_args = vec!["--db", &db, "sync", "--claude", path.to_str().unwrap()];
+            if include_text {
+                sync_args.push("--include-text");
+            }
+            let out = trail(&home.0, &sync_args, &[]);
+            assert!(out.status.success(), "{label}: {}", text(&out.stderr));
+            let list: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "list"], &[]).stdout).unwrap();
+            let id = list["exchanges"][0]["id"].as_str().unwrap().to_owned();
+            let sid = list["exchanges"][0]["session_id"].as_str().unwrap().to_owned();
+            assert_failed(&home, &path, &id, &sid, "Synthetic failure", true);
+            sync_args.push("--rebuild");
+            let out = trail(&home.0, &sync_args, &[]);
+            assert!(out.status.success(), "{label} rebuild: {}", text(&out.stderr));
+            assert_failed(&home, &path, &id, &sid, "Synthetic failure", true);
+        }
+    }
+
+    // 2. API error after an earlier completed reply in the same exchange (incremental [2, 3] and --rebuild),
+    //    followed by a later successful turn ([2, 4]) and a falsy-error-fields control.
+    {
+        let home = Scratch::new();
+        let path = home.0.join(".claude/projects/sample/after.jsonl");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let db = home.db();
+        let u1 = claude_user(0, "First turn");
+        let a1 = claude_reply(1, "Done", "claude-sonnet-4-5", Some("end_turn"));
+        let mut err = claude_reply(2, "Synthetic failure", "<synthetic>", Some("end_turn"));
+        err["isApiErrorMessage"] = json!(true);
+        let u2 = claude_user(3, "Try again");
+        let mut a2 = claude_reply(4, "Recovered answer", "claude-sonnet-4-5", Some("end_turn"));
+        a2["isApiErrorMessage"] = json!(false);
+        a2["error"] = json!("");
+
+        fs::write(&path, format!("{u1}\n{a1}\n")).unwrap();
+        assert!(trail(&home.0, &["--db", &db, "sync", "--claude", path.to_str().unwrap()], &[])
+            .status
+            .success());
+        fs::write(&path, format!("{u1}\n{a1}\n{err}\n")).unwrap();
+        assert!(trail(&home.0, &["--db", &db, "sync", "--claude", path.to_str().unwrap()], &[])
+            .status
+            .success());
+        let list: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "list"], &[]).stdout).unwrap();
+        let t1 = list["exchanges"][0]["id"].as_str().unwrap().to_owned();
+        let sid = list["exchanges"][0]["session_id"].as_str().unwrap().to_owned();
+        assert_failed(&home, &path, &t1, &sid, "Synthetic failure", false);
+
+        fs::write(&path, format!("{u1}\n{a1}\n{err}\n{u2}\n{a2}\n")).unwrap();
+        assert!(trail(&home.0, &["--db", &db, "sync", "--claude", path.to_str().unwrap()], &[])
+            .status
+            .success());
+        let list2: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "list"], &[]).stdout).unwrap();
+        let t2 = list2["exchanges"][0]["id"].as_str().unwrap().to_owned();
+        assert_eq!(list2["exchanges"][0]["status"], "completed");
+        assert_failed(&home, &path, &t1, &sid, "Synthetic failure", false);
+        let cur: Value = serde_json::from_slice(
+            &trail(
+                &home.0,
+                &["--db", &db, "chapters", "--from-session", &sid, "--current-completion"],
+                &[],
+            )
+            .stdout,
+        )
+        .unwrap();
+        assert_eq!(cur["current_completed"]["exchange_id"], t2);
+        let t2_input: Value = serde_json::from_slice(
+            &trail(
+                &home.0,
+                &["--db", &db, "summary-input"],
+                &summary_stdin(&json!({"session_id": sid, "exchange_id": t2, "source": path})),
+            )
+            .stdout,
+        )
+        .unwrap();
+        assert_eq!(t2_input["action"], "ready");
+        assert_eq!(t2_input["segments"][0]["final_reply"], "Recovered answer");
+        let t1_meta: Value = serde_json::from_slice(
+            &trail(
+                &home.0,
+                &["--db", &db, "summary-input"],
+                &summary_stdin(
+                    &json!({"session_id": sid, "exchange_id": t1, "source": path, "metadata_only": true, "terminal_status": true}),
+                ),
+            )
+            .stdout,
+        )
+        .unwrap();
+        let verified: Value = serde_json::from_slice(
+            &trail(
+                &home.0,
+                &["--db", &db, "summary-verify"],
+                &summary_stdin(&json!({
+                    "session_id": sid,
+                    "source": path,
+                    "revisions": [
+                        {"exchange_id": t1, "expected_revision": t1_meta["source_revision"]},
+                        {"exchange_id": t2, "expected_revision": t2_input["source_revision"]}
+                    ]
+                })),
+            )
+            .stdout,
+        )
+        .unwrap();
+        assert_eq!(verified, json!({"action": "verified", "count": 2}));
+
+        // Rebuild preserves the exact same outcomes.
+        assert!(trail(
+            &home.0,
+            &["--db", &db, "sync", "--claude", path.to_str().unwrap(), "--rebuild"],
+            &[]
+        )
+        .status
+        .success());
+        assert_failed(&home, &path, &t1, &sid, "Synthetic failure", false);
+    }
+
+    // 3. Partial trailing error line resumes cleanly without recording error text.
+    {
+        let home = Scratch::new();
+        let path = home.0.join(".claude/projects/sample/partial.jsonl");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let db = home.db();
+        let u1 = claude_user(0, "Partial turn");
+        let mut err = claude_reply(1, "Synthetic failure", "<synthetic>", Some("end_turn"));
+        err["isApiErrorMessage"] = json!(true);
+        let err_line = format!("{err}\n");
+        let cut = err_line.len() / 2;
+        fs::write(&path, format!("{u1}\n{}", &err_line[..cut])).unwrap();
+        assert!(trail(&home.0, &["--db", &db, "sync", "--claude", path.to_str().unwrap()], &[])
+            .status
+            .success());
+        let list_mid: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "list"], &[]).stdout).unwrap();
+        assert_eq!(list_mid["exchanges"][0]["status"], "open");
+        let id = list_mid["exchanges"][0]["id"].as_str().unwrap().to_owned();
+        let sid = list_mid["exchanges"][0]["session_id"].as_str().unwrap().to_owned();
+        fs::write(&path, format!("{u1}\n{err_line}")).unwrap();
+        assert!(trail(&home.0, &["--db", &db, "sync", "--claude", path.to_str().unwrap()], &[])
+            .status
+            .success());
+        assert_failed(&home, &path, &id, &sid, "Synthetic failure", true);
+    }
+
+    // 4. Worker error carrying a handback tool_use block fails rather than completing.
+    {
+        let home = Scratch::new();
+        let path = home.0.join(".claude/projects/sample/s-fixture/subagents/agent-w1.jsonl");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let db = home.db();
+        let mut u = claude_user(0, "Worker step");
+        u["isSidechain"] = json!(true);
+        u["agentId"] = json!("w1");
+        let mut err = claude_row(
+            "assistant",
+            1,
+            json!({
+                "id": "msg-w1",
+                "role": "assistant",
+                "model": "<synthetic>",
+                "stop_reason": "tool_use",
+                "content": [
+                    {"type": "text", "text": "Synthetic worker failure"},
+                    {"type": "tool_use", "id": "hb1", "name": "SubagentHandback", "input": {}}
+                ]
+            }),
+        );
+        err["isSidechain"] = json!(true);
+        err["agentId"] = json!("w1");
+        err["isApiErrorMessage"] = json!(true);
+        fs::write(&path, format!("{u}\n{err}\n")).unwrap();
+        assert!(trail(&home.0, &["--db", &db, "sync", "--claude", path.to_str().unwrap()], &[])
+            .status
+            .success());
+        let list: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "list"], &[]).stdout).unwrap();
+        assert_eq!(list["exchanges"][0]["status"], "failed");
+        let id = list["exchanges"][0]["id"].as_str().unwrap();
+        let shown: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "show", id, "--include-text"], &[]).stdout).unwrap();
+        assert_eq!(shown["final"], Value::Null);
+    }
+}
+
+#[test]
+fn parser_revision_7_refreshes_stale_revision_6_claude_api_error_on_next_sync() {
+    let home = Scratch::new();
+    let path = home.0.join(".claude/projects/sample/upgrade.jsonl");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let db = home.db();
+    let u = claude_user(0, "Retained prompt");
+    let mut err = claude_reply(1, "Synthetic failure", "<synthetic>", Some("end_turn"));
+    err["isApiErrorMessage"] = json!(true);
+    fs::write(&path, format!("{u}\n{err}\n")).unwrap();
+
+    // Seed with --include-text, then downgrade the stored cursor and exchange row to simulate
+    // a revision-6 database written by Trail 0.6.23.
+    assert!(trail(
+        &home.0,
+        &["--db", &db, "sync", "--claude", path.to_str().unwrap(), "--include-text"],
+        &[]
+    )
+    .status
+    .success());
+    let conn = vapor_trail::index::open_db(&db).unwrap();
+    let state_raw: String = conn.query_row("SELECT state FROM sources LIMIT 1", [], |r| r.get(0)).unwrap();
+    let mut state: Value = serde_json::from_str(&state_raw).unwrap();
+    state["parser_revision"] = json!(6);
+    conn.execute("UPDATE sources SET state=?", [state.to_string()]).unwrap();
+    conn.execute("UPDATE exchanges SET status='completed', final='Synthetic failure'", [])
+        .unwrap();
+    drop(conn);
+
+    // Ordinary sync without --rebuild must replay because stored_revision (6) != PARSER_REVISION (7),
+    // preserve the opted-in prompt, clear "Synthetic failure", and mark the turn failed.
+    let sync: Value =
+        serde_json::from_slice(&trail(&home.0, &["--db", &db, "sync", "--claude", path.to_str().unwrap()], &[]).stdout).unwrap();
+    assert_eq!(sync["indexed"], 1, "{sync}");
+    let repeat: Value =
+        serde_json::from_slice(&trail(&home.0, &["--db", &db, "sync", "--claude", path.to_str().unwrap()], &[]).stdout).unwrap();
+    assert_eq!(repeat["unchanged"], 1, "{repeat}");
+    assert_eq!(repeat["bytes_processed"], 0, "{repeat}");
+
+    let list: Value = serde_json::from_slice(&trail(&home.0, &["--db", &db, "list"], &[]).stdout).unwrap();
+    assert_eq!(list["exchanges"][0]["status"], "failed");
+    let id = list["exchanges"][0]["id"].as_str().unwrap();
+    let conn = vapor_trail::index::open_db(&db).unwrap();
+    let (prompt, final_col, status): (Option<String>, Option<String>, String) = conn
+        .query_row("SELECT prompt, final, status FROM exchanges WHERE id=?", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(prompt.as_deref(), Some("Retained prompt"));
+    assert_eq!(final_col, None);
+    assert_eq!(status, "failed");
+    let updated_state: String = conn.query_row("SELECT state FROM sources LIMIT 1", [], |r| r.get(0)).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&updated_state).unwrap()["parser_revision"],
+        json!(vapor_trail::index::PARSER_REVISION)
+    );
+}

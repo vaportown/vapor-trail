@@ -1743,8 +1743,8 @@
     },
     "cursor.current": {
       "path": "src/index.rs",
-      "before": "pub const PARSER_REVISION: i64 = 6;",
-      "after": "pub const PARSER_REVISION: i64 = 7;",
+      "before": "pub const PARSER_REVISION: i64 = 7;",
+      "after": "pub const PARSER_REVISION: i64 = 8;",
       "expect": ["index.revision"]
     },
     "cursor.stamped": {
@@ -1792,8 +1792,8 @@
     "cursor.upgrade-order": {
       "kind": "document",
       "path": "README.md",
-      "before": "upgrade to Vapor 0.7.77 before syncing",
-      "after": "upgrade to Vapor 0.7.77 after syncing",
+      "before": "writes parser revision 7 and reads older sources again on the next sync",
+      "after": "writes parser revision 7 without reading older sources again on the next sync",
       "expect": ["index.revision"]
     },
     "cursor.old-reader": {
