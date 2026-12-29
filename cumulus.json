@@ -206,9 +206,9 @@
     },
     "index.revision": {
       "maxAgeDays": 365,
-      "statement": "Trail records parser revision 7, reindexes older sources on sync, and refuses a source cursor from a newer parser.",
+      "statement": "Trail records parser revision 8, reindexes older sources on sync, and refuses a source cursor from a newer parser.",
       "sources": [
-        {"path": "src/index.rs", "line": "pub const PARSER_REVISION: i64 = 7;"},
+        {"path": "src/index.rs", "line": "pub const PARSER_REVISION: i64 = 8;"},
         {"path": "src/index.rs", "line": "if state_number(state, \"parser_revision\").unwrap_or(0.0) > limits().1 as f64 {"},
         {"path": "parser-revision.ack", "line": "6"},
         {"path": "parser-revision.ack", "line": "Vapor 0.7.77 bundles Trail 0.6.16, which reads sources indexed at parser revision 6."},

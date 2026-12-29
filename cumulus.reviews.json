@@ -74,8 +74,8 @@
   "index.revision": {
     "assessment": "supported",
     "date": "2026-12-29",
-    "evidence": "On 5034f48c with src/index.rs b4c93708e and src/parser.rs f83587d45, ordinary sync refreshed v0.6.23 cursors to 7, repaired 200 stale Codex outcomes, and preserved opted-in text. Repeats read zero bytes. Earlier revision 7 source builds needed a rebuild. Trail 0.6.23 refused both sync and rebuild on upgraded rows. Vapor 0.8.18 pins Trail 0.6.22, also revision 6. All eight guard tests passed and the release check against v0.6.23 correctly stopped pending a compatible Vapor release.",
-    "fingerprint": "d843f36c97146fb8f5eb3205ef5d408974ea34ab96ec4d599e4c5ce43870b4e8"
+    "evidence": "On 66af1ebd with src/index.rs 9c050f0f, ordinary sync replayed sources indexed at revisions 6 and 7 and wrote revision 8. It corrected 200 of 1,000 outcomes from 5034f48c and read zero bytes on repeat. Trail 0.6.23 and the readers bundled with Vapor 0.8.18 and 0.8.20 refused to sync the upgraded sources. All eight guard tests passed. The release check against v0.6.23 stopped pending a compatible Vapor release.",
+    "fingerprint": "65fa33edd349aae3d44ba01adac1f79fd037199cb2fb5233bc4518d759f5c5a8"
   },
   "index.schema": {
     "assessment": "supported",

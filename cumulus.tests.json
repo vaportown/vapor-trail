@@ -1749,8 +1749,8 @@
     },
     "cursor.current": {
       "path": "src/index.rs",
-      "before": "pub const PARSER_REVISION: i64 = 7;",
-      "after": "pub const PARSER_REVISION: i64 = 8;",
+      "before": "pub const PARSER_REVISION: i64 = 8;",
+      "after": "pub const PARSER_REVISION: i64 = 9;",
       "expect": ["index.revision"]
     },
     "cursor.stamped": {
@@ -1798,15 +1798,15 @@
     "cursor.upgrade-order": {
       "kind": "document",
       "path": "README.md",
-      "before": "writes parser revision 7 and reads older sources again on the next sync",
-      "after": "writes parser revision 7 without reading older sources again on the next sync",
+      "before": "writes parser revision 8 and reads older sources again on the next sync",
+      "after": "writes parser revision 8 without reading older sources again on the next sync",
       "expect": ["index.revision"]
     },
-    "cursor.codex-rebuild": {
+    "cursor.codex-resync": {
       "kind": "document",
       "path": "README.md",
-      "before": "run `trail sync --codex PATH --rebuild` once for that file",
-      "after": "run `trail sync --codex PATH` once for that file",
+      "before": "`trail sync --codex PATH` refreshes its results without `--rebuild`",
+      "after": "`trail sync --codex PATH` refreshes its results only with `--rebuild`",
       "expect": ["index.revision"]
     },
     "cursor.old-reader": {

@@ -800,7 +800,7 @@ fn claude_api_errors_agree_across_index_chapters_completion_and_summary_input() 
 }
 
 #[test]
-fn parser_revision_7_refreshes_stale_revision_6_claude_api_error_on_next_sync() {
+fn next_sync_refreshes_stale_revision_6_claude_api_error() {
     let home = Scratch::new();
     let path = home.0.join(".claude/projects/sample/upgrade.jsonl");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -828,7 +828,7 @@ fn parser_revision_7_refreshes_stale_revision_6_claude_api_error_on_next_sync() 
         .unwrap();
     drop(conn);
 
-    // Ordinary sync without --rebuild must replay because stored_revision (6) != PARSER_REVISION (7),
+    // Ordinary sync without --rebuild must replay because the stored revision is older,
     // preserve the opted-in prompt, clear "Synthetic failure", and mark the turn failed.
     let sync: Value =
         serde_json::from_slice(&trail(&home.0, &["--db", &db, "sync", "--claude", path.to_str().unwrap()], &[]).stdout).unwrap();
@@ -1122,19 +1122,25 @@ mod codex {
 
     // spec[ref trail.facts.recompute]
     #[test]
-    fn revision_six_refreshes_the_wrong_outcome_once() {
+    fn revisions_six_and_seven_refresh_the_wrong_outcome_once() {
+        for revision in [6, 7] {
+            refresh_wrong_outcome(revision);
+        }
+    }
+
+    fn refresh_wrong_outcome(revision: i64) {
         let (s, _, second) = two_turns(&[]);
         append(&s, &finish(6, "second", "Two done."));
         append(&s, &row(7, "event_msg", json!({"type":"turn_aborted","turn_id":"first"})));
         sync(&s, &["--include-text"]);
         let db = s.home.indexed();
-        db.execute("UPDATE sources SET state=json_set(state,'$.parser_revision',6)", [])
+        db.execute("UPDATE sources SET state=json_set(state,'$.parser_revision',?)", [revision])
             .unwrap();
         db.execute("UPDATE exchanges SET status='interrupted' WHERE id=?", [second.as_str().unwrap()])
             .unwrap();
         drop(db);
 
-        assert_eq!(sync(&s, &[])["indexed"], 1);
+        assert_eq!(sync(&s, &[])["indexed"], 1, "revision {revision}");
         let db = s.home.indexed();
         let revision: i64 = db
             .query_row("SELECT json_extract(state,'$.parser_revision') FROM sources", [], |r| r.get(0))
