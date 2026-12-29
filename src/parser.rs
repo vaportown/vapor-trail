@@ -1052,6 +1052,20 @@ impl<'a> Decoder<'a> {
         self.activity(Some(stamp), None, None)
     }
 
+    // A delayed result can close its original call without advancing the active exchange.
+    fn late_codex_tool_output(&self, stamp: f64, turn: &str, call: Option<&str>) -> Result<()> {
+        let (Some(sid), Some(call)) = (get_str(&self.s, "sid"), call.filter(|id| !id.is_empty())) else {
+            return Ok(());
+        };
+        self.exec(
+            "UPDATE tools SET ended=?,status='returned'
+             WHERE src=? AND tool_id=? AND status='open' AND started<=?
+             AND EXISTS (SELECT 1 FROM exchanges e WHERE e.src=tools.src
+                         AND e.id=tools.exchange_id AND e.native_turn=?)",
+            vec![real(stamp), text(&self.source), text(key(&[sid, call])), real(stamp), text(turn)],
+        )
+    }
+
     fn codex_meters(&mut self, raw: Option<&Value>, stamp: f64) -> Result<()> {
         let raw = obj(raw).clone();
         if raw.is_empty() || truthy_opt(self.s.get("mail_path")) || truthy_opt(self.s.get("mail")) {
@@ -1446,7 +1460,16 @@ impl<'a> Decoder<'a> {
         // Usage records above can still name an earlier turn. Older logs can omit IDs.
         // spec[ref summary.turn.automatic]
         let turn_id = p.get("turn_id");
-        if truthy_opt(turn_id) && get_str(&self.s, "turn") != Some(&key_of(turn_id)) {
+        let turn = match turn_id {
+            None | Some(Value::Null) => None,
+            Some(Value::String(id)) => (!id.is_empty()).then(|| key(&[id])),
+            Some(_) => return Ok(()),
+        };
+        let tool_output = typ == Some("response_item") && matches!(event, Some("function_call_output" | "custom_tool_call_output"));
+        if let Some(turn) = turn.filter(|id| get_str(&self.s, "turn") != Some(id.as_str())) {
+            if tool_output {
+                return self.late_codex_tool_output(t.unwrap(), &turn, get_str(p, "call_id"));
+            }
             return Ok(());
         }
         let phase = p.get("phase").and_then(Value::as_str);
@@ -1503,7 +1526,7 @@ impl<'a> Decoder<'a> {
                 _ => Value::String(event.unwrap().into()),
             };
             self.tool(t, Some(&ident), Some(&label), None)?;
-        } else if typ == Some("response_item") && matches!(event, Some("function_call_output" | "custom_tool_call_output")) {
+        } else if tool_output {
             self.tool(t, p.get("call_id"), None, Some("returned"))?;
         }
         Ok(())

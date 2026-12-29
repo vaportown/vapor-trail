@@ -889,7 +889,7 @@ mod codex {
             .unwrap();
     }
 
-    fn two_turns() -> (Session, Value, Value) {
+    fn two_turns(first_tools: &[String]) -> (Session, Value, Value) {
         let home = Scratch::new();
         let path = home.0.join(".codex/sessions/rollout-two-turns.jsonl");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -902,6 +902,7 @@ mod codex {
             row(0, "session_meta", json!({"id":"two-turns"})),
             row(1, "turn_context", json!({"turn_id":"first"})),
             row(2, "event_msg", json!({"type":"user_message","message":"Check one."})),
+            first_tools.concat(),
             finish(3, "first", "One done."),
             row(4, "event_msg", json!({"type":"turn_started","turn_id":"second"})),
             row(5, "event_msg", json!({"type":"user_message","message":"Check two."})),
@@ -917,7 +918,7 @@ mod codex {
     // spec[verify session.timeline.not-stored]
     #[test]
     fn repeated_finish_after_a_split_record_leaves_the_new_turn_open() {
-        let (s, first, second) = two_turns();
+        let (s, first, second) = two_turns(&[]);
         let late = finish(3, "first", "One done.");
         let (prefix, rest) = late.split_at(late.len() / 2);
         append(&s, prefix);
@@ -956,7 +957,7 @@ mod codex {
     // spec[ref summary.turn.automatic]
     #[test]
     fn late_activity_cannot_replace_a_completed_reply_or_its_time() {
-        let (s, first, second) = two_turns();
+        let (s, first, second) = two_turns(&[]);
         append(
             &s,
             &row(
@@ -1016,7 +1017,7 @@ mod codex {
     #[test]
     fn matching_and_legacy_events_still_apply_to_the_current_turn() {
         for id in [None, Some(Value::Null), Some(json!("")), Some(json!("second"))] {
-            let (s, _, second) = two_turns();
+            let (s, _, second) = two_turns(&[]);
             let mut finish = json!({"type":"task_complete","last_agent_message":"Two done."});
             let mut abort = json!({"type":"turn_aborted"});
             if let Some(id) = id {
@@ -1035,8 +1036,74 @@ mod codex {
     }
 
     #[test]
+    fn malformed_activity_cannot_finish_or_abort_a_turn() {
+        let (s, _, second) = two_turns(&[]);
+        append(&s, "[1, 2]\n");
+        for id in [json!(false), json!(0), json!([]), json!({}), json!(true), json!(["second"])] {
+            append(
+                &s,
+                &row(
+                    6,
+                    "event_msg",
+                    json!({"type":"task_complete","turn_id":id,"last_agent_message":"Bad."}),
+                ),
+            );
+            append(&s, &row(7, "event_msg", json!({"type":"turn_aborted","turn_id":id})));
+        }
+        sync(&s, &[]);
+        assert_eq!(s.read(&["list"], Value::Null)["exchanges"][0]["status"], "open");
+        assert!(s.chapters(&["--current-completion"])["current_completed"].is_null());
+        append(&s, &finish(8, "second", "Recovered."));
+        for extra in [&[][..], &["--rebuild"]] {
+            sync(&s, extra);
+            assert_eq!(s.input(&second, false)["segments"][0]["final_reply"], "Recovered.");
+            assert_eq!(s.chapters(&["--current-completion"])["current_completed"]["exchange_id"], second);
+        }
+        // A corrupt line leaves the indexed outcome alone but prevents a trusted reread.
+        append(&s, "{not json\n");
+        assert_eq!(sync(&s, &[])["skipped_records"], 1);
+        assert_eq!(s.read(&["list"], Value::Null)["exchanges"][0]["status"], "completed");
+        assert_eq!(s.input(&second, false)["action"], "unavailable");
+        assert_eq!(sync(&s, &[])["bytes_processed"], 0);
+    }
+
+    #[test]
+    fn late_outputs_finish_only_the_tool_on_the_named_turn() {
+        let tool = |at, kind: &str, turn: &str, call: &str| row(at, "response_item", json!({"type":kind,"turn_id":turn,"call_id":call}));
+        let (s, first, second) = two_turns(&[tool(2, "function_call", "first", "a"), tool(3, "custom_tool_call", "first", "b")]);
+        append(&s, &tool(6, "function_call", "second", "c"));
+        append(&s, &finish(7, "second", "Two done."));
+        sync(&s, &[]);
+        let show = |id: &Value| s.read(&["show", id.as_str().unwrap()], Value::Null);
+        let original = show(&second);
+        assert_eq!(original["tools"][0]["status"], "open");
+        for output in [
+            tool(1, "function_call_output", "first", "a"),
+            tool(8, "function_call_output", "wrong", "a"),
+            tool(8, "function_call_output", "first", "c"),
+            tool(9, "function_call_output", "first", "a"),
+            tool(10, "custom_tool_call_output", "first", "b"),
+            tool(11, "function_call_output", "first", "a"),
+        ] {
+            append(&s, &output);
+        }
+        for extra in [&[][..], &["--rebuild"]] {
+            sync(&s, extra);
+            let prior = show(&first);
+            assert_eq!(prior["tools"][0]["status"], "returned");
+            assert_eq!(prior["tools"][1]["status"], "returned");
+            assert_eq!(prior["timing"]["summed_tool_ms"], 14_000);
+            assert_eq!(show(&second), original);
+        }
+        append(&s, &tool(12, "function_call_output", "second", "c"));
+        sync(&s, &[]);
+        assert_eq!(show(&second)["tools"][0]["status"], "returned");
+        assert_eq!(sync(&s, &[])["bytes_processed"], 0);
+    }
+
+    #[test]
     fn a_late_usage_record_still_belongs_to_the_original_turn() {
-        let (s, first, second) = two_turns();
+        let (s, first, second) = two_turns(&[]);
         let receipt = row(
             6,
             "token_usage_record",
@@ -1056,7 +1123,7 @@ mod codex {
     // spec[ref trail.facts.recompute]
     #[test]
     fn revision_six_refreshes_the_wrong_outcome_once() {
-        let (s, _, second) = two_turns();
+        let (s, _, second) = two_turns(&[]);
         append(&s, &finish(6, "second", "Two done."));
         append(&s, &row(7, "event_msg", json!({"type":"turn_aborted","turn_id":"first"})));
         sync(&s, &["--include-text"]);

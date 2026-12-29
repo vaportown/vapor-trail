@@ -284,6 +284,8 @@
         {"path": "src/parser.rs", "contains": "let final_text = is_final\n            .then(|| self.selected_reply(parts))"},
         {"path": "src/parser.rs", "line": "let final_text = (is_final || candidate).then(|| self.selected_reply(content));"},
         {"path": "src/parser.rs", "contains": "} else {\n            text_content(content)\n        }"},
+        {"path": "src/parser.rs", "line": "let tool_output = typ == Some(\"response_item\") && matches!(event, Some(\"function_call_output\" | \"custom_tool_call_output\"));"},
+        {"path": "src/parser.rs", "range": {"start": "fn late_codex_tool_output(&self, stamp: f64, turn: &str, call: Option<&str>) -> Result<()> {", "end": "vec![real(stamp), text(&self.source), text(key(&[sid, call])), real(stamp), text(turn)],"}},
         {"path": "src/parser.rs", "range": {"start": "} else if typ == Some(\"response_item\") && matches!(event, Some(\"function_call\" | \"custom_tool_call\" | \"web_search_call\")) {", "end": "self.tool(t, p.get(\"call_id\"), None, Some(\"returned\"))?;"}},
         {"path": "src/index.rs", "line": "JOIN sources s ON s.src=e.src WHERE s.active=1 AND e.blocked=0;"},
         {"path": "src/index.rs", "range": {"start": "CREATE VIEW IF NOT EXISTS trail_usage AS", "end": "JOIN exchanges e ON e.src=c.src AND e.id=c.exchange_id AND e.blocked=0"}},

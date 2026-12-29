@@ -148,10 +148,23 @@ def _codex_late_turn_id(modules):
             (event == "message" and p.get("role") == "assistant") or event in (
                 "function_call", "custom_tool_call", "web_search_call",
                 "function_call_output", "custom_tool_call_output"))
-        if (finish or activity) and p.get("turn_id") and parser.key(p["turn_id"]) != self.s.get("turn"):
-            applied["codex-late-turn-id"] += 1
+        turn = p.get("turn_id")
+        if not (finish or activity) or turn is None or turn == "":
+            return original(self, row, offset)
+        if isinstance(turn, str) and parser.key(turn) == self.s.get("turn"):
+            return original(self, row, offset)
+        applied["codex-late-turn-id"] += 1
+        if not isinstance(turn, str) or event not in ("function_call_output", "custom_tool_call_output"):
             return
-        return original(self, row, offset)
+        stamp, call = parser.timestamp(row.get("timestamp")), p.get("call_id")
+        if self.s.get("guarded") or not self.s.get("own") or not self.s.get("sid") or stamp is None:
+            return
+        if isinstance(call, str) and call:
+            self.db.execute(
+                """UPDATE tools SET ended=?,status='returned'
+                   WHERE src=? AND tool_id=? AND status='open' AND started<=?
+                   AND exchange_id IN (SELECT id FROM exchanges WHERE src=? AND native_turn=?)""",
+                (stamp, self.source, parser.key(self.s["sid"], call), stamp, self.source, parser.key(turn)))
 
     parser.Decoder.codex = codex
     return lambda: setattr(parser.Decoder, "codex", original)
@@ -677,11 +690,15 @@ DEPARTURES = [
     ("codex-late-turn-id",
      "A reply, tool event, completion, or abort that names another Codex turn leaves the current turn alone.",
      _codex_late_turn_id,
-     [("codex", "rollout-fixture.jsonl", _model_less_codex() + [
+     [("codex", "rollout-fixture.jsonl", _model_less_codex()[:3] + [
+         _codex("response_item", {"type": "function_call", "turn_id": "t1", "call_id": "c1"}, 3),
+         _codex("event_msg", {"type": "task_complete", "turn_id": "t1"}, 4),
          _codex("turn_context", {"turn_id": "t2"}, 5),
          _codex("event_msg", {"type": "user_message", "message": "Check the loader"}, 6),
          _codex("event_msg", {"type": "task_complete", "turn_id": "t1"}, 7),
-         _codex("event_msg", {"type": "task_aborted", "turn_id": "t1"}, 8)])]),
+         _codex("event_msg", {"type": "task_aborted", "turn_id": "t1"}, 8),
+         _codex("response_item", {"type": "function_call_output", "turn_id": "t1", "call_id": "c1"}, 9),
+         _codex("event_msg", {"type": "turn_aborted", "turn_id": False}, 10)])]),
     ("claude-worker-handback",
      "A Claude Code worker that calls SubagentHandback or StructuredOutput has given its final answer, so its "
      "exchange completes until the worker goes on or the call fails; 0.1 left it open.",

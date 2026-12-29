@@ -34,7 +34,7 @@ pub(crate) use std::fs::{metadata as path_metadata, symlink_metadata as entry_me
 pub const VERSION: i64 = 5;
 /// Raised whenever decoding changes what Trail stores for a source, so existing
 /// databases re-read their sources on the next sync. Revision 7 records Claude
-/// Code API errors as failures and ignores Codex activity for a different turn.
+/// Code API errors as failures and keeps late Codex activity off the next turn.
 pub const PARSER_REVISION: i64 = 7;
 const LINE_LIMIT: u64 = 16 * 1024 * 1024;
 

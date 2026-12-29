@@ -13,9 +13,9 @@
   },
   "export.filters": {
     "assessment": "supported",
-    "date": "2026-12-19",
-    "evidence": "With src/parser.rs 8858f96d2 on 9c46ee94, the CLI export test omitted filtered exchanges, tool payloads, and reasoning. The reply exclusion test covered fresh and appended answers from three clients. The usage replay kept both text fields empty and zero visible calls after a timestamp change and rebuild.",
-    "fingerprint": "ec725805a53507296112099f9b21cd16874d34fc9f8c1ff7816d62b76c148701"
+    "date": "2026-12-29",
+    "evidence": "On d648062e the CLI export test excluded mail, reasoning, and tool payloads. With src/parser.rs 4a07da4b1, the late tool update binds only timing and identifiers. Running its SQL on the Trail schema kept a blocked exchange out of trail_tools, preserved neighboring rows, and rejected a call on another turn.",
+    "fingerprint": "46929d8a8b776a1405390c29b9274f72b4772eb44e65cacef023eaeb5f762563"
   },
   "export.private": {
     "assessment": "supported",
@@ -152,20 +152,20 @@
   "summary.revision": {
     "assessment": "supported",
     "date": "2026-12-29",
-    "evidence": "On 5034f48c with src/parser.rs f83587d45, all 61 CLI tests passed. Ordered segments, attachment and text limits, notice handling, and changes to reply bytes or media still control the revision. A delayed Codex abort, reply, tool, or finish for another turn left both summary inputs and their revisions intact after append and rebuild.",
-    "fingerprint": "d424439bf7c482144f6159760d3c8657a4df298f100b5b6276a7a3ba8787c52f"
+    "evidence": "On d648062e the CLI tests verified ordered segments, media, text limits, notices, and changes in reply bytes. In src/parser.rs 4a07da4b1, non-text turn IDs stop before reply capture. Synthetic replay with parity/departures.py preserved the active outcome and the two original tool durations after appending and rebuilding.",
+    "fingerprint": "b037d67b1eabf3a1103a77f068fb0f1b0c736e5b6e9ce90484f1af87bce77768"
   },
   "summary.turn": {
     "assessment": "supported",
     "date": "2026-12-29",
-    "evidence": "On 5034f48c with src/parser.rs f83587d45, the settled and summary_media CLI tests preserved the second Codex reply and matching metadata after a late abort. An open turn stayed unavailable after a split duplicate finish. Matching and unlabeled aborts still reported Interrupted. Status-only reads withheld oversized text, and changed sources withheld stale attachments.",
-    "fingerprint": "50eab91d4792cb4c734e409c06a24991792b3a08f9d8e3681d45ad2230a24b5f"
+    "evidence": "On d648062e the CLI tests verified completed replies and metadata after late aborts, valid terminal status, and withholding of stale attachments. The guard in src/parser.rs 4a07da4b1 precedes completion and media selection. In synthetic reference replay six malformed IDs left the open turn unchanged. The source check still requires zero skipped records.",
+    "fingerprint": "cf0a74cc0abae2ffece0ea5165910f0ce60fed90dfd537cf1ec111b30311a004"
   },
   "summary.verify": {
     "assessment": "supported",
     "date": "2026-12-29",
-    "evidence": "On 5034f48c with src/parser.rs f83587d45, summary-verify returned only the verdict and count for two ordered Codex turns after late events. Swapped turns and a same-length reply edit prevented verification. An 8,192-entry request reached the index check and 8,193 failed validation. A 2 MiB request passed and one extra byte failed.",
-    "fingerprint": "20860b190e08f0d3450bb9609b36a184c0c63e074af862d4c4ca49efc5202844"
+    "evidence": "On d648062e summary-verify returned only a verdict and count. Swaps, same-length edits, 8,193 entries, and requests over 2 MiB failed. The limits and ordered comparisons in src/chapters/input.rs are unchanged. With src/parser.rs 4a07da4b1 the late output SQL left all exchange outcomes and timestamps unchanged on a synthetic two-source database.",
+    "fingerprint": "cf18afeb42612268122cbd593f34208a06ebc9de8ce8611dafe44256b1e19822"
   },
   "sync.database": {
     "assessment": "supported",

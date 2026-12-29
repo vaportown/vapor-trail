@@ -85,6 +85,12 @@
       "expect": ["export.filters"],
       "expectBroken": []
     },
+    "export.codex-late-output": {
+      "path": "src/parser.rs",
+      "before": "AND e.id=tools.exchange_id AND e.native_turn=?",
+      "after": "AND e.id=tools.exchange_id",
+      "expect": ["export.filters"]
+    },
     "export.codex-answer": {
       "path": "src/parser.rs",
       "before": "phase == Some(\"final_answer\")).then(|| self.selected_reply(content))",
@@ -2172,7 +2178,7 @@
     },
     "summary.codex-turn": {
       "path": "src/parser.rs",
-      "before": "truthy_opt(turn_id) && get_str(&self.s, \"turn\") != Some(&key_of(turn_id))",
+      "before": "get_str(&self.s, \"turn\") != Some(id.as_str())",
       "after": "false",
       "expect": ["summary.revision", "summary.turn", "summary.verify"]
     },
