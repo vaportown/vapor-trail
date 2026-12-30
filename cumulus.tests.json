@@ -1741,6 +1741,31 @@
       "after": "None => crate::index::home().join(\"tools\"),",
       "expect": ["install.schedule"]
     },
+    "schedule.stale-registration": {
+      "path": "src/install.rs",
+      "before": "let unloaded = replaced && unload_replaced(&target)?;",
+      "after": "let unloaded = false;",
+      "expect": ["install.schedule"]
+    },
+    "schedule.interrupt-run": {
+      "path": "src/install.rs",
+      "before": "line == \"\\tstate = running\"",
+      "after": "line == \"\\tstate = exited\"",
+      "expect": ["install.schedule"]
+    },
+    "schedule.foreign-job": {
+      "path": "src/install.rs",
+      "before": "is_ok_and(|data| data == written)",
+      "after": "is_ok()",
+      "expect": ["install.schedule"]
+    },
+    "schedule.reload-qualifier": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "On macOS, an upgrade reloads the job that runs this executable",
+      "after": "On macOS, an upgrade removes the job that runs this executable",
+      "expect": ["install.schedule"]
+    },
     "schedule.process-priority": {
       "path": "src/install.rs",
       "before": "<integer>10</integer>",

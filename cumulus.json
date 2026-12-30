@@ -180,14 +180,14 @@
     },
     "install.schedule": {
       "maxAgeDays": 365,
-      "statement": "Install checks the digest. With --background, launchd requests a run every 900 seconds or systemd waits 15 minutes after each run.",
+      "statement": "Install checks the digest. With --background, launchd requests a run every 900 seconds or systemd waits 15 minutes after each run. On macOS, replacing the program reloads the job that this installer wrote for it.",
       "sources": [
         {"path": "src/cli.rs", "line": "Arg::new(name).long(name).action(ArgAction::SetTrue)"},
         {"path": "src/cli.rs", "range": {"start": "sub(\"install\", \"install this verified release binary and optionally schedule indexing\")", "end": ".arg(flag(\"background\").help(\"schedule metadata-only indexing every 15 minutes\")),"}},
         {"path": "src/cli.rs", "range": {"start": "} else if name == \"install\" {", "end": "background: sub.get_flag(\"background\"),"}},
         {"path": "src/install.rs", "range": {"start": "let digest: String = Sha256::digest(&data).iter().map(|b| format!(\"{b:02x}\")).collect();", "end": "let target = prefix.join(\"bin\").join(\"trail\");"}},
         {"path": "src/install.rs", "line": "pub const LABEL: &str = \"town.vapor.trail.index\";"},
-        {"path": "src/install.rs", "line": "let cmd: Vec<String> = vec![crate::index::path_str(target), \"sync\".into()];"},
+        {"path": "src/install.rs", "line": "vec![crate::index::path_str(target), \"sync\".into()]"},
         {"path": "src/install.rs", "line": "out.push_str(\"\\t</array>\\n\\t<key>StartInterval</key>\\n\\t<integer>900</integer>\\n</dict>\\n</plist>\\n\");"},
         {"path": "src/install.rs", "line": "format!(\"{marker}[Unit]\\nDescription=Refresh the Vapor Trail index\\n[Timer]\\nOnStartupSec=2min\\nOnUnitInactiveSec=15min\\n[Install]\\nWantedBy=timers.target\\n\").as_bytes(),"},
         {"path": "src/install.rs", "line": "run(\"launchctl\", &[\"bootstrap\", &domain, &crate::index::path_str(&path)])"},
@@ -195,8 +195,9 @@
         {"path": "src/install.rs", "range": {"start": "let prefix = match &args.prefix {", "end": "} else if let Some(job) = stale_schedule() {"}},
         {"path": "src/install.rs", "line": "let zipapp = data.starts_with(b\"#!/usr/bin/env python3\\n\") && contains(data, b\"trail/cli.py\");"},
         {"path": "src/install.rs", "line": "zipapp || contains(data, std::hint::black_box(&EMBEDDED_MARKER[..]))"},
-        {"path": "src/install.rs", "line": "Ok(prior) if ours(&prior) => {}"},
-        {"path": "src/install.rs", "line": "atomic(&target, &data, 0o755)?;"}
+        {"path": "src/install.rs", "line": "Ok(prior) if ours(&prior) => replaced = prior != data,"},
+        {"path": "src/install.rs", "line": "atomic(&target, &data, 0o755)?;"},
+        {"path": "src/install.rs", "range": {"start": "let written = plist(&scheduled_command(target), DEFPATH);", "end": "std::thread::sleep(Duration::from_millis(200));"}}
       ],
       "mentions": ["15 minutes", "install --sha256"],
       "review": "Check both timer definitions and the opt-in guard. Test good and bad digests and both prefixes in a temporary home without starting a service.",

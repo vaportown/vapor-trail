@@ -10,6 +10,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 pub const LABEL: &str = "town.vapor.trail.index";
 /// Present in every Rust release so an upgrade can recognize its own prior install.
@@ -62,7 +63,8 @@ fn ours(data: &[u8]) -> bool {
     zipapp || contains(data, std::hint::black_box(&EMBEDDED_MARKER[..]))
 }
 
-pub fn verified_install(sha: &str, prefix: &Path) -> Result<PathBuf> {
+/// Returns the installed path, and whether it replaced other bytes of Trail's.
+pub fn verified_install(sha: &str, prefix: &Path) -> Result<(PathBuf, bool)> {
     let source = std::env::current_exe()?;
     let data = fs::read(&source)?;
     let digest: String = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
@@ -73,14 +75,15 @@ pub fn verified_install(sha: &str, prefix: &Path) -> Result<PathBuf> {
     if target.is_symlink() {
         return value("installation target is already a symlink; choose another prefix");
     }
+    let mut replaced = false;
     if target.exists() {
         match fs::read(&target) {
-            Ok(prior) if ours(&prior) => {}
+            Ok(prior) if ours(&prior) => replaced = prior != data,
             _ => return value("existing executable belongs to another application"),
         }
     }
     atomic(&target, &data, 0o755)?;
-    Ok(target)
+    Ok((target, replaced))
 }
 
 fn xml_escape(s: &str) -> String {
@@ -119,23 +122,67 @@ fn run(program: &str, args: &[&str]) -> Result<()> {
 
 const DEFPATH: &str = "/bin:/usr/bin";
 
+fn scheduled_command(target: &Path) -> Vec<String> {
+    vec![crate::index::path_str(target), "sync".into()]
+}
+
+fn launch_agent() -> PathBuf {
+    crate::index::home().join("Library/LaunchAgents").join(format!("{LABEL}.plist"))
+}
+
+fn launchd_domain() -> String {
+    // SAFETY: getuid has no preconditions.
+    format!("gui/{}", unsafe { libc::getuid() })
+}
+
+/// What launchd says about a job, or `None` when it is not loaded.
+fn loaded_job(job: &str) -> Option<String> {
+    let out = Command::new("launchctl").args(["print", job]).stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Unload the job this installer wrote for `target`, so `service` can load it again. launchd
+/// holds a loaded job to the signature its program had. After an upgrade, macOS would refuse the
+/// next run once and file a crash report. Returns whether the job was unloaded.
+fn unload_replaced(target: &Path) -> Result<bool> {
+    let written = plist(&scheduled_command(target), DEFPATH);
+    if !cfg!(target_os = "macos") || !fs::read(launch_agent()).is_ok_and(|data| data == written) {
+        return Ok(false);
+    }
+    let job = format!("{}/{LABEL}", launchd_domain());
+    let started = Instant::now();
+    let mut waiting = false;
+    while let Some(state) = loaded_job(&job) {
+        // Nested sections have states of their own, one tab further in.
+        if !state.lines().any(|line| line == "\tstate = running") {
+            run("launchctl", &["bootout", &job])?;
+            return Ok(true);
+        }
+        if started.elapsed() > Duration::from_secs(60) {
+            eprintln!(
+                "trail: the indexing run is still going, so macOS can refuse the next one once; to prevent that, let it finish, unload it with `launchctl bootout {job}`, then install again with --background"
+            );
+            return Ok(false);
+        }
+        if !std::mem::replace(&mut waiting, true) {
+            eprintln!("trail: waiting up to a minute for the current indexing run to finish");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(false)
+}
+
 pub fn service(target: &Path) -> Result<()> {
-    let cmd: Vec<String> = vec![crate::index::path_str(target), "sync".into()];
+    let cmd = scheduled_command(target);
     if cfg!(target_os = "macos") {
-        let path = crate::index::home().join("Library/LaunchAgents").join(format!("{LABEL}.plist"));
+        let path = launch_agent();
         let path_env = DEFPATH.to_owned();
         let label_line = format!("<key>Label</key>\n\t<string>{LABEL}</string>");
         if path.is_symlink() || (path.exists() && !contains(&fs::read(&path)?, label_line.as_bytes())) {
             return value("unexpected existing launch agent");
         }
-        // SAFETY: getuid has no preconditions.
-        let domain = format!("gui/{}", unsafe { libc::getuid() });
-        let loaded = Command::new("launchctl")
-            .args(["print", &format!("{domain}/{LABEL}")])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        let domain = launchd_domain();
+        let loaded = loaded_job(&format!("{domain}/{LABEL}")).is_some();
         let data = plist(&cmd, &path_env);
         if loaded && path.exists() && fs::read(&path)? == data {
             return Ok(());
@@ -208,8 +255,9 @@ pub fn command(args: &InstallArgs, out: &mut dyn Write) -> Result<()> {
         None => crate::index::home().join(".local"),
     };
     let prefix = crate::mission::resolve(&prefix);
-    let target = verified_install(&args.sha256, &prefix)?;
-    if args.background {
+    let (target, replaced) = verified_install(&args.sha256, &prefix)?;
+    let unloaded = replaced && unload_replaced(&target)?;
+    if args.background || unloaded {
         service(&target)?;
     } else if let Some(job) = stale_schedule() {
         // A 0.1 schedule runs `python3 -I .../trail sync`, which fails on this binary.
