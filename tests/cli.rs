@@ -658,6 +658,85 @@ fn installs_exact_bytes_and_preserves_foreign_executable() {
     assert_eq!(fs::read(&target).unwrap(), b"other executable");
 }
 
+// First on PATH, so the installer never reaches a job of the person who runs these tests.
+// `loaded` exists while the job is loaded. `running` counts how many more times `print` reports
+// a run in progress, and ending that run is recorded as `interrupted`.
+#[cfg(target_os = "macos")]
+const LAUNCHCTL: &str = r#"#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+left=$(cat running 2>/dev/null || echo 0)
+case "$1" in
+print)
+  [ -f loaded ] || exit 113
+  state='not running'
+  [ "$left" -eq 0 ] || { state=running; echo $((left - 1)) >running; }
+  printf 'gui/0/job = {\n\tstate = %s\n\n\tdomain = {\n\t\tstate = active\n\t}\n}\n' "$state"
+  exit
+  ;;
+bootstrap) [ ! -f loaded ] && [ -f "$3" ] && touch loaded || exit 5 ;;
+bootout)
+  rm loaded || exit 3
+  [ "$left" -eq 0 ] || echo interrupted >>calls
+  ;;
+*) exit 64 ;;
+esac
+echo "$1" >>calls
+"#;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn replacing_the_program_loads_its_scheduled_job_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scratch::new();
+    let tools = s.0.join("tools");
+    fs::create_dir(&tools).unwrap();
+    fs::write(tools.join("launchctl"), LAUNCHCTL).unwrap();
+    fs::set_permissions(tools.join("launchctl"), fs::Permissions::from_mode(0o755)).unwrap();
+    let binary = fs::read(env!("CARGO_BIN_EXE_trail")).unwrap();
+    let sha: String = Sha256::digest(&binary).iter().map(|b| format!("{b:02x}")).collect();
+    let earlier = [&binary[..], b"earlier release"].concat();
+    let prefix = s.0.join("prefix");
+    let install = |flags: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_trail"))
+            .args(["install", "--sha256", &sha, "--prefix"])
+            .arg(&prefix)
+            .args(flags)
+            .env("HOME", &s.0)
+            .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        // The calls that changed the job.
+        let calls = fs::read_to_string(tools.join("calls")).unwrap_or_default();
+        let _ = fs::remove_file(tools.join("calls"));
+        calls.lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(install(&["--background"]), ["bootstrap"]);
+    let program = fs::canonicalize(&prefix).unwrap().join("bin/trail");
+    // The same program leaves the job as it is.
+    assert_eq!(install(&["--background"]), none);
+    assert_eq!(install(&[]), none);
+    // launchd holds a loaded job to the program it had. Let a run finish, then load it again.
+    for flags in [&["--background"][..], &[]] {
+        fs::write(&program, &earlier).unwrap();
+        fs::write(tools.join("running"), "2").unwrap();
+        assert_eq!(install(flags), ["bootout", "bootstrap"], "{flags:?}");
+        assert_eq!(fs::read(&program).unwrap(), binary);
+    }
+    // A job with other arguments belongs to the person who changed it.
+    let job = s.0.join("Library/LaunchAgents/town.vapor.trail.index.plist");
+    let ours = fs::read_to_string(&job).unwrap();
+    fs::write(&job, ours.replace("<string>sync</string>", "<string>status</string>")).unwrap();
+    fs::write(&program, &earlier).unwrap();
+    assert_eq!(install(&[]), none);
+    // A job that was unloaded stays unloaded without --background.
+    fs::write(&job, ours).unwrap();
+    fs::remove_file(tools.join("loaded")).unwrap();
+    fs::write(&program, &earlier).unwrap();
+    assert_eq!(install(&[]), none);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn foreign_systemd_unit_is_preserved() {
