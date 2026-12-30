@@ -1791,8 +1791,29 @@
     },
     "cursor.ack-reader": {
       "path": "parser-revision.ack",
-      "before": "Vapor 0.7.77 bundles Trail 0.6.16",
-      "after": "Vapor 0.7.76 bundles Trail 0.6.16",
+      "before": "Vapor 0.8.24 bundles Trail 0.6.24",
+      "after": "Vapor 0.8.23 bundles Trail 0.6.24",
+      "expect": ["index.revision"]
+    },
+    "cursor.host-version": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "each host has Vapor 0.8.24 or later",
+      "after": "each host has Vapor 0.8.22 or later",
+      "expect": ["index.revision"]
+    },
+    "cursor.scheduled-reader": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "keep its executable in place until every reader is ready",
+      "after": "replace its executable before the other readers are ready",
+      "expect": ["index.revision", "install.schedule"]
+    },
+    "cursor.skill-compatibility": {
+      "kind": "document",
+      "path": "skills/vapor-trail/SKILL.md",
+      "before": "Wait for every reader to support parser revision 8",
+      "after": "An older reader can write a source at parser revision 8",
       "expect": ["index.revision"]
     },
     "cursor.upgrade-order": {
