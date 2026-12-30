@@ -210,8 +210,8 @@
       "sources": [
         {"path": "src/index.rs", "line": "pub const PARSER_REVISION: i64 = 8;"},
         {"path": "src/index.rs", "line": "if state_number(state, \"parser_revision\").unwrap_or(0.0) > limits().1 as f64 {"},
-        {"path": "parser-revision.ack", "line": "6"},
-        {"path": "parser-revision.ack", "line": "Vapor 0.7.77 bundles Trail 0.6.16, which reads sources indexed at parser revision 6."},
+        {"path": "parser-revision.ack", "line": "8"},
+        {"path": "parser-revision.ack", "line": "Vapor 0.8.24 bundles Trail 0.6.24, which reads sources indexed at parser revision 8."},
         {"path": "src/index.rs", "line": "(LINE_LIMIT, PARSER_REVISION)"},
         {"path": "src/index.rs", "line": "let was_checked = checked_cursor(&prior_state)?;"},
         {"path": "src/index.rs", "line": "|| stored_revision != parser_revision as f64"},

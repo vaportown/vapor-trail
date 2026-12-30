@@ -73,9 +73,9 @@
   },
   "index.revision": {
     "assessment": "supported",
-    "date": "2026-12-29",
-    "evidence": "On 66af1ebd with src/index.rs 9c050f0f, ordinary sync replayed sources indexed at revisions 6 and 7 and wrote revision 8. It corrected 200 of 1,000 outcomes from 5034f48c and read zero bytes on repeat. Trail 0.6.23 and the readers bundled with Vapor 0.8.18 and 0.8.20 refused to sync the upgraded sources. All eight guard tests passed. The release check against v0.6.23 stopped pending a compatible Vapor release.",
-    "fingerprint": "65fa33edd349aae3d44ba01adac1f79fd037199cb2fb5233bc4518d759f5c5a8"
+    "date": "2026-12-30",
+    "evidence": "On 805e6924 with the release edits, Trail 0.6.24 and the Vapor 0.8.24 candidate agreed on 1,000 synthetic turns. Revision 8 corrected 200 stale outcomes from a revision 7 index. The next sync read zero bytes. Prior readers refused the newer cursor. The parser revision guard compared with v0.6.23 and the acknowledgment names the tested host. README.md and the agent instructions keep older readers on a separate index until every host and scheduled job is ready.",
+    "fingerprint": "c14e237e589c4385180a2ac2e9cf4d04de4ae75a00d46b8dac1698e9c9c09aba"
   },
   "index.schema": {
     "assessment": "supported",
@@ -85,9 +85,9 @@
   },
   "install.schedule": {
     "assessment": "supported",
-    "date": "2026-12-18",
-    "evidence": "The 0.6.14 Mac executable refused a wrong SHA-256 and installed matching bytes under two temporary prefixes without creating a service. The optional timers still request 900 seconds or 15 minutes after two minutes. Windows excludes this installer.",
-    "fingerprint": "dd29a9de63820a9ce4bd70195b60a700f8525071c40b5d7099a797d466fa2e5d"
+    "date": "2026-12-30",
+    "evidence": "The 0.6.24 Apple silicon build refused an incorrect digest and installed and reinstalled identical bytes in the default and a custom prefix without creating a job. In src/install.rs service runs only with --background. The macOS job uses 900 seconds and the systemd timer starts after two minutes and repeats after 15 minutes. Existing jobs call the same path after replacement.",
+    "fingerprint": "001d20fca71e36ee8b27f522aa0536a49c0c76e4b83fff480acf7fb850c0d18b"
   },
   "install.targets": {
     "assessment": "supported",
@@ -109,9 +109,9 @@
   },
   "release.citation": {
     "assessment": "supported",
-    "date": "2026-12-28",
-    "evidence": "From 37bd1557 with the release metadata, Cargo.toml, Cargo.lock, locked Cargo metadata, and CITATION.cff agree on 0.6.23. The planned UTC release date is 2026-12-28. src/cli.rs prints CARGO_PKG_VERSION for trail --version.",
-    "fingerprint": "9e97f2152d3784f850f6296d120e6c078f16f5814e90defdb6817c3aad070482"
+    "date": "2026-12-30",
+    "evidence": "Cargo.toml, Cargo.lock, CITATION.cff, and the Apple silicon release build on 805e6924 with the version edits agree on 0.6.24. The CLI printed vapor-trail 0.6.24. The planned UTC release date is 2026-12-30.",
+    "fingerprint": "8cbcf8a07fa0188966142a94f7eb5672940a9e66661a29ba57897c336726355b"
   },
   "replay.source": {
     "assessment": "supported",

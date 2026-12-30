@@ -9,6 +9,9 @@ Use `trail` to price fresh input, cache reads, cache writes, and output without 
 
 ## Core commands
 
+<!-- watch[index.revision] -->
+Before syncing a shared index with Trail 0.6.24, run `vapor trail --version` on each host. Wait for every reader to support parser revision 8, including scheduled jobs and running sessions. Until then, keep the scheduled binary in place and use a separate copy with `--db PATH` pointing to a new database for each command.
+
 1. **Sync local transcripts incrementally.** The default index at `$XDG_DATA_HOME/vapor-trail/trail.sqlite3` uses `0600` permissions. This command records metadata only for new exchanges. Text you saved earlier can persist.
    ```bash
    trail sync
