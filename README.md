@@ -84,7 +84,7 @@ On macOS and Linux, install the GitHub download to `~/.local/bin/trail` after bo
 "./trail-$target" install --sha256 "$(awk -v f="trail-$target" '$2 == f {print $1}' SHA256SUMS)"
 ```
 
-Add `--background` to schedule metadata indexing. On macOS, a LaunchAgent requests a run every 15 minutes. On Linux, the systemd user timer sets `OnStartupSec=2min` and waits 15 minutes after each run finishes. Omitting the flag leaves any previous schedule in place. On macOS, an upgrade reloads the job that runs this executable. Otherwise, macOS would refuse its next run once and file a crash report.
+Add `--background` to schedule metadata indexing. On macOS, a LaunchAgent requests a run every 15 minutes. On Linux, the systemd user timer sets `OnStartupSec=2min` and waits 15 minutes after each run finishes. Omitting the flag leaves any previous schedule in place. On macOS, an upgrade reloads the job that runs this executable. Otherwise, macOS can refuse its next run once and file a crash report.
 
 Upgrading from Trail 0.1 replaces the `trail` executable in the selected prefix and keeps the database. A parser revision change can make `sync` read a source again. On macOS, let the 0.1 indexing job finish, then run `launchctl bootout gui/$(id -u)/town.vapor.trail.index` before installing with `--background`.
 

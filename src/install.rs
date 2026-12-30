@@ -142,8 +142,8 @@ fn loaded_job(job: &str) -> Option<String> {
 }
 
 /// Unload the job this installer wrote for `target`, so `service` can load it again. launchd
-/// holds a loaded job to the signature its program had. After an upgrade, macOS would refuse the
-/// next run once and file a crash report. Returns whether the job was unloaded.
+/// holds a job to the signature its program had at login. After an upgrade, macOS would refuse
+/// the next run once and file a crash report. Returns whether the job was unloaded.
 fn unload_replaced(target: &Path) -> Result<bool> {
     let written = plist(&scheduled_command(target), DEFPATH);
     if !cfg!(target_os = "macos") || !fs::read(launch_agent()).is_ok_and(|data| data == written) {

@@ -87,7 +87,7 @@
     "assessment": "supported",
     "date": "2026-12-30",
     "evidence": "Fix commit 99f60dd on GitHub macOS, run 52773798312: with a stand-in launchctl in a temporary home, replacing the program unloaded and loaded the job with and without --background and waited for a run in progress. Reinstalling the same bytes, a job with other arguments, and an unloaded job led to no calls. The tests also refused a wrong digest and used a custom prefix. The digest check, default prefix, 900-second interval, systemd timer, and opt-in guard are unchanged since the 0.6.24 review.",
-    "fingerprint": "324fb10d31666e4570d0a040c9c6a74e2309ffde94e5b2ef8c42634a6abafa18"
+    "fingerprint": "6c95fb022d441a072f7afaff2b9a9ec4ed8ed9042905c3353343090b528d493d"
   },
   "install.targets": {
     "assessment": "supported",
