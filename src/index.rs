@@ -1305,9 +1305,12 @@ pub fn cmd_sync(db: &Connection, args: &SyncArgs, out: &mut dyn Write) -> Result
     let indexed_any =
         counts.get("indexed").and_then(Value::as_u64).unwrap_or(0) > 0 || counts.get("appended").and_then(Value::as_u64).unwrap_or(0) > 0;
     #[cfg(unix)]
-    if indexed_any && has_unpriced_model(db).unwrap_or(false) {
-        let recent = recent_models_in_use(db).unwrap_or_default();
-        crate::pricing::maybe_auto_refresh_rates(&recent);
+    if indexed_any {
+        pricing::maybe_auto_refresh_rates(|| {
+            has_unpriced_model(db)
+                .unwrap_or(false)
+                .then(|| recent_models_in_use(db).unwrap_or_default())
+        });
     }
     writeln!(out, "{}", py::dumps(&Value::Object(counts), py::DEFAULT.sorted()))?;
     Ok(())
@@ -1996,3 +1999,53 @@ pub(crate) mod tests;
 #[cfg(test)]
 #[path = "meter_tests.rs"]
 mod meter_tests;
+
+// spec[verify fuel.price.catalog]
+#[cfg(all(test, unix))]
+#[test]
+fn disabled_refresh_skips_model_scans_on_append() {
+    use rusqlite::functions::FunctionFlags;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let dir = tests::Scratch::new();
+    let path = dir.write("session.jsonl", &tests::native("rates"), false);
+    let db = open_db(":memory:").unwrap();
+    sync_file(&db, "codex", &path, &SyncOptions::default()).unwrap();
+    db.execute("UPDATE calls SET model='unpriced-fixture'", []).unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reads);
+    db.create_scalar_function("count_read", 0, FunctionFlags::SQLITE_UTF8, move |_| {
+        counter.fetch_add(1, Ordering::Relaxed);
+        Ok(true)
+    })
+    .unwrap();
+    db.execute_batch("CREATE TEMP VIEW calls AS SELECT * FROM main.calls WHERE count_read()")
+        .unwrap();
+    assert!(has_unpriced_model(&db).unwrap());
+    assert!(reads.swap(0, Ordering::Relaxed) > 0);
+
+    // Unit tests disable automatic refresh. A bad row must still advance the cursor.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"bad\n")
+        .unwrap();
+    let args = SyncArgs {
+        codex: vec![path_str(&path)],
+        claude: vec![],
+        agy: vec![],
+        include_text: false,
+        account: None,
+        project: None,
+        rebuild: false,
+    };
+    let mut out = Vec::new();
+    cmd_sync(&db, &args, &mut out).unwrap();
+    let counts: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(counts["appended"], 1);
+    assert_eq!(counts["skipped_records"], 1);
+    assert_eq!(counts["bytes_processed"], 4);
+    assert_eq!(reads.load(Ordering::Relaxed), 0);
+}
