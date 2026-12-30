@@ -86,8 +86,8 @@
   "install.schedule": {
     "assessment": "supported",
     "date": "2026-12-30",
-    "evidence": "The 0.6.24 Apple silicon build refused an incorrect digest and installed and reinstalled identical bytes in the default and a custom prefix without creating a job. In src/install.rs service runs only with --background. The macOS job uses 900 seconds and the systemd timer starts after two minutes and repeats after 15 minutes. Existing jobs call the same path after replacement.",
-    "fingerprint": "001d20fca71e36ee8b27f522aa0536a49c0c76e4b83fff480acf7fb850c0d18b"
+    "evidence": "Installer at 36f664d, GitHub run 52780104085. On macOS 15.8.3 and 26.7.3 it unloaded and loaded the real job after the published 0.6.24, after a run in progress, and after one that started late. It left the job alone for the same bytes, a linked file, and a run over a minute. With a stand-in launchctl in a temporary home, a job with other arguments and an unloaded job led to no calls either, and a refused load ended with an error that names --background. The test failed for each of ten guards broken alone. The tests also refuse a wrong digest and use a custom prefix. The digest check, default prefix, 900-second interval, systemd timer, and the condition for --background are the same as in the 0.6.24 review.",
+    "fingerprint": "793b488c4404366f08f56c5ba5a8c965a907a1823540c49a12d7a0a288ab6445"
   },
   "install.targets": {
     "assessment": "supported",
