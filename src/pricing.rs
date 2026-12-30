@@ -566,30 +566,41 @@ pub fn refresh_rates_cache(timeout_secs: u64) -> Result<Value> {
     refresh_rates_cache_for_db(timeout_secs, Some(&default_db))
 }
 
+#[cfg(unix)]
+fn refresh_due(cache: &Path, stamp: &Path, now: SystemTime) -> bool {
+    for path in [stamp, cache] {
+        if let Ok(modified) = fs::metadata(path).and_then(|meta| meta.modified()) {
+            if now.duration_since(modified).unwrap_or(Duration::ZERO) < AUTO_REFRESH_COOLDOWN {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Best-effort cache refresh when `trail sync` indexes an unpriced model.
 /// Runs at most once per 6 hours with a 3-second timeout and fails silently when offline.
+// spec[impl fuel.price.catalog]
 #[cfg(unix)]
-pub(crate) fn maybe_auto_refresh_rates(recent_models: &[(String, String)]) {
+pub(crate) fn maybe_auto_refresh_rates(models: impl FnOnce() -> Option<Vec<(String, String)>>) {
     if cfg!(test) || cache_disabled() || std::env::var_os("VAPOR_TRAIL_OFFLINE").is_some_and(|v| v == "1") {
         return;
     }
     let cache_path = rates_cache_path();
     let stamp_path = cache_path.with_extension("last-attempt");
-    let now = SystemTime::now();
-    for check in [&stamp_path, &cache_path] {
-        if let Ok(meta) = fs::metadata(check) {
-            if let Ok(modified) = meta.modified() {
-                if now.duration_since(modified).unwrap_or(Duration::ZERO) < AUTO_REFRESH_COOLDOWN {
-                    return;
-                }
-            }
-        }
+    // Finding unpriced models can read every call. Another sync can refresh while we look.
+    if !refresh_due(&cache_path, &stamp_path, SystemTime::now()) {
+        return;
+    }
+    let Some(recent_models) = models() else { return };
+    if !refresh_due(&cache_path, &stamp_path, SystemTime::now()) {
+        return;
     }
     if let Some(parent) = stamp_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         let _ = fs::create_dir_all(parent);
     }
     let _ = fs::write(&stamp_path, b"");
-    let _ = refresh_rates_cache_with_recent(3, recent_models);
+    let _ = refresh_rates_cache_with_recent(3, &recent_models);
 }
 
 /// A JSON rate as an exact fixed-point decimal, as Python's `Decimal` reads it.
@@ -858,6 +869,24 @@ pub(crate) fn report_fuel(microfuel: i128) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn both_a_recent_catalog_and_a_failed_attempt_defer_refresh() {
+        let dir = crate::index::tests::Scratch::new();
+        let cache = dir.0.join("rates.json");
+        let stamp = cache.with_extension("last-attempt");
+        assert!(refresh_due(&cache, &stamp, SystemTime::now()));
+        for file in [&cache, &stamp] {
+            fs::write(file, b"").unwrap();
+            let modified = fs::metadata(file).unwrap().modified().unwrap();
+            assert!(!refresh_due(&cache, &stamp, modified - Duration::from_secs(1)));
+            let next = modified + AUTO_REFRESH_COOLDOWN;
+            assert!(!refresh_due(&cache, &stamp, next - Duration::from_nanos(1)));
+            assert!(refresh_due(&cache, &stamp, next));
+            fs::remove_file(file).unwrap();
+        }
+    }
 
     #[test]
     fn report_conversion_rounds_once_across_numeric_boundaries() {
