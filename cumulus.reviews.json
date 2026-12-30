@@ -86,8 +86,8 @@
   "install.schedule": {
     "assessment": "supported",
     "date": "2026-12-30",
-    "evidence": "Fix commit 99f60dd on GitHub macOS, run 52773798312: with a stand-in launchctl in a temporary home, replacing the program unloaded and loaded the job with and without --background and waited for a run in progress. Reinstalling the same bytes, a job with other arguments, and an unloaded job led to no calls. The tests also refused a wrong digest and used a custom prefix. The digest check, default prefix, 900-second interval, systemd timer, and opt-in guard are unchanged since the 0.6.24 review.",
-    "fingerprint": "6c95fb022d441a072f7afaff2b9a9ec4ed8ed9042905c3353343090b528d493d"
+    "evidence": "Installer at 36f664d, GitHub run 52780104085. On macOS 15.8.3 and 26.7.3 it unloaded and loaded the real job after the published 0.6.24, after a run in progress, and after one that started late. It left the job alone for the same bytes, a linked file, and a run over a minute. With a stand-in launchctl in a temporary home, a job with other arguments and an unloaded job led to no calls either, and a refused load ended with an error that names --background. The test failed for each of ten guards broken alone. The tests also refuse a wrong digest and use a custom prefix. The digest check, default prefix, 900-second interval, systemd timer, and the condition for --background are the same as in the 0.6.24 review.",
+    "fingerprint": "793b488c4404366f08f56c5ba5a8c965a907a1823540c49a12d7a0a288ab6445"
   },
   "install.targets": {
     "assessment": "supported",
