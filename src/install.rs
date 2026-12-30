@@ -141,35 +141,54 @@ fn loaded_job(job: &str) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Unload the job this installer wrote for `target`, so `service` can load it again. launchd
-/// holds a job to the signature its program had at login. After an upgrade, macOS would refuse
-/// the next run once and file a crash report. Returns whether the job was unloaded.
-fn unload_replaced(target: &Path) -> Result<bool> {
-    let written = plist(&scheduled_command(target), DEFPATH);
-    if !cfg!(target_os = "macos") || !fs::read(launch_agent()).is_ok_and(|data| data == written) {
-        return Ok(false);
-    }
-    let job = format!("{}/{LABEL}", launchd_domain());
+/// Look five times a second until `done`, for at most `seconds`.
+fn wait_until(seconds: u64, done: impl Fn() -> bool) -> bool {
     let started = Instant::now();
-    let mut waiting = false;
-    while let Some(state) = loaded_job(&job) {
-        // Nested sections have states of their own, one tab further in.
-        if !state.lines().any(|line| line == "\tstate = running") {
-            run("launchctl", &["bootout", &job])?;
-            return Ok(true);
-        }
-        if started.elapsed() > Duration::from_secs(60) {
-            eprintln!(
-                "trail: the indexing run is still going, so macOS can refuse the next one once; to prevent that, let it finish, unload it with `launchctl bootout {job}`, then install again with --background"
-            );
-            return Ok(false);
-        }
-        if !std::mem::replace(&mut waiting, true) {
-            eprintln!("trail: waiting up to a minute for the current indexing run to finish");
+    while !done() {
+        if started.elapsed() > Duration::from_secs(seconds) {
+            return false;
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    Ok(false)
+    true
+}
+
+/// Reload the job this installer wrote for `target`, if it is loaded. launchd holds a job to the
+/// signature its program had at login, so after an upgrade macOS can refuse the next run once and
+/// file a crash report.
+fn reload(target: &Path) -> Result<()> {
+    let agent = launch_agent();
+    let written = plist(&scheduled_command(target), DEFPATH);
+    // `service` refuses a linked file, so leave its job loaded.
+    if !cfg!(target_os = "macos") || agent.is_symlink() || !fs::read(agent).is_ok_and(|data| data == written) {
+        return Ok(());
+    }
+    let job = format!("{}/{LABEL}", launchd_domain());
+    // Nested sections have states of their own, one tab further in.
+    let idle = || loaded_job(&job).is_none_or(|state| state.lines().any(|line| line == "\tstate = not running"));
+    if !idle() {
+        eprintln!("trail: waiting up to a minute for the current indexing run to finish");
+        if !wait_until(60, idle) {
+            eprintln!(
+                "trail: the indexing run didn't end in time, so macOS can refuse the next one once. To prevent that, run `launchctl bootout {job}` after this run ends, then install again with --background"
+            );
+            return Ok(());
+        }
+    }
+    if loaded_job(&job).is_none() {
+        return Ok(());
+    }
+    // A run can start right before `bootout`. launchd then keeps the job until the run has ended.
+    if run("launchctl", &["bootout", &job]).is_err() || !wait_until(25, || loaded_job(&job).is_none()) {
+        return value(format!(
+            "the program is installed, but launchd didn't unload its indexing job; run `launchctl bootout {job}`, then install again with --background"
+        ));
+    }
+    service(target).or_else(|error| {
+        value(format!(
+            "the program is installed, but its indexing job isn't loaded; install again with --background to load it: {error}"
+        ))
+    })
 }
 
 pub fn service(target: &Path) -> Result<()> {
@@ -256,8 +275,10 @@ pub fn command(args: &InstallArgs, out: &mut dyn Write) -> Result<()> {
     };
     let prefix = crate::mission::resolve(&prefix);
     let (target, replaced) = verified_install(&args.sha256, &prefix)?;
-    let unloaded = replaced && unload_replaced(&target)?;
-    if args.background || unloaded {
+    if replaced {
+        reload(&target)?;
+    }
+    if args.background {
         service(&target)?;
     } else if let Some(job) = stale_schedule() {
         // A 0.1 schedule runs `python3 -I .../trail sync`, which fails on this binary.

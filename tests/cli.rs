@@ -659,24 +659,27 @@ fn installs_exact_bytes_and_preserves_foreign_executable() {
 }
 
 // First on PATH, so the installer never reaches a job of the person who runs these tests.
-// `loaded` exists while the job is loaded. `running` counts how many more times `print` reports
-// a run in progress, and ending that run is recorded as `interrupted`.
+// `loaded` exists while the job is loaded, and each line of `states` is what one `print` finds
+// before the job is idle. As launchd does, `bootout` answers at once and leaves the job loaded
+// while a run ends. `late` is such a run, which started after the installer last looked.
 #[cfg(target_os = "macos")]
 const LAUNCHCTL: &str = r#"#!/bin/sh
 cd "$(dirname "$0")" || exit 1
-left=$(cat running 2>/dev/null || echo 0)
+touch states
 case "$1" in
 print)
   [ -f loaded ] || exit 113
-  state='not running'
-  [ "$left" -eq 0 ] || { state=running; echo $((left - 1)) >running; }
-  printf 'gui/0/job = {\n\tstate = %s\n\n\tdomain = {\n\t\tstate = active\n\t}\n}\n' "$state"
+  state=$(head -n 1 states)
+  sed -i '' 1d states
+  [ "$state" != gone ] || { rm loaded; exit 113; }
+  printf 'gui/0/job = {\n\tstate = %s\n\n\tdomain = {\n\t\tstate = not running\n\t}\n}\n' "${state:-not running}"
   exit
   ;;
-bootstrap) [ ! -f loaded ] && [ -f "$3" ] && touch loaded || exit 5 ;;
+bootstrap) [ ! -f refused ] && [ ! -f loaded ] && [ -f "$3" ] && touch loaded || exit 5 ;;
 bootout)
-  rm loaded || exit 3
-  [ "$left" -eq 0 ] || echo interrupted >>calls
+  [ -f loaded ] || exit 3
+  [ ! -s states ] || echo interrupted >>calls
+  if [ -f late ]; then mv late states; else rm loaded; fi
   ;;
 *) exit 64 ;;
 esac
@@ -696,7 +699,7 @@ fn replacing_the_program_loads_its_scheduled_job_again() {
     let sha: String = Sha256::digest(&binary).iter().map(|b| format!("{b:02x}")).collect();
     let earlier = [&binary[..], b"earlier release"].concat();
     let prefix = s.0.join("prefix");
-    let install = |flags: &[&str]| {
+    let run = |flags: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_trail"))
             .args(["install", "--sha256", &sha, "--prefix"])
             .arg(&prefix)
@@ -705,32 +708,69 @@ fn replacing_the_program_loads_its_scheduled_job_again() {
             .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
             .output()
             .unwrap();
-        assert!(out.status.success(), "{}", text(&out.stderr));
         // The calls that changed the job.
         let calls = fs::read_to_string(tools.join("calls")).unwrap_or_default();
         let _ = fs::remove_file(tools.join("calls"));
-        calls.lines().map(str::to_owned).collect::<Vec<_>>()
+        (out, calls.lines().map(str::to_owned).collect::<Vec<_>>())
     };
+    let install = |flags: &[&str]| {
+        let (out, calls) = run(flags);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        calls
+    };
+    let loaded = || tools.join("loaded").exists();
     let none: [&str; 0] = [];
-    assert_eq!(install(&["--background"]), ["bootstrap"]);
+    let background = &["--background"][..];
+    assert_eq!(install(background), ["bootstrap"]);
     let program = fs::canonicalize(&prefix).unwrap().join("bin/trail");
     // The same program leaves the job as it is.
-    assert_eq!(install(&["--background"]), none);
+    assert_eq!(install(background), none);
     assert_eq!(install(&[]), none);
     // launchd holds a loaded job to the program it had. Let a run finish, then load it again.
-    for flags in [&["--background"][..], &[]] {
+    for flags in [background, &[]] {
         fs::write(&program, &earlier).unwrap();
-        fs::write(tools.join("running"), "2").unwrap();
+        fs::write(tools.join("states"), "spawning\nrunning\nrunning\n").unwrap();
         assert_eq!(install(flags), ["bootout", "bootstrap"], "{flags:?}");
         assert_eq!(fs::read(&program).unwrap(), binary);
+        // A run can start after the last look. Its job stays loaded until the run has ended.
+        fs::write(&program, &earlier).unwrap();
+        fs::write(tools.join("late"), "SIGTERMed\nSIGTERMed\ngone\n").unwrap();
+        assert_eq!(install(flags), ["bootout", "bootstrap"], "{flags:?}");
+        assert!(loaded());
     }
+    // launchd can refuse to load it. The error says how to go on, because the schedule is off.
+    fs::write(&program, &earlier).unwrap();
+    fs::write(tools.join("refused"), "").unwrap();
+    let (out, calls) = run(&[]);
+    assert_eq!((out.status.code(), &calls[..]), (Some(1), &["bootout".to_owned()][..]));
+    assert!(
+        text(&out.stderr).contains("install again with --background"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(fs::read(&program).unwrap(), binary);
+    fs::remove_file(tools.join("refused")).unwrap();
+    assert_eq!(install(background), ["bootstrap"]);
     // A job with other arguments belongs to the person who changed it.
     let job = s.0.join("Library/LaunchAgents/town.vapor.trail.index.plist");
     let ours = fs::read_to_string(&job).unwrap();
     fs::write(&job, ours.replace("<string>sync</string>", "<string>status</string>")).unwrap();
     fs::write(&program, &earlier).unwrap();
     assert_eq!(install(&[]), none);
+    // The installer loads no linked file, so it leaves that job loaded, too.
+    let kept = s.0.join("kept.plist");
+    fs::write(&kept, &ours).unwrap();
+    fs::remove_file(&job).unwrap();
+    std::os::unix::fs::symlink(&kept, &job).unwrap();
+    fs::write(&program, &earlier).unwrap();
+    assert_eq!(install(&[]), none);
+    fs::write(&program, &earlier).unwrap();
+    let (out, calls) = run(background);
+    assert_eq!(text(&out.stderr), "trail: unexpected existing launch agent\n");
+    assert_eq!(calls, none);
+    assert!(loaded());
     // A job that was unloaded stays unloaded without --background.
+    fs::remove_file(&job).unwrap();
     fs::write(&job, ours).unwrap();
     fs::remove_file(tools.join("loaded")).unwrap();
     fs::write(&program, &earlier).unwrap();

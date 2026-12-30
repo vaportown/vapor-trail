@@ -1743,14 +1743,26 @@
     },
     "schedule.stale-registration": {
       "path": "src/install.rs",
-      "before": "let unloaded = replaced && unload_replaced(&target)?;",
-      "after": "let unloaded = false;",
+      "before": "if replaced {",
+      "after": "if false {",
       "expect": ["install.schedule"]
     },
     "schedule.interrupt-run": {
       "path": "src/install.rs",
-      "before": "line == \"\\tstate = running\"",
-      "after": "line == \"\\tstate = exited\"",
+      "before": "line == \"\\tstate = not running\"",
+      "after": "line != \"\\tstate = running\"",
+      "expect": ["install.schedule"]
+    },
+    "schedule.unfinished-unload": {
+      "path": "src/install.rs",
+      "before": "!wait_until(25, || loaded_job(&job).is_none())",
+      "after": "false",
+      "expect": ["install.schedule"]
+    },
+    "schedule.linked-job": {
+      "path": "src/install.rs",
+      "before": "agent.is_symlink() || ",
+      "after": "",
       "expect": ["install.schedule"]
     },
     "schedule.foreign-job": {
@@ -1762,9 +1774,15 @@
     "schedule.reload-qualifier": {
       "kind": "document",
       "path": "README.md",
-      "before": "On macOS, an upgrade reloads the job that runs this executable",
-      "after": "On macOS, an upgrade removes the job that runs this executable",
+      "before": "On macOS, an upgrade reloads the job that Trail wrote for this executable",
+      "after": "On macOS, an upgrade reloads the job that runs this executable",
       "expect": ["install.schedule"]
+    },
+    "schedule.poll-interval": {
+      "path": "src/install.rs",
+      "before": "Duration::from_millis(200)",
+      "after": "Duration::from_millis(100)",
+      "expect": []
     },
     "schedule.process-priority": {
       "path": "src/install.rs",

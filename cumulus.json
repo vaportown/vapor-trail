@@ -197,7 +197,10 @@
         {"path": "src/install.rs", "line": "zipapp || contains(data, std::hint::black_box(&EMBEDDED_MARKER[..]))"},
         {"path": "src/install.rs", "line": "Ok(prior) if ours(&prior) => replaced = prior != data,"},
         {"path": "src/install.rs", "line": "atomic(&target, &data, 0o755)?;"},
-        {"path": "src/install.rs", "range": {"start": "let written = plist(&scheduled_command(target), DEFPATH);", "end": "std::thread::sleep(Duration::from_millis(200));"}}
+        {"path": "src/install.rs", "line": "out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())"},
+        {"path": "src/install.rs", "line": "while !done() {"},
+        {"path": "src/install.rs", "line": "if started.elapsed() > Duration::from_secs(seconds) {"},
+        {"path": "src/install.rs", "range": {"start": "let agent = launch_agent();", "end": "service(target).or_else(|error| {"}}
       ],
       "mentions": ["15 minutes", "install --sha256"],
       "review": "Check both timer definitions and the opt-in guard. Test good and bad digests and both prefixes in a temporary home without starting a service.",
