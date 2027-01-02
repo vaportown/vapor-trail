@@ -859,27 +859,40 @@ pub fn helper_receipt(input: impl std::io::Read, mut out: impl std::io::Write) -
 /// One chart can ask for five token rates and a context check for each
 /// of 32 models. Validate the last report before writing the first receipt.
 pub(crate) fn helper_receipts(input: impl std::io::Read, mut out: impl std::io::Write) -> Result<()> {
+    use serde::de::{value::MapAccessDeserializer, Deserialize, Deserializer, MapAccess, Visitor};
     use std::io::Read;
+
+    // Derived structs also accept positional arrays. Require a map here
+    // and let Counts reject duplicate, missing, or unknown fields.
+    struct Report(Counts);
+    impl<'de> Deserialize<'de> for Report {
+        fn deserialize<D: Deserializer<'de>>(de: D) -> std::result::Result<Self, D::Error> {
+            struct Object;
+            impl<'de> Visitor<'de> for Object {
+                type Value = Report;
+
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a helper usage object")
+                }
+
+                fn visit_map<M: MapAccess<'de>>(self, map: M) -> std::result::Result<Report, M::Error> {
+                    Counts::deserialize(MapAccessDeserializer::new(map)).map(Report)
+                }
+            }
+            de.deserialize_map(Object)
+        }
+    }
+
     let mut bytes = Vec::new();
     input.take(65_537).read_to_end(&mut bytes)?;
     if bytes.len() > 65_536 {
         return value("Helper receipt batch exceeds 64 KiB");
     }
-    // Serde accepts positional arrays for structs too. Check for an object
-    // before decoding its fields, preserving duplicate keys for rejection.
-    let rows: Vec<&serde_json::value::RawValue> =
-        serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid helper usage batch".into()))?;
+    let rows: Vec<Report> = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid helper usage batch".into()))?;
     if !(1..=192).contains(&rows.len()) {
         return value("Send 1 to 192 helper usage reports");
     }
-    let mut receipts = Vec::with_capacity(rows.len());
-    for row in rows {
-        if !row.get().starts_with('{') {
-            return value("Invalid helper usage report");
-        }
-        let counts = serde_json::from_str(row.get()).map_err(|_| Error::Value("Invalid helper usage report".into()))?;
-        receipts.push(quote(counts)?);
-    }
+    let receipts = rows.into_iter().map(|Report(counts)| quote(counts)).collect::<Result<Vec<_>>>()?;
     serde_json::to_writer(&mut out, &receipts)?;
     writeln!(out)?;
     Ok(())

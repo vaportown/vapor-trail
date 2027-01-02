@@ -114,6 +114,26 @@ fn sources(db: &Connection) -> Map<String, Value> {
 }
 
 #[test]
+fn a_literal_tool_input_key_cannot_hide_usage() {
+    let dir = Scratch::new();
+    let db = open_db(&path_str(&dir.0.join("db.sqlite3"))).unwrap();
+    let id = "11111111-1111-4111-8111-111111111111";
+    let rows = [
+        json!({"type":"user","sessionId":id,"timestamp":moment(1),"message":{"role":"user","content":"Read a file"}}),
+        json!({"type":"assistant","sessionId":id,"timestamp":moment(2),"message":{
+            "id":"m1","role":"assistant","model":"claude-sonnet-4-6","stop_reason":"tool_use",
+            "content":[{"type":"tool_use","name":"Read","id":"t1","input":{"$serde_json::private::RawValue":"literal"}}],
+            "usage":{"input_tokens":1000,"output_tokens":100}
+        }}),
+    ];
+    let path = dir.write("parent.jsonl", &rows, false);
+    sync_file(&db, "claude", &path, &SyncOptions::default()).unwrap();
+    assert_eq!(db::i(&sources(&db), "skipped"), Some(0));
+    let calls: i64 = db.query_row("SELECT count(*) FROM trail_usage", [], |r| r.get(0)).unwrap();
+    assert_eq!(calls, 1);
+}
+
+#[test]
 fn bounded_lines_replayed_at_tail() {
     let dir = Scratch::new();
     let db = open_db(&path_str(&dir.0.join("db.sqlite3"))).unwrap();

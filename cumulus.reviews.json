@@ -44,8 +44,8 @@
   "fuel.coverage": {
     "assessment": "supported",
     "date": "2027-01-02",
-    "evidence": "Trail 0.6.26 release build and src/pricing.rs. The example returned 450000 microfuel. At 272000 input tokens gpt-5.4 priced at 68000000 microfuel. One more token or a missing rate returned null. Individual and batched receipts matched in order, including one-hour writes and no usage. Tests rejected malformed or oversized batches without output and covered matching and conflicting Codex turn models.",
-    "fingerprint": "b1a242a5b53331652b5096ab68af9cec7a37e6a1d79306b3ba451973a5b235b8"
+    "evidence": "Trail 0.6.26 release build and src/pricing.rs. The example returned 450000 microfuel. At 272000 input tokens gpt-5.4 priced at 68000000 microfuel. One more token or a missing rate returned null. Individual and batched receipts matched in order, including one-hour writes and no usage. The batch decoder rejected positional arrays and duplicate fields. Tests covered matching and conflicting Codex turn models and preserved Claude usage with a literal tool input key.",
+    "fingerprint": "238ab025db726e0eaca12244003a10c830ba8e67bb5997af157cfcaad6246225"
   },
   "fuel.receipt-source": {
     "assessment": "supported",

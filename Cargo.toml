@@ -21,7 +21,7 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4.6", default-features = false, features = ["std", "help", "usage", "error-context"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1.0.140", features = ["preserve_order", "raw_value"] }
+serde_json = { version = "1.0.140", features = ["preserve_order"] }
 sha2 = "0.10"
 
 base64 = "0.22.1"
