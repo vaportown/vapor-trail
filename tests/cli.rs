@@ -1272,6 +1272,66 @@ fn price_references_are_sorted_provider_names_without_a_database() {
     assert_eq!(ask("other").status.code(), Some(2));
 }
 
+// spec[verify fuel.price.basis]
+// spec[verify fuel.price.unpriced]
+#[test]
+fn batch_receipts_match_individual_quotes_and_reject_partial_input() {
+    use serde_json::{json, Value};
+    let home = Scratch::new();
+    let batch = |bytes: &[u8]| trail(&home.0, &["--db", "/unavailable-path/no-index", "helper-receipt", "--batch"], bytes);
+    let single = |row: &Value| {
+        let result = trail(&home.0, &["helper-receipt"], row.to_string().as_bytes());
+        assert!(result.status.success());
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let input = json!({"provider":"anthropic","model":"claude-sonnet-4-6","input":1000,"cache_read":0,"cache_write":0,"output":100});
+    let mut missing = input.clone();
+    missing["model"] = json!("no-price");
+    let mut empty = input.clone();
+    empty["input"] = json!(0);
+    empty["output"] = json!(0);
+    let mut writes = input.clone();
+    writes["cache_write"] = json!(23);
+    writes["cache_write_1h"] = json!(20);
+    let long = json!({"provider":"openai","model":"gpt-6.3-astra","input":300000,"cache_read":0,"cache_write":0,"output":0});
+    let rows = vec![input.clone(), missing, empty, writes, long, input.clone()];
+    let out = batch(&serde_json::to_vec(&rows).unwrap());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let got: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(got, rows.iter().map(single).collect::<Vec<_>>());
+    assert_eq!(got[0], json!({"microfuel":450000,"basis":vapor_trail::pricing::BASIS}));
+    assert_eq!(got[1], json!({"microfuel":null,"reason":"unpriced_call"}));
+    assert_eq!(got[2], json!({"microfuel":null,"reason":"no_usage"}));
+    assert_eq!(got[4], got[1]);
+    let invalid = |bytes: &[u8]| {
+        let out = batch(bytes);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        assert!(!text(&out.stderr).contains("private test"));
+    };
+    invalid(b"[]");
+    invalid(br#"[["openai","gpt-5.4",1000,0,0,4,null]]"#);
+    invalid(format!(r#"[{{"input":0,{}]"#, &input.to_string()[1..]).as_bytes());
+    invalid(input.to_string().as_bytes());
+    invalid(format!("[{input},").as_bytes());
+    for (key, value) in [
+        ("input", json!(4294967296_u64)),
+        ("model", json!("private test")),
+        ("cache_write_1h", json!(1)),
+        ("extra", json!("private test")),
+    ] {
+        let mut bad = input.clone();
+        bad[key] = value;
+        invalid(json!([input, bad]).to_string().as_bytes());
+    }
+    let mut max = serde_json::to_vec(&vec![&input; 192]).unwrap();
+    max.resize(65536, b' ');
+    assert!(batch(&max).status.success());
+    max.push(b' ');
+    invalid(&max);
+    invalid(&serde_json::to_vec(&vec![input; 193]).unwrap());
+}
+
 #[test]
 fn helper_usage_uses_the_same_price_basis_without_opening_an_index() {
     use serde_json::{json, Value};

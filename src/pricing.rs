@@ -805,29 +805,22 @@ pub fn price_call(row: &Map<String, Value>) -> Option<i64> {
     i64::try_from(rounded).ok()
 }
 
-/// Price one helper envelope's normalized text-token counts. The companion
-/// computes a quote only. A host settles a run from the process it started.
-pub fn helper_receipt(input: impl std::io::Read, mut out: impl std::io::Write) -> crate::error::Result<()> {
-    use crate::error::{value, Error};
-    use serde::{Deserialize, Serialize};
-    use std::io::Read;
-    #[derive(Deserialize, Serialize)]
-    #[serde(deny_unknown_fields)]
-    struct Counts {
-        provider: String,
-        model: String,
-        input: u32,
-        cache_read: u32,
-        cache_write: u32,
-        output: u32,
-        cache_write_1h: Option<u32>,
-    }
-    let mut bytes = Vec::new();
-    input.take(2049).read_to_end(&mut bytes)?;
-    if bytes.len() > 2048 {
-        return value("Helper receipt exceeds 2 KiB");
-    }
-    let counts: Counts = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid helper usage report".into()))?;
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Counts {
+    provider: String,
+    model: String,
+    input: u32,
+    cache_read: u32,
+    cache_write: u32,
+    output: u32,
+    cache_write_1h: Option<u32>,
+}
+
+// spec[ref fuel.price.basis]
+// Each report names its own basis even when the batch mixes bundled
+// rates with prices from the local cache.
+fn quote(counts: Counts) -> Result<Value> {
     if !matches!(counts.provider.as_str(), "anthropic" | "openai" | "google")
         || !valid_receipt_model(&counts.model)
         || counts.cache_write_1h.unwrap_or(0) > counts.cache_write
@@ -841,11 +834,53 @@ pub fn helper_receipt(input: impl std::io::Read, mut out: impl std::io::Write) -
     row["method"] = Value::from("total_delta");
     let mut basis = PriceBasis::default();
     let amount = nonzero.then(|| basis.price_call(row.as_object().unwrap())).flatten();
-    let receipt = match amount {
+    Ok(match amount {
         Some(microfuel) => serde_json::json!({"microfuel":microfuel,"basis":basis.label()}),
         None => serde_json::json!({"microfuel":null,"reason":if nonzero {"unpriced_call"}else{"no_usage"}}),
-    };
+    })
+}
+
+/// Price one helper envelope's normalized text-token counts. The companion
+/// computes a quote only. A host settles a run from the process it started.
+pub fn helper_receipt(input: impl std::io::Read, mut out: impl std::io::Write) -> Result<()> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    input.take(2049).read_to_end(&mut bytes)?;
+    if bytes.len() > 2048 {
+        return value("Helper receipt exceeds 2 KiB");
+    }
+    let counts = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid helper usage report".into()))?;
+    let receipt = quote(counts)?;
     serde_json::to_writer(&mut out, &receipt)?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// One chart can ask for five token rates and a context check for each
+/// of 32 models. Validate the last report before writing the first receipt.
+pub(crate) fn helper_receipts(input: impl std::io::Read, mut out: impl std::io::Write) -> Result<()> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    input.take(65_537).read_to_end(&mut bytes)?;
+    if bytes.len() > 65_536 {
+        return value("Helper receipt batch exceeds 64 KiB");
+    }
+    // Serde accepts positional arrays for structs too. Check for an object
+    // before decoding its fields, preserving duplicate keys for rejection.
+    let rows: Vec<&serde_json::value::RawValue> =
+        serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid helper usage batch".into()))?;
+    if !(1..=192).contains(&rows.len()) {
+        return value("Send 1 to 192 helper usage reports");
+    }
+    let mut receipts = Vec::with_capacity(rows.len());
+    for row in rows {
+        if !row.get().starts_with('{') {
+            return value("Invalid helper usage report");
+        }
+        let counts = serde_json::from_str(row.get()).map_err(|_| Error::Value("Invalid helper usage report".into()))?;
+        receipts.push(quote(counts)?);
+    }
+    serde_json::to_writer(&mut out, &receipts)?;
     writeln!(out)?;
     Ok(())
 }

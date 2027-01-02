@@ -43,9 +43,9 @@
   },
   "fuel.coverage": {
     "assessment": "supported",
-    "date": "2026-12-28",
-    "evidence": "With src/status.rs 6a4a6f37560c, gpt-5.4 helper receipts returned 68000000 microfuel at 272000 input tokens and null at 272001. Missing rates also returned null. Status priced two of four rows with mixed cache durations, an invalid write count, and a tier crossing. Codex turn model tests passed.",
-    "fingerprint": "e1aca5b8e700f1ab76923192b61cb10d88133d1889da550acc76b6560ebf51d2"
+    "date": "2027-01-02",
+    "evidence": "Trail 0.6.26 release build and src/pricing.rs. The example returned 450000 microfuel. At 272000 input tokens gpt-5.4 priced at 68000000 microfuel. One more token or a missing rate returned null. Individual and batched receipts matched in order, including one-hour writes and no usage. Tests rejected malformed or oversized batches without output and covered matching and conflicting Codex turn models.",
+    "fingerprint": "b1a242a5b53331652b5096ab68af9cec7a37e6a1d79306b3ba451973a5b235b8"
   },
   "fuel.receipt-source": {
     "assessment": "supported",
@@ -109,9 +109,9 @@
   },
   "release.citation": {
     "assessment": "supported",
-    "date": "2026-12-30",
-    "evidence": "From 02ee950e with the release metadata, Cargo.toml, Cargo.lock, and CITATION.cff agree on 0.6.25. The planned UTC release date is 2026-12-30. src/cli.rs prints CARGO_PKG_VERSION for trail --version. Trail 0.6.25 keeps parser revision 8.",
-    "fingerprint": "47a1117aef936cc6e22bd3cb1c65a11fa3562eb657e1bbf2e2b00025598fabd6"
+    "date": "2027-01-02",
+    "evidence": "Cargo.toml, Cargo.lock, CITATION.cff, and the release build of trail --version agree on 0.6.26. The planned tag date is 2027-01-02 UTC. The revision guard passed against v0.6.25 with parser revision 8.",
+    "fingerprint": "e6f8b366cd22a6a7eab4aecd7cb1a2f06eff5b88a9fcbfc298fdfe5fdfe347ff"
   },
   "replay.source": {
     "assessment": "supported",

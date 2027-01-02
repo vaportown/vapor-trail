@@ -295,6 +295,8 @@ Price a worker's observed input, output, cache-read, and cache-write counts with
 {"provider":"anthropic","model":"claude-sonnet-4-6","input":1000,"cache_read":0,"cache_write":0,"output":100}
 ```
 
+To price several reports in one process, send `trail helper-receipt --batch` a JSON array of 1 to 192 objects like the one above. The entire input can contain up to 64 KiB. Trail returns an array of receipts in the same order. A missing price leaves that receipt’s `microfuel` at `null`. An invalid report rejects the entire batch without printing any receipts.
+
 ## Read a session by chapter
 
 `trail chapters` reads already summarized turns from standard input. Use it when your helper supplies both a short turn summary and the running chapter summary. It prints JSON and keeps the input in memory.

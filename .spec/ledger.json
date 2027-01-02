@@ -7,6 +7,7 @@
     "fuel.price.basis",
     "fuel.price.catalog",
     "fuel.price.quarantine",
+    "fuel.price.unpriced",
     "fuel.turn.recorded",
     "summary.chapter.same-call",
     "summary.media.context",

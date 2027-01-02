@@ -71,6 +71,11 @@ def check(binary, home):
     assert json.loads(run("helper-receipt", data=report))["microfuel"] == 450000
     assert json.loads(run("helper-receipt", data=dict(report, model="unknown")))["microfuel"] is None
     run("helper-receipt", data=dict(report, input="private test"), code=1)
+    batch = [report, dict(report, model="unknown"), dict(report, cache_write=30, cache_write_1h=10)]
+    assert json.loads(run("helper-receipt", "--batch", data=batch)) == [
+        json.loads(run("helper-receipt", data=item)) for item in batch
+    ]
+    run("helper-receipt", "--batch", data=[report, dict(report, input="private test")], code=1)
     if os.name == "nt":
         for command in ("install", "refresh-prices"):
             run(command, code=2)
