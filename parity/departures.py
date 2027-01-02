@@ -85,6 +85,17 @@ REASONS = (  # src/mission.rs Unsettled
 applied = Counter()
 
 
+def _grok_usage(modules):
+    """Add Grok to the usage view, keeping the rest of the reference schema exact."""
+    index = modules["index"]
+    before = index.SCHEMA
+    index.SCHEMA = before.replace(
+        "WHEN 'antigravity' THEN 'google' END AS provider",
+        "WHEN 'antigravity' THEN 'google' WHEN 'grok' THEN 'xai' END AS provider",
+    ).replace("('receipt','message')", "('receipt','receipt_total','message')")
+    return lambda: setattr(index, "SCHEMA", before)
+
+
 def _revision(modules):
     index = modules["index"]
     before = index.PARSER_REVISION
@@ -674,6 +685,9 @@ DONE = [{"type": "text", "text": "Done."}]
 HANDBACK = [{"type": "tool_use", "id": "h1", "name": "SubagentHandback", "input": {}}]
 # id, why, install (None for the receipt), fixture files [(harness, path, rows)]
 DEPARTURES = [
+    ("grok-usage-view",
+     "The usage view assigns Grok to xAI and counts a copied total only once.",
+     _grok_usage, [("codex", "rollout-fixture.jsonl", _model_less_codex()[:3])]),
     ("parser-revision-8",
      "Sources indexed before parser revision 8 are read again on sync. The schema version is 5.",
      _revision, [("codex", "rollout-fixture.jsonl", _model_less_codex()[:3])]),
@@ -909,6 +923,7 @@ def _dump(path):
     conn = sqlite3.connect(path)
     try:
         out = [("pragma", conn.execute("PRAGMA user_version").fetchone()[0])]
+        out.extend(conn.execute("SELECT name,sql FROM sqlite_master WHERE type='view' ORDER BY name"))
         for (name,) in list(conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")):
             out += [(name,) + tuple((type(v).__name__, v) for v in r)
                     for r in conn.execute(f'SELECT rowid,* FROM "{name}" ORDER BY rowid')]
@@ -965,12 +980,13 @@ def _run(modules, binary, files, skip, receipt_check, compare_cursor=False):
             path.write_text("".join(json.dumps(r) + "\n" for r in rows))
             paths.append((harness, path))
         py_db, rs_db = root / "py.sqlite3", root / "rs.sqlite3"
-        index.open_db(py_db).close()
-        rs_db.write_bytes(py_db.read_bytes())
+        # Exercise the Rust upgrade of the original view on a schema-5 index.
+        index.open_db(rs_db).close()
         manifest = {"started_at_secs": 0, "sources": [{"harness": h, "id": "s-fixture", "path": str(p)}
                                                       for h, p in paths]}
         undo = install(modules, skip)
         try:
+            index.open_db(py_db).close()
             if compare_cursor:
                 return _cursor_comparison(modules, binary, manifest, py_db, rs_db)
             if receipt_check:

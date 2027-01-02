@@ -10,6 +10,37 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
+#[test]
+fn billing_windows_usage_and_rate_lookups_share_the_same_provider_names() {
+    let db = open_db(":memory:").unwrap();
+    for (harness, expected) in ALL_PROVIDERS {
+        assert_eq!(harness_for(expected), Some(harness));
+        assert_eq!(provider_for(harness), Some(expected));
+        db.execute("INSERT INTO sources (src,harness,active) VALUES (?1,?1,1)", [harness])
+            .unwrap();
+        db.execute(
+            "INSERT INTO exchanges (src,id,started,ended,status) VALUES (?1,?1,1,2,'completed')",
+            [harness],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO calls (src,exchange_id,call_id,model,timestamp,input,cache_read,cache_write,output,method)
+             VALUES (?1,?1,?1,'sample',2,1,0,0,1,'receipt')",
+            [harness],
+        )
+        .unwrap();
+        let actual: String = db
+            .query_row("SELECT provider FROM trail_usage WHERE exchange_id=?", [harness], |row| row.get(0))
+            .unwrap();
+        assert_eq!(actual, expected);
+        assert!(!pricing::price_references(expected).is_empty());
+        #[cfg(unix)]
+        assert!(recent_models_in_use(&db).unwrap().contains(&(expected.into(), "sample".into())));
+    }
+    assert!(provider_for("unknown").is_none());
+    assert!(harness_for("unknown").is_none());
+}
+
 pub struct Scratch(pub PathBuf);
 
 impl Scratch {
@@ -621,6 +652,8 @@ fn default_roots_include_vapor_managed_profiles_and_reject_symlinks() {
     let home = Scratch::new();
     let codex_profile = home.0.join(".config/vapor/profiles/codex/codex-5-2");
     let claude_profile = home.0.join(".config/vapor/profiles/claude/work");
+    let grok_profile = home.0.join(".config/vapor/profiles/grok/work");
+    fs::create_dir_all(&grok_profile).unwrap();
     let hidden_profile = home.0.join(".config/vapor/profiles/codex/.staging");
     let external = Scratch::new();
     fs::create_dir_all(&codex_profile).unwrap();
@@ -633,6 +666,8 @@ fn default_roots_include_vapor_managed_profiles_and_reject_symlinks() {
     assert!(roots.contains(&("codex", codex_profile.join("sessions"))));
     assert!(roots.contains(&("codex", codex_profile.join("archived_sessions"))));
     assert!(roots.contains(&("claude", claude_profile.join("projects"))));
+    assert!(roots.contains(&("grok", home.0.join(".grok/agent-host/sessions"))));
+    assert!(roots.contains(&("grok", grok_profile.join("agent-host/sessions"))));
     assert!(!roots.iter().any(|(_, p)| p.starts_with(&hidden_profile)));
     assert!(!roots.iter().any(|(_, p)| p.to_string_lossy().contains("linked")));
 }

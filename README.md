@@ -2,7 +2,7 @@
 
 # Vapor Trail
 
-Keep a priced record of your Claude Code, Codex, and Antigravity sessions in cents (`fuel`), and forecast how much work fits before quotas reset (one local binary, SQLite, MIT).
+Keep a priced record of your Claude Code, Codex, Antigravity, and Grok Build sessions in cents (`fuel`), and forecast how much work fits before quotas reset (one local binary, SQLite, MIT).
 
 [Check token usage and API costs](https://vapor.town/docs/trail) · [Install Trail](#install) · [Vapor docs](https://vapor.town/docs)
 
@@ -108,7 +108,7 @@ Show the command for a manual sync and wait for my approval.
 
 ## Quickstart
 
-1. Index your local Claude Code, Codex, and Antigravity histories.
+1. Index your local Claude Code, Codex, Antigravity, and Grok Build histories.
 2. Print a seven-day summary of exchanges, tool calls, and priced fuel.
 3. List your five most recent exchanges.
 
@@ -135,7 +135,21 @@ If you skipped `trail install`, run the downloaded binary directly, for example 
 The SQLite database lives at `$XDG_DATA_HOME/vapor-trail/trail.sqlite3` (defaulting to `~/.local/share/vapor-trail/trail.sqlite3`). Set `TRAIL_DB` or pass `trail --db PATH` to use an isolated file. On Windows, choose a new folder on a fixed local drive so Trail can restrict access to your Windows login.
 
 <!-- claim[sync.resume] -->
-After the initial import, `trail sync` checks each file’s identity and content anchors before resuming at its saved byte offset. A sync can commit one source before it reports a failure on another. Use `--codex DIR`, `--claude DIR`, or `--agy DIR` to limit discovery. Pass `--project example` with one explicit source to assign a project alias.
+For line-based logs, `trail sync` checks file identity and content anchors before resuming at the saved byte offset. A sync can commit one source before it reports a failure on another. Use `--codex DIR`, `--claude DIR`, `--agy DIR`, or `--grok DIR` to limit discovery. Pass `--project example` with one explicit source to assign a project alias.
+
+<!-- claim[grok.snapshot] -->
+To check one Grok Build login with Trail 0.6.27, point Trail at its sessions folder. Substitute your profile path if you set `GROK_HOME`.
+
+<!-- watch[grok.snapshot] -->
+```sh
+trail sync --grok "$HOME/.grok/agent-host/sessions"
+```
+
+<!-- claim[grok.snapshot] -->
+You can also pass one session’s `meta.json`. Grok rewrites the selected branch and usage separately, so Trail reads the session again when either changes. A missing usage report leaves a pending turn. Only a completed request with a matching receipt can supply a final answer.
+
+<!-- claim[grok.snapshot] -->
+Trail reads up to 64 KiB of session metadata, 8 MiB of receipts, and 32 MiB of branch data per Grok session. Each message can be up to 4 MiB. A folder scan counts an incomplete session as unavailable and continues. Pass its `meta.json` to see the error.
 
 ## Privacy and local metadata
 
@@ -159,6 +173,9 @@ trail export --format exchanges --output exchanges.jsonl
 ## Fuel, budgets, and subscription value
 
 One fuel equals one US cent (`$0.01`) of API-equivalent usage (`1,000,000 microfuel`). Trail prices fresh input, cache hits, cache writes, and output at standard text rates, applying reported long cache-write lifetimes where logged and short write rates when omitted. Individual requests above a long-context threshold use the long-context rate. A Codex usage record without a model takes the model its turn context named when the record carries that turn's ID. Otherwise the call is unpriced. If a cumulative transcript delta crosses a pricing boundary and per-call size is ambiguous, that call stays unpriced in coverage counts.
+
+<!-- claim[grok.prices] -->
+For Grok Build, Trail reads xAI’s text rates from [models.dev](https://models.dev/). The [higher rate](https://docs.grok.com/developers/pricing) starts at 200,000 input tokens for Grok 4.7, including cache reads. Trail leaves a combined total at or above the boundary unpriced when the individual request sizes are missing. The bundled catalog has no Grok 5 Beta rate. Run `trail price-references --provider xai` to list the models Trail can price. On macOS and Linux, run `trail refresh-prices` to check for a newer catalog. Check `grok usage --json` for your subscription allowance.
 
 Run `trail turn-fuel EXCHANGE_ID` to compare a finished turn with earlier turns in your local index.
 Use an exchange ID from `trail list`. The JSON includes the price basis, measured microfuel, comparison count, and percentile.
@@ -201,7 +218,7 @@ trail badge --markdown --days 30 --fee 200
 
 ## Quota meters and runway forecasts
 
-When paired with [Vapor](https://github.com/vaportown/vapor), `vapord` writes verified 5-hour and weekly quota readings into Trail automatically so `Vapor.app` and `vapor pool status` can display projected runway. Standalone scripts can record observations with `trail meter` (or pipe JSON `{account, provider, bucket, used, reset, at, plan}` rows to `trail meter-batch`). Confirm your subscription tier with `trail plan` and test a fuel budget with `trail forecast`:
+[Vapor](https://github.com/vaportown/vapor) records verified quota readings in Trail. For Grok Build, use `--provider xai` with `--bucket weekly` or `--bucket monthly` to match the period shown by `grok usage --json`. To record a reading yourself, use `trail meter` or pipe JSON `{account, provider, bucket, used, reset, at, plan}` rows to `trail meter-batch`. Confirm your subscription tier with `trail plan` and test a fuel budget with `trail forecast`.
 
 ```sh
 trail accounts
@@ -415,7 +432,7 @@ This produces a scoped public export containing only approved event IDs, numeric
 
 ## Limits
 
-- **Local files only.** Trail reads transcripts already written by Claude Code, Codex, and Antigravity on local disk; it never intercepts API traffic or uploads transcripts.
+- **Local files only.** Trail reads local transcripts from Claude Code, Codex, Antigravity, and Grok Build. It never intercepts API traffic or uploads transcripts.
 - **Forecasts require live window evidence.** Trail withholds the pace estimate after a reset, with conflicting latest readings, or without a usable interval. Readings older than one hour are stale. `forecast` never buys credits or switches accounts.
 - **Ambiguous cumulative deltas stay unpriced.** If a log records only cumulative totals across a long-context boundary, Trail leaves that call unpriced and reports exact coverage (`priced_calls / calls`).
 - **Antigravity account attribution.** Linking Antigravity usage to a quota forecast requires a provider account ID and a single local Antigravity enrollment.
@@ -438,6 +455,7 @@ Version 0.2 replaced the Python 0.1 package with this port while keeping its com
 
 The compatibility suite checks these differences against the original Python implementation. Both checks first replay a fixture for each expected difference in `parity/departures.py`.
 
+- **Grok usage.** The `trail_usage` view assigns Grok Build receipts to `xai` and counts the same request and model once across copies. The [Grok Build reader](#quickstart) leaves Vapor’s resume and recap instructions out of prompt history.
 - **Codex usage without a model.** A per-response usage record that names no model takes the model of the current turn context when it carries that turn's ID. Any other record without a model is unpriced, and so is one for a turn whose contexts named different models.
 - **Late Codex events.** Replies, tool activity, completions, and aborts that name another turn leave the current exchange unchanged. A delayed tool result can close its original call when the turn and call IDs match. Missing, null, or empty turn IDs still refer to the current exchange. Trail ignores activity with other non-text IDs.
 - **Worker handback.** A Claude Code worker that calls `SubagentHandback` or `StructuredOutput` completes its exchange. A later message from that worker, or an error result for that call, reopens it. A message with neither a message ID nor a request ID always counts as a later message.
@@ -446,7 +464,7 @@ The compatibility suite checks these differences against the original Python imp
 - **Claude Code forked history.** Rows carrying a `forkedFrom` field are copies of an ancestor session and are skipped so neither their prompts nor their usage count twice. Rows written after the fork omit `forkedFrom` and index as usual.
 - **Claude Code API errors.** Assistant rows with a truthy `isApiErrorMessage` or `error`, or model `<synthetic>`, record as `failed` and never store error text as a final reply.
 - **Price basis for settled Mission work.** A successful `trail mission-receipt` includes `basis`, the price table used to compute its `microfuel`.
-- **Corrected Mission usage.** In this source build, `trail mission-receipt` reads the indexed bytes of each parent and worker transcript on every call, including with `--live`. Trail compares those bytes with a SHA-256 digest in the cursor. If the digest differs or is missing, Trail decodes that source again.
+- **Corrected Mission usage.** In this source build, `trail mission-receipt` reads the indexed bytes of each parent and worker transcript on every call, including with `--live`. Trail compares line-based logs with a SHA-256 digest in the cursor. If the digest differs or is missing, Trail decodes that source again. For Grok Build, Trail verifies the selected branch and usage together on every Mission reading.
 - **Final replies.** Metadata and text indexes apply the same mail filter to final replies. Checking a reply leaves text storage off unless you opted in.
 - **Spend during a Mission pass.** Run `trail mission-receipt --live` with the same input to include usage already reported in open turns. A successful reading gives `observed_microfuel` and `basis`. Missing workers or unpriced calls leave the amount null with a reason. Readings can change and never settle the pass. Use the ordinary receipt after the pass finishes.
 - **Reasons beside a null Mission receipt.** `trail mission-receipt` prints `{"microfuel": null, "reason": NAME}` when it cannot settle. The reason is the first check that fails, in this order: each source in manifest order (its path, including a Claude Code session's `subagents` folder, before Trail reads the file), the session family, the exchanges, the workers the sessions started, and the calls.
@@ -474,11 +492,11 @@ python3 -I parity/fuzz.py /tmp/trail-reference target/release/trail --cases 80
 
 | Capability | Raw CLI `/cost` output | Cloud proxy wrappers | Vapor Trail (`trail`) |
 | --- | --- | --- | --- |
-| Scope | Current terminal session only | Traffic routed through an API proxy | All local Claude Code, Codex, and Antigravity transcripts |
+| Scope | Current terminal session only | Traffic routed through an API proxy | Local Claude Code, Codex, Antigravity, and Grok Build transcripts |
 | Prompt-cache normalization | Vendor-specific token sums | Depends on proxy parser | Disjoint fresh input, cache read, cache write, and output priced in cents (`fuel`) |
 | Subscription value & runway | No subscription multiple or runway | API billing only | Compares API-equivalent output against monthly fees and forecasts remaining work in 5-hour and weekly quota windows |
 | Network & privacy | Vendor CLI telemetry | Inspects live API traffic | New exchanges use metadata only by default. Text saved during opt-in can persist. |
-| Historical reproducibility | Overwritten by vendor rate changes | Varies | Retains raw per-call counters beside dated price snapshots (`models.dev`) |
+| Historical reproducibility | Overwritten by vendor rate changes | Varies | Retains token counts beside dated models.dev prices |
 
 ## FAQ
 

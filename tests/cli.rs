@@ -51,6 +51,7 @@ fn trail(home: &Path, args: &[&str], stdin: &[u8]) -> Output {
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env_remove("TRAIL_DB")
+        .env_remove("GROK_HOME")
         .env_remove("XDG_DATA_HOME")
         .env_remove("XDG_CONFIG_HOME")
         .stdin(Stdio::piped())
@@ -1269,6 +1270,9 @@ fn price_references_are_sorted_provider_names_without_a_database() {
     assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
     assert!(names.iter().any(|id| id == "claude-sonnet-4-6"));
     assert!(names.iter().all(|id| !id.starts_with("gemini-")));
+    let grok: Vec<String> = serde_json::from_slice(&ask("xai").stdout).unwrap();
+    assert!(grok.iter().any(|id| id == "grok-4.7"));
+    assert!(grok.iter().all(|id| id.starts_with("grok-")));
     assert_eq!(ask("other").status.code(), Some(2));
 }
 
@@ -1294,7 +1298,12 @@ fn batch_receipts_match_individual_quotes_and_reject_partial_input() {
     writes["cache_write"] = json!(23);
     writes["cache_write_1h"] = json!(20);
     let long = json!({"provider":"openai","model":"gpt-6.3-astra","input":300000,"cache_read":0,"cache_write":0,"output":0});
-    let rows = vec![input.clone(), missing, empty, writes, long, input.clone()];
+    let grok = json!({"provider":"xai","model":"grok-4.7","input":10,"cache_read":4,"cache_write":0,"output":3});
+    let mut unknown = grok.clone();
+    unknown["model"] = json!("grok-unlisted");
+    let mut unpriced = grok.clone();
+    unpriced["cache_write"] = json!(1);
+    let rows = vec![input.clone(), missing, empty, writes, long, input.clone(), grok, unknown, unpriced];
     let out = batch(&serde_json::to_vec(&rows).unwrap());
     assert!(out.status.success(), "{}", text(&out.stderr));
     let got: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
@@ -1303,6 +1312,10 @@ fn batch_receipts_match_individual_quotes_and_reject_partial_input() {
     assert_eq!(got[1], json!({"microfuel":null,"reason":"unpriced_call"}));
     assert_eq!(got[2], json!({"microfuel":null,"reason":"no_usage"}));
     assert_eq!(got[4], got[1]);
+    assert_eq!(got[6]["microfuel"], 4000);
+    assert_eq!(got[6]["basis"], got[0]["basis"]);
+    assert_eq!(got[7], got[1]);
+    assert_eq!(got[8], got[1]);
     let invalid = |bytes: &[u8]| {
         let out = batch(bytes);
         assert_eq!(out.status.code(), Some(1));
@@ -1372,6 +1385,9 @@ fn rates_cache_overlay_and_refresh_prices_command() {
             }},
             "openai": {"models": {
                 "gpt-7-nova": {"cost": {"input": 10, "output": 50}, "modalities": {"output": ["text"]}}
+            }},
+            "xai": {"models": {
+                "grok-fixture": {"cost": {"input": 1, "output": 3}, "modalities": {"output": ["text"]}}
             }}
         }))
         .unwrap(),
@@ -1403,8 +1419,17 @@ fn rates_cache_overlay_and_refresh_prices_command() {
         .unwrap();
     assert!(refreshed.status.success(), "{}", text(&refreshed.stderr));
     let summary: Value = serde_json::from_slice(&refreshed.stdout).unwrap();
-    assert_eq!(summary["models"], 2);
+    assert_eq!(summary["models"], 3);
     assert!(cache.exists());
+    let grok = Command::new(bin)
+        .env("HOME", &home.0)
+        .env("VAPOR_TRAIL_RATES_CACHE", &cache)
+        .args(["price-references", "--provider", "xai"])
+        .output()
+        .unwrap();
+    let models: Vec<String> = serde_json::from_slice(&grok.stdout).unwrap();
+    assert!(models.iter().any(|id| id == "grok-fixture"));
+    assert!(models.iter().any(|id| id == "grok-4.7"));
 
     let names = Command::new(bin)
         .env("HOME", &home.0)
@@ -1950,3 +1975,20 @@ fn only_selected_rate_changes_affect_helper_and_mixed_mission_receipts() {
 
 #[path = "cli/settled.rs"]
 mod settled;
+
+#[test]
+fn a_library_caller_can_use_the_original_sync_arguments_and_provider_list() {
+    use vapor_trail::index::{cmd_sync, SyncArgs, PROVIDERS};
+    let names: [(&str, &str); 3] = PROVIDERS;
+    assert_eq!(names.map(|p| p.0), ["codex", "claude", "antigravity"]);
+    let data = SyncArgs {
+        codex: vec![],
+        claude: vec![],
+        agy: vec![],
+        rebuild: false,
+        include_text: false,
+        account: None,
+        project: None,
+    };
+    let _call = |db: &rusqlite::Connection| cmd_sync(db, &data, &mut Vec::new());
+}

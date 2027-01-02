@@ -303,7 +303,7 @@ pub(crate) fn price_references(provider: &str) -> Vec<&'static str> {
     names
 }
 
-fn valid_receipt_model(id: &str) -> bool {
+pub(crate) fn valid_receipt_model(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id
@@ -323,7 +323,12 @@ pub fn extract_rates_json(source: &[u8], date: &str) -> Result<(String, String, 
     let catalog: Value = serde_json::from_slice(source)?;
     let mut providers = Map::new();
     let mut count = 0usize;
-    for provider in ["anthropic", "google", "openai"] {
+    for (_, provider) in crate::index::ALL_PROVIDERS {
+        // Older snapshots predate xAI support. The recent-model check
+        // rejects a refresh if it would remove a rate in use.
+        if provider == "xai" && catalog.get(provider).is_none() {
+            continue;
+        }
         let Some(model_map) = catalog.get(provider).and_then(|p| p.get("models")).and_then(Value::as_object) else {
             return value(format!("models.dev catalog missing provider {provider}"));
         };
@@ -398,7 +403,7 @@ fn fetch_models_dev(timeout_secs: u64) -> Result<Vec<u8>> {
 #[cfg(unix)]
 fn effective_baseline(bundled: &RatesSnapshot, existing_cache: Option<&RatesSnapshot>) -> Map<String, Value> {
     let mut out = Map::new();
-    for provider in ["anthropic", "google", "openai"] {
+    for (_, provider) in crate::index::ALL_PROVIDERS {
         let mut merged = bundled
             .providers
             .get(provider)
@@ -430,7 +435,10 @@ fn validate_rates_update(
     recent_models: &[(String, String)],
 ) -> std::result::Result<(), String> {
     let mut total_models = 0usize;
-    for provider in ["anthropic", "google", "openai"] {
+    for (_, provider) in crate::index::ALL_PROVIDERS {
+        if provider == "xai" && !candidate.providers.contains_key(provider) {
+            continue;
+        }
         let Some(models) = candidate.providers.get(provider).and_then(Value::as_object) else {
             return Err(format!("quarantined models.dev rates: missing provider {provider}"));
         };
@@ -724,6 +732,9 @@ fn at_rates(row: &Map<String, Value>, base: &Map<String, Value>) -> Option<i128>
     let method = row.get("method").and_then(Value::as_str);
     let mut rates = base.clone();
     let context: i128 = counts[..3].iter().copied().map(i128::from).sum();
+    // Both catalog shapes use the same context boundary. xAI includes
+    // the boundary itself, and the other providers switch above it.
+    let crossed = |boundary| context > boundary || (provider == Some("xai") && context == boundary);
     let mut tiers: Vec<&Value> = base
         .get("tiers")
         .and_then(Value::as_array)
@@ -734,8 +745,12 @@ fn at_rates(row: &Map<String, Value>, base: &Map<String, Value>) -> Option<i128>
     for tier in &tiers {
         let threshold = tier.get("tier");
         let is_context = threshold.and_then(|t| t.get("type")).and_then(Value::as_str) == Some("context");
-        if is_context && context > i128::from(threshold.and_then(|t| t.get("size")).and_then(Value::as_i64)?) {
-            if method == Some("total_delta") {
+        if !is_context {
+            continue;
+        }
+        let boundary = i128::from(threshold?.get("size")?.as_i64()?);
+        if crossed(boundary) {
+            if matches!(method, Some("total_delta" | "receipt_total")) {
                 return None;
             }
             if let Some(entries) = tier.as_object() {
@@ -744,9 +759,9 @@ fn at_rates(row: &Map<String, Value>, base: &Map<String, Value>) -> Option<i128>
         }
     }
     let has_tiers = base.get("tiers").is_some_and(py::truthy);
-    if !has_tiers && context > 200_000 {
+    if !has_tiers && crossed(200_000) {
         let over = base.get("context_over_200k");
-        if py::truthy_opt(over) && method == Some("total_delta") {
+        if py::truthy_opt(over) && matches!(method, Some("total_delta" | "receipt_total")) {
             return None;
         }
         if let Some(Value::Object(entries)) = over {
@@ -821,7 +836,7 @@ struct Counts {
 // Each report names its own basis even when the batch mixes bundled
 // rates with prices from the local cache.
 fn quote(counts: Counts) -> Result<Value> {
-    if !matches!(counts.provider.as_str(), "anthropic" | "openai" | "google")
+    if !crate::index::known_provider(&counts.provider)
         || !valid_receipt_model(&counts.model)
         || counts.cache_write_1h.unwrap_or(0) > counts.cache_write
     {
@@ -976,6 +991,22 @@ mod tests {
     }
 
     #[test]
+    fn grok_legacy_context_rate_starts_at_the_same_cached_input_boundary() {
+        let mut rates = reference_rates(Some("xai"), Some("grok-4.7")).unwrap().clone();
+        assert!(rates.remove("tiers").is_some());
+        assert!(rates.contains_key("context_over_200k"));
+        let mut r = row(json!({"provider":"xai","model":"grok-4.7","input":199_990,"cache_read":10,
+            "cache_write":0,"output":2,"method":"receipt"}));
+        assert_eq!(at_rates(&r, &rates), Some(79_999_400));
+        for method in ["receipt_total", "total_delta"] {
+            r.insert("method".to_owned(), json!(method));
+            assert_eq!(at_rates(&r, &rates), None);
+        }
+        r.insert("input".to_owned(), json!(199_989));
+        assert_eq!(at_rates(&r, &rates), Some(39_999_500));
+    }
+
+    #[test]
     fn wide_caller_counts_never_wrap_context_or_write_tiers() {
         // Public pricing accepts wider counts than the transcript parser.
         let mut r = row(json!({"provider":"anthropic","model":"claude-fable-5-2",
@@ -1108,6 +1139,24 @@ mod tests {
         assert_eq!(parsed["date"], "2026-12-13");
         assert_eq!(parsed["providers"]["openai"]["gpt-6.3-astra"]["input"], 8);
         assert!(parsed["providers"]["google"]["imagen"].is_null());
+    }
+
+    // spec[verify fuel.price.quarantine+2]
+    #[test]
+    fn grok_refresh_preserves_recent_prices_and_refuses_spikes() {
+        let recent = vec![("xai".to_owned(), "grok-4.7".to_owned())];
+        let mut candidate = RatesSnapshot {
+            date: "2027-01-02".into(),
+            providers: catalog().clone(),
+        };
+        candidate.providers["xai"]["grok-4.7"]["input"] = json!(200);
+        assert!(validate_rates_update(&candidate, catalog(), &recent).unwrap_err().contains("spike"));
+        candidate.providers.remove("xai");
+        assert!(validate_rates_update(&candidate, catalog(), &recent)
+            .unwrap_err()
+            .contains("removed recent model"));
+        // A three-client cache can be read without dropping the bundled xAI table.
+        assert!(resolve_rates(&BUNDLED.date, catalog(), Some(&candidate), "xai", "grok-4.7").is_some());
     }
 
     // spec[verify fuel.price.quarantine+2]

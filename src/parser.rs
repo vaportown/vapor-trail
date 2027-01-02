@@ -15,6 +15,8 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+pub(crate) mod grok;
+
 pub const TOKEN_LIMIT: i64 = (1 << 53) - 1;
 
 static INJECTED: LazyLock<Regex> = LazyLock::new(|| {

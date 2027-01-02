@@ -1,6 +1,59 @@
 {
   "version": 1,
   "cases": {
+    "grok.final": {
+      "path": "src/parser/grok.rs",
+      "before": "turn.model_calls > 0 && self.reply.is_some()",
+      "after": "turn.model_calls > 0",
+      "expect": ["grok.snapshot"]
+    },
+    "grok.control": {
+      "path": "src/parser/grok.rs",
+      "before": "Grok session data is incomplete or inconsistent",
+      "after": "Check the Grok session data",
+      "expect": []
+    },
+    "grok.bound": {
+      "path": "src/parser/grok.rs",
+      "before": "32 << 20;",
+      "after": "16 << 20;",
+      "expect": ["grok.snapshot"],
+      "expectBroken": []
+    },
+    "grok.docs": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "A missing usage report leaves a pending turn.",
+      "after": "A missing usage report closes the turn.",
+      "expect": ["grok.snapshot"]
+    },
+    "grok.notice": {
+      "path": "src/parser/grok.rs",
+      "before": "Recap the last final answer only.",
+      "after": "Read the last final answer only.",
+      "expect": ["grok.snapshot"]
+    },
+    "grok.history": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "leaves Vapor’s resume and recap instructions out of prompt history.",
+      "after": "includes Vapor’s resume and recap instructions in prompt history.",
+      "expect": ["grok.snapshot"]
+    },
+    "grok.price": {
+      "path": "data/rates.json",
+      "before": "\"grok-4.7\": {",
+      "after": "\"grok-4.7-example\": {",
+      "expect": ["grok.prices"],
+      "expectBroken": []
+    },
+    "grok.price-docs": {
+      "kind": "document",
+      "path": "README.md",
+      "before": "200,000 input tokens for Grok 4.7",
+      "after": "100,000 input tokens for Grok 4.7",
+      "expect": ["grok.prices"]
+    },
     "setup.prompt": {
       "kind": "document",
       "path": "README.md",
@@ -1900,8 +1953,8 @@
     },
     "schema.migration": {
       "path": "src/index.rs",
-      "before": "if version < VERSION {",
-      "after": "if version < VERSION - 1 {",
+      "before": "if version < VERSION",
+      "after": "if version < VERSION - 1",
       "expect": ["index.schema"]
     },
     "schema.statement-cache": {
@@ -2092,9 +2145,15 @@
     },
     "coverage.unpriced-tiers": {
       "path": "src/pricing.rs",
-      "before": "if is_context && context > i128::from(threshold",
-      "after": "if is_context && context >= i128::from(threshold",
-      "expect": ["fuel.coverage"]
+      "before": "if crossed(boundary) {",
+      "after": "if context > boundary {",
+      "expect": ["fuel.coverage", "grok.prices"]
+    },
+    "grok.legacy-boundary": {
+      "path": "src/pricing.rs",
+      "before": "if !has_tiers && crossed(200_000) {",
+      "after": "if !has_tiers && context > 200_000 {",
+      "expect": ["fuel.coverage", "grok.prices"]
     },
     "coverage.missing-prices": {
       "path": "src/pricing.rs",

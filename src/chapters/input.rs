@@ -63,7 +63,7 @@ fn digest(value: &str) -> bool {
 
 fn project(db: &Connection, request: Request) -> Result<Value> {
     let (harness, native) = request.session_id.split_once(':').unwrap_or_default();
-    if !matches!(harness, "claude" | "codex" | "antigravity")
+    if !index::known_harness(harness)
         || !history::is_hash(native)
         || !request.exchange_id.strip_prefix("e_").is_some_and(history::is_hash)
         || request.expected_revision.as_deref().is_some_and(|s| !digest(s))
@@ -432,7 +432,7 @@ struct Revision {
 fn verify_prefix(db: &Connection, prefix: Prefix) -> Result<Value> {
     let sid = &prefix.session_id;
     let (harness, native) = sid.split_once(':').unwrap_or_default();
-    if !matches!(harness, "claude" | "codex" | "antigravity")
+    if !index::known_harness(harness)
         || !history::is_hash(native)
         || prefix.revisions.is_empty()
         || prefix.revisions.len() > 8192

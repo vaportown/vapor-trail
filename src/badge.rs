@@ -27,11 +27,10 @@ fn badge_spend(spend_usd: f64) -> String {
 }
 
 fn provider_to_harness(provider: &str) -> Option<&'static str> {
-    match provider {
-        "anthropic" => Some("claude"),
-        "openai" => Some("codex"),
-        "google" => Some("agy"),
-        _ => None,
+    // The public badge uses the command name for Antigravity.
+    match crate::index::harness_for(provider)? {
+        "antigravity" => Some("agy"),
+        name => Some(name),
     }
 }
 
@@ -56,21 +55,13 @@ pub fn build_badge(db: &Connection, args: &BadgeArgs, now_secs: f64) -> Result<V
     let mut fresh_input: i128 = 0;
     let mut cache_read: i128 = 0;
     let mut cache_write: i128 = 0;
-    let mut saw_claude = false;
-    let mut saw_codex = false;
-    let mut saw_agy = false;
-
+    let mut seen = std::collections::BTreeSet::new();
     for row in &usage {
         fresh_input += i128::from(db::i(row, "input").unwrap_or(0));
         cache_read += i128::from(db::i(row, "cache_read").unwrap_or(0));
         cache_write += i128::from(db::i(row, "cache_write").unwrap_or(0));
-        if let Some(p) = row.get("provider").and_then(Value::as_str) {
-            match provider_to_harness(p) {
-                Some("claude") => saw_claude = true,
-                Some("codex") => saw_codex = true,
-                Some("agy") => saw_agy = true,
-                _ => {}
-            }
+        if let Some(h) = row.get("provider").and_then(Value::as_str).and_then(provider_to_harness) {
+            seen.insert(h);
         }
     }
 
@@ -81,16 +72,10 @@ pub fn build_badge(db: &Connection, args: &BadgeArgs, now_secs: f64) -> Result<V
         0.0
     };
 
-    let mut harnesses = Vec::new();
-    if saw_claude {
-        harnesses.push("claude");
-    }
-    if saw_codex {
-        harnesses.push("codex");
-    }
-    if saw_agy {
-        harnesses.push("agy");
-    }
+    let mut harnesses: Vec<_> = ["claude", "codex", "agy", "grok"]
+        .into_iter()
+        .filter(|h| seen.contains(h))
+        .collect();
     if harnesses.is_empty() {
         harnesses.extend(["claude", "codex", "agy"]);
     }

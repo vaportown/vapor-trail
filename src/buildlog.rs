@@ -28,6 +28,7 @@ static PROJECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{
 static EXCHANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^e_[a-f0-9]{24}\z").unwrap());
 static CODEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^codex:[a-f0-9]{24}\z").unwrap());
 static CLAUDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^claude:[a-f0-9]{24}\z").unwrap());
+static GROK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^grok:[a-f0-9]{24}\z").unwrap());
 static AGY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-f0-9]{6}\z").unwrap());
 static AGY_SID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^antigravity:[a-f0-9]{24}\z").unwrap());
 
@@ -98,6 +99,7 @@ fn read_scope(scope: &Value, v2: bool) -> Result<IndexMap<Boundary, Map<String, 
         let pattern = match provider {
             Some("codex") => Some(&*CODEX),
             Some("claude") => Some(&*CLAUDE),
+            Some("grok") => Some(&*GROK),
             Some("antigravity") => Some(&*AGY),
             _ => None,
         };
