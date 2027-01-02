@@ -263,10 +263,13 @@ pub fn command() -> Command {
             sub("price-references", "list model IDs for a provider from local rate tables")
                 .arg(opt("provider").required(true).value_parser(PROVIDERS)),
         )
-        .subcommand(sub(
-            "helper-receipt",
-            "Price one model worker result from standard input without saving it",
-        ))
+        .subcommand(
+            sub(
+                "helper-receipt",
+                "Price a model worker result from standard input without saving it",
+            )
+            .arg(flag("batch").help("Read a JSON array of 1 to 192 reports (64 KiB total) and return receipts in order")),
+        )
         .subcommand(
             sub("mission-receipt", "price the native sessions from one Mission pass")
                 .arg(flag("live").help("report observed_microfuel so far, including open turns, without settling the pass")),
@@ -713,7 +716,11 @@ where
         let provider = sub.get_one::<String>("provider").expect("required provider");
         print(&mut out, &serde_json::json!(crate::pricing::price_references(provider)))
     } else if name == "helper-receipt" {
-        crate::pricing::helper_receipt(std::io::stdin().lock(), &mut out)
+        if sub.get_flag("batch") {
+            crate::pricing::helper_receipts(std::io::stdin().lock(), &mut out)
+        } else {
+            crate::pricing::helper_receipt(std::io::stdin().lock(), &mut out)
+        }
     } else if name == "chapters" && sub.get_one::<String>("from-session").is_none() {
         crate::chapters::read(std::io::stdin().lock(), &mut out, sub.get_one::<u32>("expand").copied())
     } else if name == "parity-call" {

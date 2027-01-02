@@ -2120,6 +2120,25 @@
       "after": "if nonzero {\"missing_rate\"}else{\"no_usage\"}",
       "expect": ["fuel.coverage"]
     },
+    "coverage.batch-size": {
+      "path": "src/pricing.rs",
+      "before": "if !(1..=192).contains(&rows.len())",
+      "after": "if !(1..=191).contains(&rows.len())",
+      "expect": ["fuel.coverage"]
+    },
+    "coverage.batch-order": {
+      "path": "README.md",
+      "kind": "document",
+      "before": "Trail returns an array of receipts in the same order.",
+      "after": "Trail returns an array of receipts in reverse order.",
+      "expect": ["fuel.coverage"]
+    },
+    "coverage.batch-comment": {
+      "path": "src/pricing.rs",
+      "before": "One chart can ask for five token rates",
+      "after": "A chart can ask for five token rates",
+      "expect": []
+    },
     "coverage.rounding-comment": {
       "path": "src/pricing.rs",
       "before": "Decimal's ROUND_HALF_UP",

@@ -805,29 +805,22 @@ pub fn price_call(row: &Map<String, Value>) -> Option<i64> {
     i64::try_from(rounded).ok()
 }
 
-/// Price one helper envelope's normalized text-token counts. The companion
-/// computes a quote only. A host settles a run from the process it started.
-pub fn helper_receipt(input: impl std::io::Read, mut out: impl std::io::Write) -> crate::error::Result<()> {
-    use crate::error::{value, Error};
-    use serde::{Deserialize, Serialize};
-    use std::io::Read;
-    #[derive(Deserialize, Serialize)]
-    #[serde(deny_unknown_fields)]
-    struct Counts {
-        provider: String,
-        model: String,
-        input: u32,
-        cache_read: u32,
-        cache_write: u32,
-        output: u32,
-        cache_write_1h: Option<u32>,
-    }
-    let mut bytes = Vec::new();
-    input.take(2049).read_to_end(&mut bytes)?;
-    if bytes.len() > 2048 {
-        return value("Helper receipt exceeds 2 KiB");
-    }
-    let counts: Counts = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid helper usage report".into()))?;
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Counts {
+    provider: String,
+    model: String,
+    input: u32,
+    cache_read: u32,
+    cache_write: u32,
+    output: u32,
+    cache_write_1h: Option<u32>,
+}
+
+// spec[ref fuel.price.basis]
+// Each report names its own basis even when the batch mixes bundled
+// rates with prices from the local cache.
+fn quote(counts: Counts) -> Result<Value> {
     if !matches!(counts.provider.as_str(), "anthropic" | "openai" | "google")
         || !valid_receipt_model(&counts.model)
         || counts.cache_write_1h.unwrap_or(0) > counts.cache_write
@@ -841,11 +834,66 @@ pub fn helper_receipt(input: impl std::io::Read, mut out: impl std::io::Write) -
     row["method"] = Value::from("total_delta");
     let mut basis = PriceBasis::default();
     let amount = nonzero.then(|| basis.price_call(row.as_object().unwrap())).flatten();
-    let receipt = match amount {
+    Ok(match amount {
         Some(microfuel) => serde_json::json!({"microfuel":microfuel,"basis":basis.label()}),
         None => serde_json::json!({"microfuel":null,"reason":if nonzero {"unpriced_call"}else{"no_usage"}}),
-    };
+    })
+}
+
+/// Price one helper envelope's normalized text-token counts. The companion
+/// computes a quote only. A host settles a run from the process it started.
+pub fn helper_receipt(input: impl std::io::Read, mut out: impl std::io::Write) -> Result<()> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    input.take(2049).read_to_end(&mut bytes)?;
+    if bytes.len() > 2048 {
+        return value("Helper receipt exceeds 2 KiB");
+    }
+    let counts = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid helper usage report".into()))?;
+    let receipt = quote(counts)?;
     serde_json::to_writer(&mut out, &receipt)?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// One chart can ask for five token rates and a context check for each
+/// of 32 models. Validate the last report before writing the first receipt.
+pub(crate) fn helper_receipts(input: impl std::io::Read, mut out: impl std::io::Write) -> Result<()> {
+    use serde::de::{value::MapAccessDeserializer, Deserialize, Deserializer, MapAccess, Visitor};
+    use std::io::Read;
+
+    // Derived structs also accept positional arrays. Require a map here
+    // and let Counts reject duplicate, missing, or unknown fields.
+    struct Report(Counts);
+    impl<'de> Deserialize<'de> for Report {
+        fn deserialize<D: Deserializer<'de>>(de: D) -> std::result::Result<Self, D::Error> {
+            struct Object;
+            impl<'de> Visitor<'de> for Object {
+                type Value = Report;
+
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a helper usage object")
+                }
+
+                fn visit_map<M: MapAccess<'de>>(self, map: M) -> std::result::Result<Report, M::Error> {
+                    Counts::deserialize(MapAccessDeserializer::new(map)).map(Report)
+                }
+            }
+            de.deserialize_map(Object)
+        }
+    }
+
+    let mut bytes = Vec::new();
+    input.take(65_537).read_to_end(&mut bytes)?;
+    if bytes.len() > 65_536 {
+        return value("Helper receipt batch exceeds 64 KiB");
+    }
+    let rows: Vec<Report> = serde_json::from_slice(&bytes).map_err(|_| Error::Value("Invalid helper usage batch".into()))?;
+    if !(1..=192).contains(&rows.len()) {
+        return value("Send 1 to 192 helper usage reports");
+    }
+    let receipts = rows.into_iter().map(|Report(counts)| quote(counts)).collect::<Result<Vec<_>>>()?;
+    serde_json::to_writer(&mut out, &receipts)?;
     writeln!(out)?;
     Ok(())
 }
