@@ -234,7 +234,7 @@
       "sources": [
         {"path": "src/index.rs", "line": "pub const VERSION: i64 = 5;"},
         {"path": "src/index.rs", "line": "db.execute_batch(&format!(\"PRAGMA user_version={VERSION}\"))?;"},
-        {"path": "src/index.rs", "range": {"start": "if version < VERSION {", "end": "migrate(&db)?;"}}
+        {"path": "src/index.rs", "range": {"start": "if version < VERSION", "end": "migrate(&db)?;"}}
       ],
       "targets": [
         {"path": "README.md", "quote": "The schema version is 5."}
@@ -509,7 +509,7 @@
         {"path": "src/parser.rs", "line": "let final_text = (is_final || candidate).then(|| self.selected_reply(content));"},
         {"path": "src/parser.rs", "range": {"start": "if final_text.as_deref().is_some_and(|f| !f.is_empty() && MAIL.is_match(f)) {", "end": "let keep = self.keep_text && !truthy_opt(self.s.get(\"mail\"));"}},
         {"path": "src/index.rs", "range": {"start": "pub(crate) fn open_replay_file(path: &Path) -> io::Result<File> {", "end": ".open(path)"}},
-        {"path": "src/index.rs", "range": {"start": "let mut receipt = (mode == TextRead::Receipt).then(Sha256::new);", "end": "let staging = check.is_some() && (stage.is_some() || !resume);"}},
+        {"path": "src/index.rs", "range": {"start": "let mut receipt = (!snapshot && mode == TextRead::Receipt).then(Sha256::new);", "end": "let staging = check.is_some() && (stage.is_some() || !resume);"}},
         {"path": "src/index.rs", "line": "hash.update(&raw);"},
         {"path": "src/index.rs", "range": {"start": "if let Some(hash) = receipt.filter(|_| skipped == 0) {", "end": "state.insert(\"receipt_sha256\".into(), Value::String(format!(\"{:x}\", hash.finalize())));"}}
       ],
@@ -622,6 +622,38 @@
         {"path": "README.md", "quote": "Trail considers up to 256"}
       ],
       "review": "Run the turn comparison tests for ties, insufficient history, overlapping spans, Codex segments, and unattributed workers."
+    },
+    "grok.snapshot": {
+      "maxAgeDays": 365,
+      "statement": "Trail follows the Grok Build branch and checks its usage independently before supplying final answers.",
+      "sources": [
+        {"path": "src/parser/grok.rs", "range": {"start": "const META_LIMIT: u64 = 64 << 10;", "end": "const MAX_MESSAGES: usize = 32_768;"}},
+        {"path": "src/parser/grok.rs", "line": "let mut budget = CONTENT_LIMIT;"},
+        {"path": "src/parser/grok.rs", "range": {"start": "impl Snapshot {", "end": "impl Turn {"}},
+        {"path": "src/parser/grok.rs", "range": {"start": "impl Exchange {", "end": "let mut budget = CONTENT_LIMIT;"}},
+        {"path": "src/parser/grok.rs", "line": "if count <= 2 {"},
+        {"path": "src/parser/grok.rs", "line": ".query_row(params![format!(\"agentKv:blob:{id}\"), budget.min(4 << 20) as i64], |r| r.get(0))"},
+        {"path": "src/index.rs", "line": "rows = native.decode(&path, &mut dec)?;"},
+        {"path": "src/index.rs", "line": "AND (c.method NOT IN ('receipt','receipt_total','message') OR NOT EXISTS ("},
+        {"path": "src/index.rs", "line": "native.verify(&path)?;"},
+        {"path": "src/cli.rs", "line": "grok: strings(m, \"grok\"),"}
+      ],
+      "targets": [
+        {"path": "README.md", "quote": "The `trail_usage` view assigns Grok Build receipts", "context": "line"}
+      ],
+      "review": "Replay a selected session, change only usage, and inspect prompt-only and terminal reads after corruption or interruption. Compare both Vapor handoffs with a similar human request."
+    },
+    "grok.prices": {
+      "maxAgeDays": 30,
+      "statement": "Trail uses the models.dev xAI catalog, charges the higher Grok 4.7 rate at the input threshold, and leaves ambiguous totals unpriced.",
+      "sources": [
+        {"path": "data/rates.json", "pointer": "/providers/xai"},
+        {"path": "src/index.rs", "line": "(\"grok\", \"xai\"),"},
+        {"path": "src/pricing.rs", "range": {"start": "pub fn extract_rates_json(source: &[u8], date: &str) -> Result<(String, String, usize)> {", "end": "let digest: String = Sha256::digest(source).iter().map(|b| format!(\"{b:02x}\")).collect();"}},
+        {"path": "src/pricing.rs", "range": {"start": "let mut tiers: Vec<&Value> = base", "end": "let has_tiers = base.get(\"tiers\").is_some_and(py::truthy);"}},
+        {"path": "src/parser/grok.rs", "range": {"start": "let calls = turn", "end": "let method = if single { \"receipt\" } else { \"receipt_total\" };"}}
+      ],
+      "review": "Rebuild the bundled catalog. Compare the Grok 4.7 xAI rates at the context boundary and a mixed receipt. Check refresh, missing rates, and grouped totals."
     },
     "sync.resume": {
       "maxAgeDays": 365,

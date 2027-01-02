@@ -329,7 +329,7 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
         let ident = field(root, "id")?;
         let path = path_of(field(root, "path")?)?;
         let harness = match harness.as_str() {
-            Some(h @ ("claude" | "codex" | "antigravity")) => h,
+            Some(h) if index::known_harness(h) => h,
             _ => return Ok(unsettled(Unsettled::UnsupportedSource)),
         };
         let ident = match ident.as_str() {
@@ -339,7 +339,11 @@ pub(crate) fn measure(db: &Connection, manifest: &Value, reading: Reading) -> Re
         if !path.is_absolute()
             || resolve(&path) != path
             || !index::path_metadata(&path).is_ok_and(|m| m.is_file())
-            || path.extension().is_none_or(|e| e != "jsonl")
+            || if harness == "grok" {
+                crate::parser::grok::session(&path) != Some(ident)
+            } else {
+                path.extension().is_none_or(|e| e != "jsonl")
+            }
         {
             return Ok(unsettled(Unsettled::UnsupportedSource));
         }

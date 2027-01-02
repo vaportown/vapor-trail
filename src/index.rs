@@ -7,6 +7,7 @@ pub use crate::checked_write::TextCheck;
 use crate::checked_write::Writes;
 use crate::db::{self, bind, bind_opt, int, opt_text, text};
 use crate::error::{value, Error, Result};
+use crate::parser::grok;
 use crate::parser::{self, key, session_key, Decoder, Retained, State, MAIL_PATH};
 use crate::pricing;
 use crate::py::{self, object, Num};
@@ -56,7 +57,30 @@ fn limits() -> (u64, i64) {
 }
 const ANCHOR: u64 = 256;
 pub const APPLICATION_ID: i64 = 0x54524C31;
-pub const PROVIDERS: [(&str, &str); 3] = [("codex", "openai"), ("claude", "anthropic"), ("antigravity", "google")];
+// Stable session names paired with their API pricing and meter providers.
+// The trail_usage view persists the same mapping in SQL.
+pub(crate) const PROVIDERS: [(&str, &str); 4] = [
+    ("codex", "openai"),
+    ("claude", "anthropic"),
+    ("antigravity", "google"),
+    ("grok", "xai"),
+];
+
+pub(crate) fn harness_for(provider: &str) -> Option<&'static str> {
+    PROVIDERS.into_iter().find_map(|(name, p)| (p == provider).then_some(name))
+}
+
+pub(crate) fn known_provider(provider: &str) -> bool {
+    harness_for(provider).is_some()
+}
+
+fn provider_for(harness: &str) -> Option<&'static str> {
+    PROVIDERS.into_iter().find_map(|(h, provider)| (h == harness).then_some(provider))
+}
+
+pub(crate) fn known_harness(harness: &str) -> bool {
+    provider_for(harness).is_some()
+}
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sources (
@@ -119,12 +143,12 @@ CREATE VIEW IF NOT EXISTS trail_usage AS
  coalesce((SELECT w.account FROM billing_windows w WHERE w.session=s.sid
            AND w.start<=c.timestamp AND w.end>c.timestamp LIMIT 1),s.account) AS account,c.input,c.cache_read,c.cache_write,c.output,
  c.reasoning,c.cache_write_5m,c.cache_write_1h,
- CASE s.harness WHEN 'codex' THEN 'openai' WHEN 'claude' THEN 'anthropic' WHEN 'antigravity' THEN 'google' END AS provider,
+ CASE s.harness WHEN 'codex' THEN 'openai' WHEN 'claude' THEN 'anthropic' WHEN 'antigravity' THEN 'google' WHEN 'grok' THEN 'xai' END AS provider,
  c.root_turn,c.method,c.effort,c.service_tier,c.speed FROM calls c JOIN sources s ON s.src=c.src AND s.active=1
  JOIN exchanges e ON e.src=c.src AND e.id=c.exchange_id AND e.blocked=0
  WHERE (c.method NOT IN ('total_delta','last_call') OR NOT EXISTS
  (SELECT 1 FROM calls r WHERE r.exchange_id=c.exchange_id AND r.src=c.src AND r.method='receipt'))
- AND (c.method NOT IN ('receipt','message') OR NOT EXISTS (
+ AND (c.method NOT IN ('receipt','receipt_total','message') OR NOT EXISTS (
  SELECT 1 FROM calls other JOIN sources os ON os.src=other.src AND os.active=1
  WHERE other.call_id=c.call_id AND other.src!=c.src AND
  (other.timestamp<c.timestamp OR (other.timestamp=c.timestamp AND other.src<c.src))));
@@ -375,7 +399,15 @@ pub fn open_db(path: &str) -> Result<Connection> {
     } else {
         db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
     }
-    if version < VERSION {
+    // Adding a provider only changes a view. Rebuild it once on older
+    // version-5 databases without retiring any reader or source cursor.
+    if version < VERSION
+        || !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='view' AND name='trail_usage' AND instr(sql,?1)>0)",
+            ["WHEN 'grok' THEN 'xai'"],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
         migrate(&db)?;
     }
     Ok(db)
@@ -403,7 +435,14 @@ fn is_hex64(name: &str) -> bool {
 }
 
 pub fn default_roots() -> Vec<(&'static str, PathBuf)> {
-    default_roots_for(&home())
+    let mut roots = default_roots_for(&home());
+    if let Some(home) = std::env::var_os("GROK_HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
+        let root = ("grok", home.join("agent-host/sessions"));
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    roots
 }
 
 pub(crate) fn default_roots_for(home: &Path) -> Vec<(&'static str, PathBuf)> {
@@ -413,6 +452,7 @@ pub(crate) fn default_roots_for(home: &Path) -> Vec<(&'static str, PathBuf)> {
         .collect();
     roots.push(("claude", home.join(".claude/projects")));
     roots.push(("antigravity", home.join(".gemini/antigravity-cli/brain")));
+    roots.push(("grok", home.join(".grok/agent-host/sessions")));
     let diocles = home.join(".local/state/diocles");
     for (harness, prefix, child) in [("codex", "codex", "home/sessions"), ("claude", "claude", "config/projects")] {
         for family in [format!("{prefix}-profiles"), format!("{prefix}-personal")] {
@@ -438,8 +478,8 @@ pub(crate) fn default_roots_for(home: &Path) -> Vec<(&'static str, PathBuf)> {
     }
     let vapor_profiles = home.join(".config/vapor/profiles");
     if !is_symlink(&home.join(".config")) && !is_symlink(&home.join(".config/vapor")) && !is_symlink(&vapor_profiles) {
-        for (harness, subdir) in [("codex", "codex"), ("claude", "claude")] {
-            let directory = vapor_profiles.join(subdir);
+        for harness in ["codex", "claude", "grok"] {
+            let directory = vapor_profiles.join(harness);
             if is_symlink(&directory) {
                 continue;
             }
@@ -460,6 +500,8 @@ pub(crate) fn default_roots_for(home: &Path) -> Vec<(&'static str, PathBuf)> {
                 if harness == "codex" {
                     roots.push(("codex", profile.join("sessions")));
                     roots.push(("codex", profile.join("archived_sessions")));
+                } else if harness == "grok" {
+                    roots.push(("grok", profile.join("agent-host/sessions")));
                 } else {
                     roots.push(("claude", profile.join("projects")));
                 }
@@ -531,6 +573,25 @@ pub fn discover(harness: &str, root: &Path) -> Vec<PathBuf> {
     let Ok(_parents) = crate::windows::parents(&root, false) else {
         return out;
     };
+    if harness == "grok" {
+        let mut consider = |p: PathBuf| {
+            if grok::session(&p).is_some() && entry_metadata(&p).is_ok_and(|m| m.is_file()) {
+                out.push(p);
+            }
+        };
+        if root.ends_with("agent-host/sessions") && root.ancestors().take(3).all(|p| entry_metadata(p).is_ok_and(|m| m.is_dir())) {
+            for (_, child, is_dir) in sorted_entries(&root).unwrap_or_default() {
+                if is_dir && !is_symlink(&child) {
+                    consider(child.join("meta.json"));
+                }
+            }
+        } else if root.ends_with("meta.json") {
+            consider(root);
+        } else {
+            consider(root.join("meta.json"));
+        }
+        return out;
+    }
     if path_metadata(&root).map(|m| m.is_file()).unwrap_or(false) {
         if !is_symlink(&root) && root.extension().is_some_and(|e| e == "jsonl") {
             out.push(root);
@@ -759,6 +820,10 @@ fn sync_source(
     if is_symlink(&path) {
         return value("A link cannot supply an indexed transcript");
     }
+    let snapshot = harness == "grok";
+    if snapshot && (grok::session(&path).is_none() || !entry_metadata(&path)?.is_file()) {
+        return value("Choose the meta.json file of a Grok Build session.");
+    }
     let followed = path_metadata(&path)?;
     if followed.is_dir() {
         return Err(Error::Io(io::Error::new(
@@ -772,7 +837,7 @@ fn sync_source(
     #[cfg(windows)]
     let mut f = crate::windows::source(&path)?;
     #[cfg(unix)]
-    let mut f = if mode != TextRead::Normal {
+    let mut f = if snapshot || mode != TextRead::Normal {
         open_replay_file(&path)?
     } else {
         File::open(&path)?
@@ -786,7 +851,12 @@ fn sync_source(
     if history && size > crate::history::MAX_SOURCE_BYTES {
         return value("History source exceeds the replay limit");
     }
-    if let Some((cursor, head, anchor)) = prefix {
+    let grok = snapshot.then(|| grok::Snapshot::read(&path, &mut f)).transpose()?;
+    if let (Some(native), Some((cursor, head, anchor))) = (&grok, prefix) {
+        if size != cursor || native.head != head || native.anchor != anchor {
+            return value("The completion source changed");
+        }
+    } else if let Some((cursor, head, anchor)) = prefix {
         if cursor > size
             || digest_at(&mut f, 0, ANCHOR.min(cursor))? != head
             || digest_at(&mut f, cursor.saturating_sub(ANCHOR), ANCHOR.min(cursor))? != anchor
@@ -808,12 +878,15 @@ fn sync_source(
     #[cfg(windows)]
     let signature = revision.signature();
     let verify_read = |file: &File| -> Result<()> {
+        if let Some(native) = &grok {
+            native.verify(&path)?;
+        }
         #[cfg(windows)]
-        if !revision.unchanged(&path, file, mode == TextRead::Normal)? {
+        if !revision.unchanged(&path, file, !snapshot && mode == TextRead::Normal)? {
             return value("The source changed during ingestion; retry the file");
         }
         #[cfg(unix)]
-        if mode != TextRead::Normal && !history_source_unchanged(&path, file, &info)? {
+        if (snapshot || mode != TextRead::Normal) && !history_source_unchanged(&path, file, &info)? {
             if mode == TextRead::Receipt {
                 return value("The source changed during ingestion; retry the file");
             }
@@ -827,6 +900,9 @@ fn sync_source(
             let writes = Writes::new(db, check);
             let live = db::first(db, "SELECT * FROM sources WHERE src=?", [&live_key])?;
             let live_s = |k: &str| live.as_ref().and_then(|p| db::s(p, k)).map(str::to_owned);
+            if let Some(native) = &grok {
+                native.check_previous(live_s("anchor").as_deref())?;
+            }
             let mut stage = db::first(db, "SELECT * FROM sources WHERE src=?", [&staging_key])?;
             if stage.is_some() && check.is_none() {
                 return value("This source requires a text check before Trail can sync it");
@@ -871,13 +947,20 @@ fn sync_source(
             let (_, parser_revision) = limits();
             let enrich = previous.is_some() && keep_text && !py::truthy_opt(prior_state.get("text_complete"));
             let mut cursor = previous.as_ref().map(|_| prev_i("cursor")).unwrap_or(0) as u64;
-            let mut receipt = (mode == TextRead::Receipt).then(Sha256::new);
+            let mut receipt = (!snapshot && mode == TextRead::Receipt).then(Sha256::new);
             let prefix_changed = if let Some(hash) = &mut receipt {
                 cursor > size || !receipt_prefix_matches(&mut f, cursor, &prior_state, hash)?
             } else {
                 false
             };
+            // Whole-file snapshots cannot resume at a byte offset. Save both
+            // content digests as the source anchors, including on receipt reads.
             let replay = prefix_changed
+                || grok.as_ref().is_some_and(|native| {
+                    mode == TextRead::Receipt
+                        || prev_s("head").as_ref() != Some(&native.head)
+                        || prev_s("anchor").as_ref() != Some(&native.anchor)
+                })
                 || (opts.rebuild && stage.is_none())
                 || stored_revision != parser_revision as f64
                 || enrich
@@ -893,7 +976,7 @@ fn sync_source(
             // A partial last record can become complete without growing.
             let partial = receipt.is_some() && cursor != size;
             if same_signature && !replay && !partial && !py::truthy_opt(prior_state.get("checked_more")) {
-                if receipt.is_some() {
+                if snapshot || receipt.is_some() {
                     verify_read(&f)?;
                 }
                 if account_arg.is_some() || project_arg.is_some() {
@@ -908,7 +991,7 @@ fn sync_source(
                 return Ok(("unchanged", 0, false));
             }
             let resume = match &previous {
-                Some(p) if !replay => {
+                Some(p) if !snapshot && !replay => {
                     db::s(p, "dev") == Some(signature.0.as_str())
                         && db::s(p, "inode") == Some(signature.1.as_str())
                         && cursor <= size
@@ -997,6 +1080,10 @@ fn sync_source(
             // An overlong native line can span many transactions. Its private scan
             // offset is independent of the public complete-record cursor. Reuse it
             // only when both the previous record and the scanned tail still match.
+            if let Some(native) = &grok {
+                rows = native.decode(&path, &mut dec)?;
+                cursor = size;
+            }
             let mut skip_offset = None;
             if check.is_some() && resume {
                 if let Some(pos) = prior_state
@@ -1102,8 +1189,13 @@ fn sync_source(
             let sid = state.get("sid").and_then(Value::as_str).map(str::to_owned);
             verify_static_binding(db, sid.as_deref(), account.as_deref())?;
             // Context upgrades are explicit; money and account identity never follow the filename.
-            let anchor = digest_at(&mut f, cursor.saturating_sub(ANCHOR), ANCHOR.min(cursor))?;
-            let head = digest_at(&mut f, 0, ANCHOR.min(cursor))?;
+            let (head, anchor) = match &grok {
+                Some(native) => (native.head.clone(), native.anchor.clone()),
+                None => (
+                    digest_at(&mut f, 0, ANCHOR.min(cursor))?,
+                    digest_at(&mut f, cursor.saturating_sub(ANCHOR), ANCHOR.min(cursor))?,
+                ),
+            };
             let keep_column = keep_text || retained_nonempty || (resume && prev_i("keep_text") != 0);
             let hidden = staging && more;
             let mut destination = src;
@@ -1214,6 +1306,7 @@ pub struct SyncArgs {
     pub codex: Vec<String>,
     pub claude: Vec<String>,
     pub agy: Vec<String>,
+    pub grok: Vec<String>,
     pub rebuild: bool,
     pub include_text: bool,
     pub account: Option<String>,
@@ -1227,6 +1320,7 @@ pub fn cmd_sync(db: &Connection, args: &SyncArgs, out: &mut dyn Write) -> Result
         .map(|p| ("codex", p))
         .chain(args.claude.iter().map(|p| ("claude", p)))
         .chain(args.agy.iter().map(|p| ("antigravity", p)))
+        .chain(args.grok.iter().map(|p| ("grok", p)))
         .collect();
     let account = args.account.clone().filter(|a| !a.is_empty());
     let project = args.project.clone().filter(|p| !p.is_empty());
@@ -1282,7 +1376,14 @@ pub fn cmd_sync(db: &Connection, args: &SyncArgs, out: &mut dyn Write) -> Result
         read_exchange: None,
     };
     for (h, root) in roots {
-        for path in discover(h, &root) {
+        // A wrapper following one writer needs a failed read to remain eligible for retry.
+        // A folder scan can keep indexing other sessions during a rewrite.
+        let one_grok = h == "grok" && !normalize(&root).ends_with("agent-host/sessions");
+        let paths = discover(h, &root);
+        if one_grok && paths.is_empty() {
+            return value("Choose the meta.json file of a Grok Build session.");
+        }
+        for path in paths {
             let source = (h, path_str(&absolute(&path)));
             if !seen.insert(source) {
                 continue;
@@ -1292,7 +1393,11 @@ pub fn cmd_sync(db: &Connection, args: &SyncArgs, out: &mut dyn Write) -> Result
                     bump(&mut counts, status, 1);
                     bump(&mut counts, "bytes_processed", bytes);
                 }
-                Err(Error::Io(e)) if matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound) => {
+                Err(Error::Io(e))
+                    if !one_grok
+                        && (matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound)
+                            || (h == "grok" && matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::WouldBlock))) =>
+                {
                     bump(&mut counts, "unavailable", 1);
                 }
                 Err(e) => return Err(e),
@@ -1319,17 +1424,15 @@ pub fn cmd_sync(db: &Connection, args: &SyncArgs, out: &mut dyn Write) -> Result
 #[cfg(unix)]
 fn has_unpriced_model(db: &Connection) -> Result<bool> {
     let mut stmt = db.prepare_cached(
-        "SELECT DISTINCT \
-         CASE s.harness WHEN 'codex' THEN 'openai' WHEN 'claude' THEN 'anthropic' WHEN 'antigravity' THEN 'google' END, \
-         c.model \
+        "SELECT DISTINCT s.harness, c.model \
          FROM calls c JOIN sources s ON s.src=c.src \
          WHERE s.active=1 AND c.model!='' AND c.model!='unknown'",
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
-        let provider: Option<String> = row.get(0)?;
+        let provider = provider_for(&row.get::<_, String>(0)?);
         let model: String = row.get(1)?;
-        if let Some(provider) = provider.as_deref() {
+        if let Some(provider) = provider {
             if crate::pricing::reference_rates(Some(provider), Some(&model)).is_none() {
                 return Ok(true);
             }
@@ -1346,19 +1449,17 @@ pub(crate) fn recent_models_in_use(db: &Connection) -> Result<Vec<(String, Strin
     };
     let cutoff = latest - 30.0 * 86_400.0;
     let mut stmt = db.prepare_cached(
-        "SELECT DISTINCT \
-         CASE s.harness WHEN 'codex' THEN 'openai' WHEN 'claude' THEN 'anthropic' WHEN 'antigravity' THEN 'google' END, \
-         c.model \
+        "SELECT DISTINCT s.harness, c.model \
          FROM calls c JOIN sources s ON s.src=c.src \
          WHERE c.timestamp>=? AND s.active=1 AND c.model!='' AND c.model!='unknown'",
     )?;
     let mut rows = stmt.query([cutoff])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        let provider: Option<String> = row.get(0)?;
+        let provider = provider_for(&row.get::<_, String>(0)?);
         let model: String = row.get(1)?;
         if let Some(provider) = provider {
-            out.push((provider, model));
+            out.push((provider.to_owned(), model));
         }
     }
     Ok(out)
@@ -1950,7 +2051,9 @@ pub fn bind_window(db: &Connection, provider: &str, session: &str, account: &str
     if !valid(start) || !valid(end) || end <= start {
         return value("Invalid runner lease interval");
     }
-    let harness = PROVIDERS.iter().find(|(_, p)| *p == provider).map(|(h, _)| *h).unwrap_or("codex");
+    let Some(harness) = harness_for(provider) else {
+        return value("Unknown provider for the billing window");
+    };
     let sid = session_key(harness, session);
     transaction(db, "BEGIN IMMEDIATE", || {
         let conflict: Option<i64> = db
@@ -1992,6 +2095,9 @@ pub fn sum_values<'a>(values: impl IntoIterator<Item = &'a Value>) -> Num {
     py::sum_floats(values.into_iter().filter_map(Value::as_f64))
 }
 
+#[cfg(test)]
+#[path = "grok_tests.rs"]
+mod grok_tests;
 #[cfg(test)]
 #[path = "index_tests.rs"]
 pub(crate) mod tests;
@@ -2036,6 +2142,7 @@ fn disabled_refresh_skips_model_scans_on_append() {
         codex: vec![path_str(&path)],
         claude: vec![],
         agy: vec![],
+        grok: vec![],
         include_text: false,
         account: None,
         project: None,

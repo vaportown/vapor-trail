@@ -129,7 +129,7 @@ pub(super) struct Meter {
 
 pub(super) fn add_meter(db: &Connection, meters: &mut BTreeMap<String, Meter>, window: MeterWindow) -> Result<()> {
     if !matches!(window.arm.as_str(), "solo" | "delegated")
-        || !matches!(window.provider.as_str(), "anthropic" | "openai" | "google")
+        || !crate::index::known_provider(&window.provider)
         || !crate::index::safe_account(&window.account)
         || !identifier(&window.bucket)
         || window.start_at <= 0

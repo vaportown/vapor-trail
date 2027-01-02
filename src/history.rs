@@ -118,11 +118,15 @@ pub(crate) fn reread(
         // The completion read may follow the same growing native file. Its result
         // comes entirely from the protected new replay, with the parent identity,
         // privacy checks and unchanged-during-read check applied to those bytes.
-        let matches = live.signature == s.signature
-            || (mode == index::TextRead::Completion
-                && live.signature.0 == s.signature.0
-                && live.signature.1 == s.signature.1
-                && live.signature.2 > s.signature.2);
+        let matches = if s.harness == "grok" {
+            live.signature == s.signature && live.head == s.head && live.anchor == s.anchor
+        } else {
+            live.signature == s.signature
+                || (mode == index::TextRead::Completion
+                    && live.signature.0 == s.signature.0
+                    && live.signature.1 == s.signature.1
+                    && live.signature.2 > s.signature.2)
+        };
         (live.key == s.key).then_some((tmp, matches))
     })
 }
@@ -249,7 +253,7 @@ fn prepare(db: &Connection, request: Request) -> Result<Page> {
         .session_id
         .split_once(':')
         .ok_or_else(|| Error::Value("Invalid parent session ID".into()))?;
-    if !matches!(harness, "claude" | "codex" | "antigravity") || !is_hash(hash) {
+    if !index::known_harness(harness) || !is_hash(hash) {
         return value("Invalid parent session ID");
     }
     let mut unique = HashSet::new();

@@ -100,7 +100,9 @@ fn many(name: &'static str) -> Arg {
     Arg::new(name).long(name).action(ArgAction::Append).allow_negative_numbers(true)
 }
 
-const PROVIDERS: [&str; 3] = ["openai", "anthropic", "google"];
+fn providers() -> [&'static str; crate::index::PROVIDERS.len()] {
+    crate::index::PROVIDERS.map(|(_, p)| p)
+}
 
 fn sub(name: &'static str, about: &'static str) -> Command {
     Command::new(name).about(about).args_override_self(true).infer_long_args(true)
@@ -126,7 +128,7 @@ pub fn command() -> Command {
         .arg(opt("db"))
         .subcommand(
             sub("bind-window", "Bind one verified native session lease to its payer")
-                .arg(opt("provider").required(true).value_parser(PROVIDERS))
+                .arg(opt("provider").required(true).value_parser(providers()))
                 .arg(opt("session").required(true).help("native session ID"))
                 .arg(opt("account").required(true).help("opaque verified payer key"))
                 .arg(opt("from").required(true).value_parser(parse_float).help("inclusive Unix seconds"))
@@ -137,6 +139,11 @@ pub fn command() -> Command {
                 .arg(many("codex").value_name("PATH"))
                 .arg(many("claude").value_name("PATH"))
                 .arg(many("agy").value_name("PATH"))
+                .arg(
+                    many("grok")
+                        .value_name("PATH")
+                        .help("Grok Build sessions directory or one session’s meta.json"),
+                )
                 .arg(flag("rebuild").help("replay selected sources with the current parser"))
                 .arg(flag("include-text").help("retain local human prompts and terminal answers for selected sources"))
                 .arg(opt("account").help("explicit verified payer alias for a single private source"))
@@ -173,7 +180,7 @@ pub fn command() -> Command {
         .subcommand(
             sub("plan", "confirm a subscription SKU for a payer as of a date")
                 .arg(opt("account").required(true))
-                .arg(opt("provider").required(true).value_parser(PROVIDERS))
+                .arg(opt("provider").required(true).value_parser(providers()))
                 .arg(opt("sku").required(true))
                 .arg(
                     opt("at")
@@ -199,7 +206,7 @@ pub fn command() -> Command {
         .subcommand(
             sub("meter", "record a provider quota observation")
                 .arg(opt("account").required(true))
-                .arg(opt("provider").required(true).value_parser(PROVIDERS))
+                .arg(opt("provider").required(true).value_parser(providers()))
                 .arg(opt("bucket").required(true))
                 .arg(opt("used").required(true).value_parser(finite_number))
                 .arg(opt("reset").required(true).value_parser(parse_int))
@@ -261,7 +268,7 @@ pub fn command() -> Command {
         .subcommand(sub("baseline", "show dated public plan/model measurements"))
         .subcommand(
             sub("price-references", "list model IDs for a provider from local rate tables")
-                .arg(opt("provider").required(true).value_parser(PROVIDERS)),
+                .arg(opt("provider").required(true).value_parser(providers())),
         )
         .subcommand(
             sub(
@@ -423,7 +430,7 @@ fn meter_batch(db: &Connection, out: &mut dyn Write) -> Result<()> {
                 .as_object()
                 .and_then(|m| m.get("provider"))
                 .and_then(Value::as_str)
-                .filter(|p| PROVIDERS.contains(p));
+                .filter(|p| crate::index::known_provider(p));
             let (Some(m), Some(provider)) = (r.as_object(), provider) else {
                 return value("unknown provider");
             };
@@ -471,6 +478,7 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
                 codex: strings(m, "codex"),
                 claude: strings(m, "claude"),
                 agy: strings(m, "agy"),
+                grok: strings(m, "grok"),
                 rebuild: m.get_flag("rebuild"),
                 include_text: m.get_flag("include-text"),
                 account: s(m, "account"),

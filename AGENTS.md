@@ -10,7 +10,7 @@ Prove the smallest useful change from start to finish before extending it. Try a
 
 # Agent instructions (`vapor-trail`)
 
-Vapor Trail (`vaportown/vapor-trail`) is a Rust command-line tool and library (`trail`, crate `vapor-trail`) for macOS, Linux, and Windows x86-64 under the MIT License. It indexes local Claude Code, Codex, and Antigravity transcripts into SQLite, prices token usage in cents (`1 fuel = $0.01`), and forecasts subscription quota runway.
+Vapor Trail (`vaportown/vapor-trail`) is a Rust command-line tool and library (`trail`, crate `vapor-trail`) for macOS, Linux, and Windows x86-64 under the MIT License. It indexes local Claude Code, Codex, Antigravity, and Grok Build transcripts into SQLite, prices token usage in cents (`1 fuel = $0.01`), and forecasts subscription quota runway.
 
 ## Architecture and privacy invariants
 

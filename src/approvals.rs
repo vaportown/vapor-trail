@@ -26,7 +26,6 @@ use std::sync::LazyLock;
 /// The trail event kind of an approval row, under Vapor's namespace.
 pub const EVENT_KIND: &str = "vapor.approval";
 
-const PROVIDERS: [&str; 3] = ["claude", "codex", "antigravity"];
 const KINDS: [&str; 4] = ["command", "edit", "fetch", "tool"];
 const STATES: [&str; 5] = ["reviewing", "approved", "escalated", "answered", "withdrawn"];
 const MAX_ROWS: usize = 4096;
@@ -153,7 +152,11 @@ fn parse(record: &Value, include_text: bool) -> Result<Row> {
                 Some(s) if !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control) => s.to_owned(),
                 _ => return value("invalid judge model"),
             };
-            Some((one_of(j, "provider", &PROVIDERS)?, model, id(j, "account_id")?))
+            Some((
+                one_of(j, "provider", &crate::index::PROVIDERS.map(|(h, _)| h))?,
+                model,
+                id(j, "account_id")?,
+            ))
         }
         Some(_) => return value("invalid judge"),
     };
@@ -166,7 +169,7 @@ fn parse(record: &Value, include_text: bool) -> Result<Row> {
         approval_id,
         state: one_of(m, "state", &STATES)?,
         session,
-        provider: one_of(m, "provider", &PROVIDERS)?,
+        provider: one_of(m, "provider", &crate::index::PROVIDERS.map(|(h, _)| h))?,
         account: id(m, "account_id")?,
         kind: one_of(m, "kind", &KINDS)?,
         summary: text(m, "summary", include_text)?,
