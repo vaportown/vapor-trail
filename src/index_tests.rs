@@ -13,7 +13,7 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 #[test]
 fn billing_windows_usage_and_rate_lookups_share_the_same_provider_names() {
     let db = open_db(":memory:").unwrap();
-    for (harness, expected) in PROVIDERS {
+    for (harness, expected) in ALL_PROVIDERS {
         assert_eq!(harness_for(expected), Some(harness));
         assert_eq!(provider_for(harness), Some(expected));
         db.execute("INSERT INTO sources (src,harness,active) VALUES (?1,?1,1)", [harness])

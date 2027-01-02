@@ -323,7 +323,7 @@ pub fn extract_rates_json(source: &[u8], date: &str) -> Result<(String, String, 
     let catalog: Value = serde_json::from_slice(source)?;
     let mut providers = Map::new();
     let mut count = 0usize;
-    for (_, provider) in crate::index::PROVIDERS {
+    for (_, provider) in crate::index::ALL_PROVIDERS {
         // Older snapshots predate xAI support. The recent-model check
         // rejects a refresh if it would remove a rate in use.
         if provider == "xai" && catalog.get(provider).is_none() {
@@ -403,7 +403,7 @@ fn fetch_models_dev(timeout_secs: u64) -> Result<Vec<u8>> {
 #[cfg(unix)]
 fn effective_baseline(bundled: &RatesSnapshot, existing_cache: Option<&RatesSnapshot>) -> Map<String, Value> {
     let mut out = Map::new();
-    for (_, provider) in crate::index::PROVIDERS {
+    for (_, provider) in crate::index::ALL_PROVIDERS {
         let mut merged = bundled
             .providers
             .get(provider)
@@ -435,7 +435,7 @@ fn validate_rates_update(
     recent_models: &[(String, String)],
 ) -> std::result::Result<(), String> {
     let mut total_models = 0usize;
-    for (_, provider) in crate::index::PROVIDERS {
+    for (_, provider) in crate::index::ALL_PROVIDERS {
         if provider == "xai" && !candidate.providers.contains_key(provider) {
             continue;
         }
@@ -732,6 +732,9 @@ fn at_rates(row: &Map<String, Value>, base: &Map<String, Value>) -> Option<i128>
     let method = row.get("method").and_then(Value::as_str);
     let mut rates = base.clone();
     let context: i128 = counts[..3].iter().copied().map(i128::from).sum();
+    // Both catalog shapes use the same context boundary. xAI includes
+    // the boundary itself, and the other providers switch above it.
+    let crossed = |boundary| context > boundary || (provider == Some("xai") && context == boundary);
     let mut tiers: Vec<&Value> = base
         .get("tiers")
         .and_then(Value::as_array)
@@ -745,10 +748,8 @@ fn at_rates(row: &Map<String, Value>, base: &Map<String, Value>) -> Option<i128>
         if !is_context {
             continue;
         }
-        // xAI starts its higher rate at the listed boundary. Other
-        // providers switch only above it. Count cache reads in both.
         let boundary = i128::from(threshold?.get("size")?.as_i64()?);
-        if context > boundary || (provider == Some("xai") && context == boundary) {
+        if crossed(boundary) {
             if matches!(method, Some("total_delta" | "receipt_total")) {
                 return None;
             }
@@ -758,7 +759,7 @@ fn at_rates(row: &Map<String, Value>, base: &Map<String, Value>) -> Option<i128>
         }
     }
     let has_tiers = base.get("tiers").is_some_and(py::truthy);
-    if !has_tiers && context > 200_000 {
+    if !has_tiers && crossed(200_000) {
         let over = base.get("context_over_200k");
         if py::truthy_opt(over) && matches!(method, Some("total_delta" | "receipt_total")) {
             return None;
@@ -987,6 +988,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn grok_legacy_context_rate_starts_at_the_same_cached_input_boundary() {
+        let mut rates = reference_rates(Some("xai"), Some("grok-4.7")).unwrap().clone();
+        assert!(rates.remove("tiers").is_some());
+        assert!(rates.contains_key("context_over_200k"));
+        let mut r = row(json!({"provider":"xai","model":"grok-4.7","input":199_990,"cache_read":10,
+            "cache_write":0,"output":2,"method":"receipt"}));
+        assert_eq!(at_rates(&r, &rates), Some(79_999_400));
+        for method in ["receipt_total", "total_delta"] {
+            r.insert("method".to_owned(), json!(method));
+            assert_eq!(at_rates(&r, &rates), None);
+        }
+        r.insert("input".to_owned(), json!(199_989));
+        assert_eq!(at_rates(&r, &rates), Some(39_999_500));
     }
 
     #[test]

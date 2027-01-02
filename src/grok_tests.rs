@@ -105,14 +105,13 @@ fn grok_sync_skips_a_partial_neighbor_but_returns_errors_for_an_explicit_session
             codex: vec![],
             claude: vec![],
             agy: vec![],
-            grok: vec![path_str(source)],
             include_text: false,
             account: None,
             project: None,
             rebuild: false,
         };
         let mut out = Vec::new();
-        cmd_sync(&db, &args, &mut out).map(|()| serde_json::from_slice::<Value>(&out).unwrap())
+        cmd_sync_with_grok(&db, &args, &[path_str(source)], &mut out).map(|()| serde_json::from_slice::<Value>(&out).unwrap())
     };
     let counts = sync(sessions).unwrap();
     assert_eq!(counts["indexed"], 1);
@@ -121,6 +120,15 @@ fn grok_sync_skips_a_partial_neighbor_but_returns_errors_for_an_explicit_session
     assert!(sync(&path.with_file_name("usage.json")).is_err());
     assert_eq!(sync(&path).unwrap()["unchanged"], 1);
     let receipt = path.with_file_name("usage.json");
+    #[cfg(unix)]
+    {
+        let neighbor = broken.join("usage.json");
+        fs::rename(&receipt, &neighbor).unwrap();
+        std::os::unix::fs::symlink(&neighbor, &receipt).unwrap();
+        assert!(sync(&path).is_err());
+        assert_eq!(sync(sessions).unwrap()["unavailable"], 2);
+        fs::remove_file(&receipt).unwrap();
+    }
     fs::write(&receipt, b"").unwrap();
     assert!(sync(&path).is_err());
     usage(&path, SESSION, "", 18);
@@ -474,4 +482,105 @@ fn grok_linked_companions_and_directories_never_authorize_a_read() {
     symlink(saved, sessions).unwrap();
     assert!(discover("grok", sessions).is_empty());
     assert!(discover("grok", &path).is_empty());
+}
+
+#[test]
+fn grok_mail_workspaces_suppress_text_and_exports_before_decoding_any_exchange() {
+    for (workspaces, mail) in [
+        (json!(["/work/postmail"]), false),
+        (json!(["/work/inbox"]), true),
+        (json!(["/work/project", r"C:\support\email"]), true),
+    ] {
+        let dir = Scratch::new();
+        let path = fixture(&dir);
+        let mut meta: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        meta["workspacePaths"] = workspaces;
+        fs::write(&path, meta.to_string()).unwrap();
+        for keep_text in [false, true] {
+            let db = open_db(":memory:").unwrap();
+            let options = SyncOptions {
+                keep_text,
+                ..Default::default()
+            };
+            sync_file(&db, "grok", &path, &options).unwrap();
+            let row = db::first(&db, "SELECT blocked,words,prompt,final FROM exchanges", [])
+                .unwrap()
+                .unwrap();
+            assert_eq!(row["blocked"], i64::from(mail));
+            assert_eq!(row["words"] == 0, mail);
+            for field in ["prompt", "final"] {
+                assert_eq!(row[field].is_null(), mail || !keep_text);
+            }
+            for table in ["trail_exchanges", "trail_usage", "trail_tools"] {
+                let found: bool = db
+                    .query_row(&format!("SELECT EXISTS(SELECT 1 FROM {table})"), [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(found, !mail, "{table}");
+            }
+            let state: String = db.query_row("SELECT state FROM sources", [], |r| r.get(0)).unwrap();
+            assert!(!state.contains("support") && !state.contains("/work/"));
+        }
+    }
+}
+
+#[test]
+fn grok_rewritten_usage_cannot_discard_a_metered_request() {
+    let dir = Scratch::new();
+    let path = fixture(&dir);
+    let db = open_db(":memory:").unwrap();
+    let report = path.with_file_name("usage.json");
+    let old: Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    let sync = |turns| {
+        fs::write(&report, json!({"sessionId":SESSION,"turns":turns}).to_string()).unwrap();
+        sync_file(&db, "grok", &path, &SyncOptions::default())
+    };
+    // A new session may have no receipts yet.
+    sync(json!([])).unwrap();
+    let mut other = old["turns"][0].clone();
+    other["turnId"] = json!("018f4b70-45aa-7000-8000-000000000003");
+    let turn = &old["turns"][0];
+    sync(json!([turn, other])).unwrap();
+    let mut unmetered = turn.clone();
+    unmetered["modelUsage"] = json!({});
+    for shortened in [json!([]), json!([turn]), json!([other]), json!([unmetered, other])] {
+        assert!(sync(shortened).is_err());
+        let n: i64 = db.query_row("SELECT COUNT(*) FROM trail_usage", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        let count: i64 = db
+            .query_row("SELECT COUNT(*) FROM trail_exchanges WHERE status='completed'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+    let mut corrected = turn.clone();
+    corrected["modelUsage"]["grok-4.7"]["inputTokens"] = json!(15);
+    assert_eq!(sync(json!([other, corrected])).unwrap().0, "indexed");
+    assert_eq!(
+        db.query_row("SELECT sum(input) FROM trail_usage", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        21
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn grok_replacement_during_a_read_is_a_transient_session_error() {
+    let dir = Scratch::new();
+    let path = fixture(&dir);
+    let db = open_db(":memory:").unwrap();
+    let checked = std::cell::Cell::new(false);
+    let options = SyncOptions {
+        keep_text: true,
+        ..Default::default()
+    };
+    let result = sync_file_checked(&db, "grok", &path, &options, &|text| {
+        let next = path.with_file_name("new.json");
+        fs::copy(&path, &next)?;
+        fs::rename(next, &path)?;
+        checked.set(true);
+        Ok(text.iter().map(|s| s.to_string()).collect())
+    });
+    assert!(checked.get());
+    assert!(matches!(result, Err(Error::Io(e)) if e.kind()==io::ErrorKind::WouldBlock));
+    assert!(db::first(&db, "SELECT * FROM sources", []).unwrap().is_none());
+    assert_eq!(sync_file(&db, "grok", &path, &options).unwrap().0, "indexed");
 }

@@ -59,15 +59,19 @@ const ANCHOR: u64 = 256;
 pub const APPLICATION_ID: i64 = 0x54524C31;
 // Stable session names paired with their API pricing and meter providers.
 // The trail_usage view persists the same mapping in SQL.
-pub(crate) const PROVIDERS: [(&str, &str); 4] = [
+pub const ALL_PROVIDERS: [(&str, &str); 4] = [
     ("codex", "openai"),
     ("claude", "anthropic"),
     ("antigravity", "google"),
     ("grok", "xai"),
 ];
 
+/// The three providers named by the original `SyncArgs` fields. Its array
+/// length is part of the library API. Use `ALL_PROVIDERS` for discovery.
+pub const PROVIDERS: [(&str, &str); 3] = [ALL_PROVIDERS[0], ALL_PROVIDERS[1], ALL_PROVIDERS[2]];
+
 pub(crate) fn harness_for(provider: &str) -> Option<&'static str> {
-    PROVIDERS.into_iter().find_map(|(name, p)| (p == provider).then_some(name))
+    ALL_PROVIDERS.into_iter().find_map(|(name, p)| (p == provider).then_some(name))
 }
 
 pub(crate) fn known_provider(provider: &str) -> bool {
@@ -75,7 +79,9 @@ pub(crate) fn known_provider(provider: &str) -> bool {
 }
 
 fn provider_for(harness: &str) -> Option<&'static str> {
-    PROVIDERS.into_iter().find_map(|(h, provider)| (h == harness).then_some(provider))
+    ALL_PROVIDERS
+        .into_iter()
+        .find_map(|(h, provider)| (h == harness).then_some(provider))
 }
 
 pub(crate) fn known_harness(harness: &str) -> bool {
@@ -871,9 +877,15 @@ fn sync_source(
     };
     #[cfg(windows)]
     let revision = crate::windows::Revision::read(&f)?;
+    let changed = |why: &str| -> Result<()> {
+        if snapshot && mode == TextRead::Normal {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "Grok updated this session during sync. Try it again.").into());
+        }
+        value(why)
+    };
     #[cfg(windows)]
     if revision.length() != size {
-        return value("The source changed while opening; retry the file");
+        changed("The source changed while opening; retry the file")?;
     }
     #[cfg(windows)]
     let signature = revision.signature();
@@ -883,14 +895,14 @@ fn sync_source(
         }
         #[cfg(windows)]
         if !revision.unchanged(&path, file, !snapshot && mode == TextRead::Normal)? {
-            return value("The source changed during ingestion; retry the file");
+            return changed("The source changed during ingestion; retry the file");
         }
         #[cfg(unix)]
         if (snapshot || mode != TextRead::Normal) && !history_source_unchanged(&path, file, &info)? {
             if mode == TextRead::Receipt {
-                return value("The source changed during ingestion; retry the file");
+                return changed("The source changed during ingestion; retry the file");
             }
-            return value("The source changed during history replay");
+            return changed("The source changed during history replay");
         }
         Ok(())
     };
@@ -900,9 +912,6 @@ fn sync_source(
             let writes = Writes::new(db, check);
             let live = db::first(db, "SELECT * FROM sources WHERE src=?", [&live_key])?;
             let live_s = |k: &str| live.as_ref().and_then(|p| db::s(p, k)).map(str::to_owned);
-            if let Some(native) = &grok {
-                native.check_previous(live_s("anchor").as_deref())?;
-            }
             let mut stage = db::first(db, "SELECT * FROM sources WHERE src=?", [&staging_key])?;
             if stage.is_some() && check.is_none() {
                 return value("This source requires a text check before Trail can sync it");
@@ -990,6 +999,10 @@ fn sync_source(
                 }
                 return Ok(("unchanged", 0, false));
             }
+            let grok_replay = grok
+                .as_ref()
+                .map(|native| native.replay(db, &live_key, live_s("anchor").as_deref()))
+                .transpose()?;
             let resume = match &previous {
                 Some(p) if !snapshot && !replay => {
                     db::s(p, "dev") == Some(signature.0.as_str())
@@ -1080,7 +1093,7 @@ fn sync_source(
             // An overlong native line can span many transactions. Its private scan
             // offset is independent of the public complete-record cursor. Reuse it
             // only when both the previous record and the scanned tail still match.
-            if let Some(native) = &grok {
+            if let Some(native) = grok_replay {
                 rows = native.decode(&path, &mut dec)?;
                 cursor = size;
             }
@@ -1258,7 +1271,7 @@ fn sync_source(
                     || now.len() < size
                     || (now.len() == size && (info.mtime(), info.mtime_nsec()) != (now.mtime(), now.mtime_nsec()))
                 {
-                    return value("The source changed during checked ingestion; retry the file");
+                    changed("The source changed during checked ingestion; retry the file")?;
                 }
             }
             verify_read(&f)?;
@@ -1306,7 +1319,6 @@ pub struct SyncArgs {
     pub codex: Vec<String>,
     pub claude: Vec<String>,
     pub agy: Vec<String>,
-    pub grok: Vec<String>,
     pub rebuild: bool,
     pub include_text: bool,
     pub account: Option<String>,
@@ -1314,13 +1326,19 @@ pub struct SyncArgs {
 }
 
 pub fn cmd_sync(db: &Connection, args: &SyncArgs, out: &mut dyn Write) -> Result<()> {
+    cmd_sync_with_grok(db, args, &[], out)
+}
+
+/// Sync the selected sources, including explicit Grok Build profiles.
+/// With no explicit roots, both sync entry points discover every client.
+pub fn cmd_sync_with_grok(db: &Connection, args: &SyncArgs, grok: &[String], out: &mut dyn Write) -> Result<()> {
     let provided: Vec<(&'static str, &String)> = args
         .codex
         .iter()
         .map(|p| ("codex", p))
         .chain(args.claude.iter().map(|p| ("claude", p)))
         .chain(args.agy.iter().map(|p| ("antigravity", p)))
-        .chain(args.grok.iter().map(|p| ("grok", p)))
+        .chain(grok.iter().map(|p| ("grok", p)))
         .collect();
     let account = args.account.clone().filter(|a| !a.is_empty());
     let project = args.project.clone().filter(|p| !p.is_empty());
@@ -2142,7 +2160,6 @@ fn disabled_refresh_skips_model_scans_on_append() {
         codex: vec![path_str(&path)],
         claude: vec![],
         agy: vec![],
-        grok: vec![],
         include_text: false,
         account: None,
         project: None,

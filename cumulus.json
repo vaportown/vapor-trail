@@ -408,7 +408,7 @@
         {"path": "src/cli.rs", "line": "Arg::new(name).long(name).action(ArgAction::SetTrue)"},
         {"path": "src/cli.rs", "line": ".arg(flag(\"include-text\").help(\"retain local human prompts and terminal answers for selected sources\"))"},
         {"path": "src/cli.rs", "line": ".arg(flag(\"include-text\").help(\"read private prompt and final locally, without saving new text\"))"},
-        {"path": "src/cli.rs", "range": {"start": "\"sync\" => index::cmd_sync(", "end": "\"show\" => index::cmd_show("}},
+        {"path": "src/cli.rs", "range": {"start": "\"sync\" => index::cmd_sync_with_grok(", "end": "\"show\" => index::cmd_show("}},
         {"path": "src/cli.rs", "range": {"start": "\"show\" => index::cmd_show(", "end": "s(m, \"source\").as_deref(),"}},
         {"path": "src/index.rs", "line": "keep_text: args.include_text,"},
         {"path": "src/index.rs", "range": {"start": "let retain_prior =", "end": "if !staging && !resume && retain_prior {"}},
@@ -636,7 +636,7 @@
         {"path": "src/index.rs", "line": "rows = native.decode(&path, &mut dec)?;"},
         {"path": "src/index.rs", "line": "AND (c.method NOT IN ('receipt','receipt_total','message') OR NOT EXISTS ("},
         {"path": "src/index.rs", "line": "native.verify(&path)?;"},
-        {"path": "src/cli.rs", "line": "grok: strings(m, \"grok\"),"}
+        {"path": "src/cli.rs", "line": "&strings(m, \"grok\"),"}
       ],
       "targets": [
         {"path": "README.md", "quote": "The `trail_usage` view assigns Grok Build receipts", "context": "line"}
@@ -650,7 +650,7 @@
         {"path": "data/rates.json", "pointer": "/providers/xai"},
         {"path": "src/index.rs", "line": "(\"grok\", \"xai\"),"},
         {"path": "src/pricing.rs", "range": {"start": "pub fn extract_rates_json(source: &[u8], date: &str) -> Result<(String, String, usize)> {", "end": "let digest: String = Sha256::digest(source).iter().map(|b| format!(\"{b:02x}\")).collect();"}},
-        {"path": "src/pricing.rs", "range": {"start": "let mut tiers: Vec<&Value> = base", "end": "let has_tiers = base.get(\"tiers\").is_some_and(py::truthy);"}},
+        {"path": "src/pricing.rs", "range": {"start": "let crossed = |boundary| context > boundary || (provider == Some(\"xai\") && context == boundary);", "end": "let over = base.get(\"context_over_200k\");"}},
         {"path": "src/parser/grok.rs", "range": {"start": "let calls = turn", "end": "let method = if single { \"receipt\" } else { \"receipt_total\" };"}}
       ],
       "review": "Rebuild the bundled catalog. Compare the Grok 4.7 xAI rates at the context boundary and a mixed receipt. Check refresh, missing rates, and grouped totals."
@@ -677,13 +677,13 @@
         {"path": "src/history.rs", "range": {"start": "index::read_selected(&tmp, &s.harness, &path, ids, mode, prefix).ok()?;", "end": "(live.key == s.key).then_some((tmp, matches))"}},
         {"path": "src/index.rs", "range": {"start": "pub(crate) fn open_replay_file(path: &Path) -> io::Result<File> {", "end": ".open(path)"}},
         {"path": "src/index.rs", "range": {"start": "let history = !matches!(mode, TextRead::Normal | TextRead::Receipt);", "end": "return value(\"History source exceeds the replay limit\");"}},
-        {"path": "src/index.rs", "range": {"start": "let verify_read = |file: &File| -> Result<()> {", "end": "return value(\"The source changed during history replay\");"}},
+        {"path": "src/index.rs", "range": {"start": "let verify_read = |file: &File| -> Result<()> {", "end": "return changed(\"The source changed during history replay\");"}},
         {"path": "src/windows.rs", "range": {"start": "fn component(path: &Path) -> io::Result<(File, fs::Metadata)> {", "end": "Ok(component(path)?.1)"}},
         {"path": "src/windows.rs", "range": {"start": "pub(crate) fn directories(path: &Path, create: bool) -> io::Result<Vec<File>> {", "end": "Ok(held)"}},
         {"path": "src/windows.rs", "range": {"start": "pub(crate) fn source(path: &Path) -> io::Result<File> {", "end": "Ok(file)"}},
         {"path": "src/windows.rs", "range": {"start": "pub(crate) fn read(file: &File) -> io::Result<Self> {", "end": "changed: times.ChangeTime,"}},
         {"path": "src/windows.rs", "range": {"start": "pub(crate) fn unchanged(&self, path: &Path, open: &File, allow_append: bool) -> io::Result<bool> {", "end": "&& (self == &named || (allow_append && self.volume == named.volume && self.id == named.id && self.length < named.length)))"}},
-        {"path": "src/index.rs", "range": {"start": "return value(\"The source changed during checked ingestion; retry the file\");", "end": "let action = if staging || !resume { \"indexed\" } else { \"appended\" };"}}
+        {"path": "src/index.rs", "range": {"start": "changed(\"The source changed during checked ingestion; retry the file\")?;", "end": "let action = if staging || !resume { \"indexed\" } else { \"appended\" };"}}
       ],
       "review": "Try a source at 128 MiB and one above the limit. Check identity, size, and cursor changes before and after replay."
     },

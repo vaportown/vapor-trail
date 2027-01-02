@@ -2145,8 +2145,14 @@
     },
     "coverage.unpriced-tiers": {
       "path": "src/pricing.rs",
-      "before": "if context > boundary ||",
-      "after": "if context >= boundary ||",
+      "before": "if crossed(boundary) {",
+      "after": "if context > boundary {",
+      "expect": ["fuel.coverage", "grok.prices"]
+    },
+    "grok.legacy-boundary": {
+      "path": "src/pricing.rs",
+      "before": "if !has_tiers && crossed(200_000) {",
+      "after": "if !has_tiers && context > 200_000 {",
       "expect": ["fuel.coverage", "grok.prices"]
     },
     "coverage.missing-prices": {

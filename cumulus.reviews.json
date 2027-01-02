@@ -9,7 +9,7 @@
     "assessment": "supported",
     "date": "2027-01-02",
     "evidence": "Trail 0.6.27. Vapor 0.7.27 writes a one-record array with --include-text in vapord/src/approvals.rs. Synthetic approvals with and without that flag matched all four text fields and optional judge fields in SQLite and trail approvals. A mixed invalid batch wrote nothing.",
-    "fingerprint": "028376885a3c21f8afc09a7990ba8d564d5705b79589cb698d7e7fb1732a2c70"
+    "fingerprint": "a825fb5709426a57bb8f688ee759330ed58195d8f6d8205f946b59cf79bab8f1"
   },
   "export.filters": {
     "assessment": "supported",
@@ -45,13 +45,13 @@
     "assessment": "supported",
     "date": "2027-01-02",
     "evidence": "Trail 0.6.27. Helper batch, Codex context, and mixed Mission receipt tests passed. In a temporary database a missing Grok rate returned unpriced_call. Grok aggregate totals at the long context boundary also stayed unpriced.",
-    "fingerprint": "17a4f0be5f9f971814758fb61e9d57f681ff741eaa5d12d97d22edb94c96242e"
+    "fingerprint": "6a28d7eb9a1e786231d51b96b3a0e955885108167b1de9213ebceb8220ed2969"
   },
   "fuel.receipt-source": {
     "assessment": "supported",
     "date": "2027-01-02",
     "evidence": "Trail 0.6.27. The receipt cursor fixture in parity/departures.py caught byte changes with the same modification time. The meter suite covered corrected worker data, non-files, and mail exclusion. A Grok receipt-only edit changed 4,000 microfuel to 4,400 without a metadata append.",
-    "fingerprint": "9cc13707ca84dea61dce6f0d47c5fb1df8c045288d89b4856cfd6a2a5e7d84b4"
+    "fingerprint": "232265fbb8867eb57d0507201776eac9f491a7d3af05b87e81b5e45f5fbd0208"
   },
   "fuel.scale": {
     "assessment": "supported",
@@ -62,14 +62,14 @@
   "grok.prices": {
     "assessment": "supported",
     "date": "2027-01-02",
-    "evidence": "Trail 0.6.27. Regenerating data/rates.json from the December 13 models.dev archive matched byte for byte. The Grok fixtures tested cached input at 200,000, ambiguous totals, missing and refreshed prices, and quarantine. A two-call native Read turn kept 20 fresh, eight cached, and six output tokens.",
-    "fingerprint": "798fd1880ad1c43b45d7bf661f5a1ff1eddf2f69c6f99c9218eda13306021255"
+    "evidence": "Trail 0.6.27. Regenerating data/rates.json from the December 13 models.dev archive matched byte for byte. The Grok fixtures tested cached input at 200,000 in both price cache formats, ambiguous totals, missing and refreshed prices, and quarantine. A two-call native Read turn kept 20 fresh, eight cached, and six output tokens.",
+    "fingerprint": "39edeb547bc056adcf443e81eb641e3f5eeae106dc8ed9b895ed6a20b5c0e12b"
   },
   "grok.snapshot": {
     "assessment": "supported",
     "date": "2027-01-02",
-    "evidence": "Trail 0.6.27. Reader 38cdda27c passed native Grok Build 2.0.31 replay on synthetic sessions. Two prompts after resume and a separate two-call Read turn retained their selected replies and omitted tool data. Both handoffs were suppressed, a similar human question remained, and usage-only edits, interruptions, corruption, and fork copies passed.",
-    "fingerprint": "ebd251cb390d516e54395bcc50f1e4e354c6a3b53a978b552a67f8f1c44def49"
+    "evidence": "Trail 0.6.27. Reader 3a7e39b3a passed native Grok Build 2.0.31 replay on synthetic sessions. Two prompts after resume and a separate two-call Read turn retained their selected replies and omitted tool data. Both handoffs were suppressed, a similar human question remained, and usage-only edits, interruptions, corruption, fork copies, empty replacement receipts, and a metadata change during sync passed. Direct replay of a workspace named inbox retained the mail classification.",
+    "fingerprint": "d0be954532ab589dd3a71e229908fae3d53989d3b65a26a0780981f4889619e2"
   },
   "group.exchange": {
     "assessment": "supported",
@@ -81,7 +81,7 @@
     "assessment": "supported",
     "date": "2027-01-02",
     "evidence": "Trail 0.6.27. The CLI history replay test covered duplicate IDs, request and text bounds, unavailable sources, and suppression. Two native Grok prompts replayed without replies or private context. Both short handoff forms returned no_human_prompt.",
-    "fingerprint": "72592ee683ab505ec24838baa52da9f461ec6fbf659f921a1174aca1254715c3"
+    "fingerprint": "e18436e5816721063b7efc2b3e1f4a85d00d352c710d74587acf6b10e932544f"
   },
   "index.revision": {
     "assessment": "supported",
@@ -129,7 +129,7 @@
     "assessment": "supported",
     "date": "2027-01-02",
     "evidence": "Trail 0.6.27. A disposable Codex parent replayed at exactly 128 MiB and returned source_unavailable one byte above. The source version tests rejected changed paths, links, sizes, and stale cursors. Native Grok replay rejected a changed usage file.",
-    "fingerprint": "55fdd79dbdb7a3b4f66c73a229a524ddcb9b945557b42cec00416101361d6e1c"
+    "fingerprint": "bbcd6f262bcae9e8fcefe3f7a1c73d8e707f077fed7280a9d86c0f1fe0ad6148"
   },
   "report.fee": {
     "assessment": "supported",
@@ -165,19 +165,19 @@
     "assessment": "supported",
     "date": "2027-01-02",
     "evidence": "Trail 0.6.27. The CLI summary and media tests changed a reply and attachment while preserving the exchange ID. Revisions tracked ordered segments, final bytes, media, and boundary cases. Grok replay rejected a stale branch or changed usage.",
-    "fingerprint": "360f4f309c7cf521de813a1d9121f782f04ccbdbde4d1fe3231c9b4fcd6d98f3"
+    "fingerprint": "17225290179b863f1c9a15bb156d92fda01b8d8c127970f58faa1a070094dcf3"
   },
   "summary.turn": {
     "assessment": "supported",
     "date": "2027-01-02",
     "evidence": "Trail 0.6.27. The summary input, settled answer, and media fixtures exercised finished and interrupted turns, large replies and segments, and stale or inaccessible attachments. Grok summary input returned the public reply and omitted tool results.",
-    "fingerprint": "26977dec3740dd2bd128803bde9c3c20666b308be9fb8231882b11c9421dcce2"
+    "fingerprint": "1c2ab442fe4cb02e3f14c4abc3d0f0024c4478ce9bdce50b60d7f4dff1bf7f6c"
   },
   "summary.verify": {
     "assessment": "supported",
     "date": "2027-01-02",
     "evidence": "Trail 0.6.27. The ordered prefix and follow-up tests matched a current prefix and rejected changes to source data, segment order, or request bounds. Summary verification returned revision results without prompt or reply bodies.",
-    "fingerprint": "1892c27e0381b1b513b850fbf7317164f215d07af2030dcb7b1a5a2e8737b665"
+    "fingerprint": "b59a086cef20adac260f54150ee84e99569a6fc4a421ad1ec01cb5233c20268e"
   },
   "sync.database": {
     "assessment": "supported",
@@ -188,8 +188,8 @@
   "sync.privacy": {
     "assessment": "supported",
     "date": "2027-01-02",
-    "evidence": "Trail 0.6.27. Two synthetic CLI runs used fresh SQLite databases. Grok sync left both text columns null. Authorized replay returned the selected exchange. Codex opt-in retained selected text while a later append and rebuild left the other prompt and reply null.",
-    "fingerprint": "4ee20fa323420ea210a2977ae582ba51353a76314cdd9fc9c564aeca7b1893eb"
+    "evidence": "Trail 0.6.27. Two synthetic CLI runs used fresh SQLite databases. Grok sync left both text columns null. Workspaces named inbox and EMAIL were recognized under mail filters even on direct import. Authorized replay returned the selected exchange. Codex opt-in retained selected text while a later append and rebuild left the other prompt and reply null.",
+    "fingerprint": "18ce1b63e1a1e9702f8d65307645be163088915d858b148c6a631733a69797b8"
   },
   "sync.resume": {
     "assessment": "supported",

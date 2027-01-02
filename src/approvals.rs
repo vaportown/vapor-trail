@@ -153,7 +153,7 @@ fn parse(record: &Value, include_text: bool) -> Result<Row> {
                 _ => return value("invalid judge model"),
             };
             Some((
-                one_of(j, "provider", &crate::index::PROVIDERS.map(|(h, _)| h))?,
+                one_of(j, "provider", &crate::index::ALL_PROVIDERS.map(|(h, _)| h))?,
                 model,
                 id(j, "account_id")?,
             ))
@@ -169,7 +169,7 @@ fn parse(record: &Value, include_text: bool) -> Result<Row> {
         approval_id,
         state: one_of(m, "state", &STATES)?,
         session,
-        provider: one_of(m, "provider", &crate::index::PROVIDERS.map(|(h, _)| h))?,
+        provider: one_of(m, "provider", &crate::index::ALL_PROVIDERS.map(|(h, _)| h))?,
         account: id(m, "account_id")?,
         kind: one_of(m, "kind", &KINDS)?,
         summary: text(m, "summary", include_text)?,

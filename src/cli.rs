@@ -100,8 +100,8 @@ fn many(name: &'static str) -> Arg {
     Arg::new(name).long(name).action(ArgAction::Append).allow_negative_numbers(true)
 }
 
-fn providers() -> [&'static str; crate::index::PROVIDERS.len()] {
-    crate::index::PROVIDERS.map(|(_, p)| p)
+fn providers() -> [&'static str; crate::index::ALL_PROVIDERS.len()] {
+    crate::index::ALL_PROVIDERS.map(|(_, p)| p)
 }
 
 fn sub(name: &'static str, about: &'static str) -> Command {
@@ -472,18 +472,18 @@ fn run(name: &str, m: &ArgMatches, db: &Connection, out: &mut dyn Write) -> Resu
             *m.get_one::<f64>("until").unwrap(),
             out,
         ),
-        "sync" => index::cmd_sync(
+        "sync" => index::cmd_sync_with_grok(
             db,
             &SyncArgs {
                 codex: strings(m, "codex"),
                 claude: strings(m, "claude"),
                 agy: strings(m, "agy"),
-                grok: strings(m, "grok"),
                 rebuild: m.get_flag("rebuild"),
                 include_text: m.get_flag("include-text"),
                 account: s(m, "account"),
                 project: s(m, "project"),
             },
+            &strings(m, "grok"),
             out,
         ),
         "show" => index::cmd_show(

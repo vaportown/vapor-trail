@@ -1975,3 +1975,20 @@ fn only_selected_rate_changes_affect_helper_and_mixed_mission_receipts() {
 
 #[path = "cli/settled.rs"]
 mod settled;
+
+#[test]
+fn a_library_caller_can_use_the_original_sync_arguments_and_provider_list() {
+    use vapor_trail::index::{cmd_sync, SyncArgs, PROVIDERS};
+    let names: [(&str, &str); 3] = PROVIDERS;
+    assert_eq!(names.map(|p| p.0), ["codex", "claude", "antigravity"]);
+    let data = SyncArgs {
+        codex: vec![],
+        claude: vec![],
+        agy: vec![],
+        rebuild: false,
+        include_text: false,
+        account: None,
+        project: None,
+    };
+    let _call = |db: &rusqlite::Connection| cmd_sync(db, &data, &mut Vec::new());
+}

@@ -65,6 +65,7 @@ struct Meta {
     schema_version: u32,
     origin: String,
     session_id: String,
+    workspace_paths: Vec<String>,
     latest_root_blob_id_hex: String,
     updated_at_ms: u64,
 }
@@ -150,7 +151,7 @@ fn meter(path: &Path) -> Result<Option<Vec<u8>>> {
         {
             Ok(None)
         }
-        Err(e) => Err(e.into()),
+        Err(_) => Err(invalid()),
     }
 }
 
@@ -168,6 +169,8 @@ impl Snapshot {
         let hash = &meta.latest_root_blob_id_hex;
         if session(path) != Some(&meta.session_id)
             || meta.origin != "host-native"
+            || meta.workspace_paths.is_empty()
+            || meta.workspace_paths.iter().any(|p| p.trim().is_empty())
             || meta.schema_version != 1
             || hash.len() != 64
             || !hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -184,15 +187,6 @@ impl Snapshot {
         Ok(Self { meta, usage, head, anchor })
     }
 
-    pub(crate) fn check_previous(&self, anchor: Option<&str>) -> Result<()> {
-        // The client may replace the entire file. A gap after the first receipt
-        // is never evidence that every billed request disappeared.
-        if self.usage.is_none() && anchor.is_some_and(|a| a != self.anchor) {
-            return Err(invalid());
-        }
-        Ok(())
-    }
-
     pub(crate) fn verify(&self, path: &Path) -> Result<()> {
         if session(path) != Some(&self.meta.session_id) || meter(path)? != self.usage {
             return Err(invalid());
@@ -200,7 +194,8 @@ impl Snapshot {
         Ok(())
     }
 
-    pub(crate) fn decode(&self, path: &Path, dec: &mut Decoder<'_>) -> Result<i64> {
+    // Validate a replacement before the transaction removes the old calls.
+    pub(crate) fn replay(&self, db: &Connection, src: &str, anchor: Option<&str>) -> Result<Replay<'_>> {
         let mut turns = BTreeMap::new();
         if let Some(bytes) = &self.usage {
             let meter: Meter = serde_json::from_slice(bytes).map_err(|_| invalid())?;
@@ -216,7 +211,44 @@ impl Snapshot {
                 turns.insert(id.to_owned(), turn);
             }
         }
+        if anchor.is_some_and(|a| a != self.anchor) {
+            if self.usage.is_none() {
+                return Err(invalid());
+            }
+            // The file may be syntactically complete while earlier turns
+            // are missing. Accept reordered receipts and corrected counts,
+            // but keep the previous reading if a metered request vanished.
+            let mut statement = db.prepare(
+                "SELECT e.native_turn, count(*) FROM calls c JOIN exchanges e
+                 ON c.src=e.src AND c.exchange_id=e.id WHERE c.src=? GROUP BY e.native_turn",
+            )?;
+            let mut rows = statement.query([src])?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let models: usize = row.get(1)?;
+                if turns.get(&id).is_none_or(|turn| turn.model_usage.len() < models) {
+                    return Err(invalid());
+                }
+            }
+        }
+        Ok(Replay { meta: &self.meta, turns })
+    }
+}
+
+pub(crate) struct Replay<'a> {
+    meta: &'a Meta,
+    turns: BTreeMap<String, Turn>,
+}
+
+impl Replay<'_> {
+    pub(crate) fn decode(self, path: &Path, dec: &mut Decoder<'_>) -> Result<i64> {
+        let mut turns = self.turns;
         dec.meta("grok", Some(&Value::String(self.meta.session_id.clone())), "parent", None, None);
+        // The source path only identifies a profile and a session. A Grok
+        // session can include several workspaces. Keep only the decision.
+        if self.meta.workspace_paths.iter().any(|p| super::MAIL_PATH.is_match(p)) {
+            dec.s.insert("mail_path".into(), Value::Bool(true));
+        }
         let mut count = 0;
         let mut seen = HashSet::new();
         let mut current: Option<Exchange> = None;
