@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-13",
+  "date": "2026-12-26",
   "providers": {
     "anthropic": {
       "claude-fable-5": {
@@ -92,6 +92,12 @@
         "input": 4,
         "output": 20
       },
+      "claude-opus-5-6": {
+        "cache_read": 0.2,
+        "cache_write": 5,
+        "input": 4,
+        "output": 20
+      },
       "claude-sonnet-4-6": {
         "cache_read": 0.3,
         "cache_write": 3.75,
@@ -105,6 +111,12 @@
         "output": 10
       },
       "claude-sonnet-5-5": {
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "input": 2,
+        "output": 10
+      },
+      "claude-sonnet-5-6": {
         "cache_read": 0.1,
         "cache_write": 2.5,
         "input": 2,
@@ -171,9 +183,10 @@
         "output": 0.4
       },
       "gemini-2.5-pro": {
-        "cache_read": 0.075,
-        "input": 0.75,
-        "output": 3.75
+        "cache_read": 0.15,
+        "input": 1.5,
+        "input_audio": 1.5,
+        "output": 7.5
       },
       "gemini-3-flash-preview": {
         "cache_read": 0.05,
@@ -251,7 +264,7 @@
         "cache_read": 0.15,
         "input": 1.5,
         "input_audio": 1.5,
-        "output": 9
+        "output": 7.5
       },
       "gemini-3.5-flash-lite": {
         "cache_read": 0.03,
@@ -266,22 +279,22 @@
         "output_audio": 21
       },
       "gemini-3.6-flash": {
-        "cache_read": 0.075,
-        "input": 0.75,
-        "input_audio": 0.75,
-        "output": 3.75
+        "cache_read": 0.15,
+        "input": 1.5,
+        "input_audio": 1.5,
+        "output": 7.5
       },
       "gemini-3.7-flash": {
-        "cache_read": 0.075,
-        "input": 0.75,
-        "input_audio": 0.75,
-        "output": 3.75
+        "cache_read": 0.15,
+        "input": 1.5,
+        "input_audio": 1.5,
+        "output": 7.5
       },
       "gemini-3.8-flash": {
-        "cache_read": 0.075,
-        "input": 0.75,
-        "input_audio": 0.75,
-        "output": 3.75
+        "cache_read": 0.15,
+        "input": 1.5,
+        "input_audio": 1.5,
+        "output": 7.5
       },
       "gemini-4-argon": {
         "cache_read": 0.2,
@@ -317,16 +330,22 @@
         "output": 0
       },
       "gemini-flash-latest": {
-        "cache_read": 0.075,
-        "input": 0.75,
-        "input_audio": 0.75,
-        "output": 3.75
+        "cache_read": 0.15,
+        "input": 1.5,
+        "input_audio": 1.5,
+        "output": 7.5
       },
       "gemini-flash-lite-latest": {
         "cache_read": 0.03,
         "input": 0.3,
         "input_audio": 0.3,
         "output": 2.5
+      },
+      "gemini-helium": {
+        "cache_read": 0.075,
+        "input": 1.5,
+        "input_audio": 1.5,
+        "output": 7.5
       },
       "gemini-pro-latest": {
         "cache_read": 0.2,
@@ -991,6 +1010,6 @@
       }
     }
   },
-  "sha256": "288fd220416e907cf0a70d70bd7c819838c121db269fd690aaceaca11dd752b6",
+  "sha256": "f78d4ac23c6ab7cc3448fb211eb7263a841a274dfd5d35fa670675ee2e0aaef3",
   "source": "https://models.dev/api.json"
 }
